@@ -8,6 +8,11 @@ on:
 
 env:
   FLUTTER_VERSION: "3.47.0"
+  # 站点/中转地址来自仓库 Secrets，不写进源码。
+  # 未配置时构建出的产物走 GitHub Release 兜底、隐藏加速入口。
+  INKFETCH_SITE_URL: ${{ secrets.INKFETCH_SITE_URL }}
+  INKFETCH_RELAY_URL: ${{ secrets.INKFETCH_RELAY_URL }}
+  INKFETCH_RELAY_TOKEN: ${{ secrets.INKFETCH_RELAY_TOKEN }}
 
 jobs:
   check:
@@ -60,8 +65,12 @@ jobs:
 
       - name: Build APKs
         run: |
-          flutter build apk --release --split-per-abi
-          flutter build apk --release
+          DEFINES=""
+          [ -n "$INKFETCH_SITE_URL" ] && DEFINES="$DEFINES --dart-define=INKFETCH_SITE_URL=$INKFETCH_SITE_URL"
+          [ -n "$INKFETCH_RELAY_URL" ] && DEFINES="$DEFINES --dart-define=INKFETCH_RELAY_URL=$INKFETCH_RELAY_URL"
+          [ -n "$INKFETCH_RELAY_TOKEN" ] && DEFINES="$DEFINES --dart-define=INKFETCH_RELAY_TOKEN=$INKFETCH_RELAY_TOKEN"
+          flutter build apk --release --split-per-abi $DEFINES
+          flutter build apk --release $DEFINES
 
       - name: Collect APKs
         run: |
@@ -89,7 +98,14 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build windows --release
+      - name: Build Windows release
+        shell: pwsh
+        run: |
+          $defines = @()
+          if ($env:INKFETCH_SITE_URL) { $defines += "--dart-define=INKFETCH_SITE_URL=$env:INKFETCH_SITE_URL" }
+          if ($env:INKFETCH_RELAY_URL) { $defines += "--dart-define=INKFETCH_RELAY_URL=$env:INKFETCH_RELAY_URL" }
+          if ($env:INKFETCH_RELAY_TOKEN) { $defines += "--dart-define=INKFETCH_RELAY_TOKEN=$env:INKFETCH_RELAY_TOKEN" }
+          flutter build windows --release @defines
 
       - name: Package portable zip
         shell: pwsh

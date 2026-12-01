@@ -22,6 +22,13 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
+# 站点/中转地址来自环境变量，不写进仓库。未提供时构建出的
+# 是「无自建站点」的降级版：更新检查走 GitHub Release，加速入口隐藏。
+$defines = @()
+if ($env:INKFETCH_SITE_URL) { $defines += "--dart-define=INKFETCH_SITE_URL=$env:INKFETCH_SITE_URL" }
+if ($env:INKFETCH_RELAY_URL) { $defines += "--dart-define=INKFETCH_RELAY_URL=$env:INKFETCH_RELAY_URL" }
+if ($env:INKFETCH_RELAY_TOKEN) { $defines += "--dart-define=INKFETCH_RELAY_TOKEN=$env:INKFETCH_RELAY_TOKEN" }
+
 $root = Get-Location
 $releaseDir = Join-Path $root "build\windows\x64\runner\Release"
 $distDir = Join-Path $root "dist"
@@ -41,7 +48,13 @@ if (!$SkipBuild) {
     & $flutter pub get | Out-Host
 
     Write-Host "==> flutter build windows --release" -ForegroundColor Cyan
-    & $flutter build windows --release
+    if ($defines.Count -gt 0) {
+        Write-Host "    注入配置：$($defines -join ' ')"
+        & $flutter build windows --release @defines
+    } else {
+        Write-Host "    未提供 INKFETCH_* 环境变量，构建无站点的降级版" -ForegroundColor Yellow
+        & $flutter build windows --release
+    }
     if ($LASTEXITCODE -ne 0) { throw "flutter build windows 失败" }
 }
 

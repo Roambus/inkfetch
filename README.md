@@ -25,7 +25,7 @@
 
 ## 下载
 
-在 [Releases](https://github.com/Roambus/inkfetch/releases) 或[官网](https://www.<SITE>/inkfetch/)获取最新版本。
+在 [Releases](https://github.com/Roambus/inkfetch/releases) 或[官网](https://<SITE>/inkfetch/)获取最新版本。
 
 应用启动后会自动检查官网有没有新版本，弹窗里可以直接去下载，也可以跳过这个版本。
 

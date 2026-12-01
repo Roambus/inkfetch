@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'endpoints.dart';
+
+export 'endpoints.dart'
+    show kRelayBaseUrl, kRelayToken, kRelayConfigured, kRelayProbeUrl;
+
 // 用户的阿里云中转。
 //
 // 用途限定得很死：**只做访问加速，不做下载中转**。
@@ -17,19 +22,16 @@ import 'dart:io';
 //   1. 测「本机 → 中转服务器」的往返延迟（拉一个约 2KB 的探针文件）；
 //   2. 测「本机 → GitHub 直连」的往返延迟；
 //   3. 只有中转明显更快时才用，否则不碰。
-
-/// 中转服务的基础地址与口令。
-///
-/// 口令不是安全边界（客户端代码里必然可见），只是防止这个端点被
-/// 扫描到后当成公开免费代理滥用。
-const String kRelayBaseUrl = 'https://www.<SITE>';
-const String kRelayToken = '<RELAY_TOKEN>';
+//
+// 中转的地址与口令都不写死在源码里，由编译期注入
+// （`INKFETCH_RELAY_URL` / `INKFETCH_RELAY_TOKEN`，见 endpoints.dart）。
+// 未注入时 [kRelayConfigured] 为 false，界面应隐藏加速入口。
+//
+// 口令本身不是安全边界（客户端代码里必然可见），服务端的
+// GitHub 主机名白名单才是；口令只用来防止端点被扫到后当免费代理。
 
 /// 服务端放的探针文件路径（约 2KB）。
 const String kRelayProbePath = '/download/../../var/www/relay/probe.txt';
-
-/// 实际可访问的探针地址：直接放在站点根下的一个固定文件。
-const String kRelayProbeUrl = '$kRelayBaseUrl/relay-probe.txt';
 
 /// 一次 HTTP 往返的测量结果。
 class RoundTrip {
@@ -159,7 +161,16 @@ Future<RelayAssessment> assessRelay({
   Duration timeout = const Duration(seconds: 8),
   String directUrl = 'https://api.github.com/meta',
 }) async {
-  final relayFuture = measureRoundTrip(kRelayProbeUrl, timeout: timeout);
+  final probe = kRelayProbeUrl;
+  if (probe == null) {
+    // 中转未配置：只测直连，评估结果自然不会推荐中转。
+    final toDirect = await measureRoundTrip(directUrl, timeout: timeout);
+    return RelayAssessment(
+      toRelay: const RoundTrip.failed('中转未配置'),
+      toGithubDirect: toDirect,
+    );
+  }
+  final relayFuture = measureRoundTrip(probe, timeout: timeout);
   final directFuture = measureRoundTrip(directUrl, timeout: timeout);
   final toRelay = await relayFuture;
   final toDirect = await directFuture;
@@ -173,11 +184,13 @@ Future<Map<String, dynamic>?> fetchViaRelay(
   String path, {
   Duration timeout = const Duration(seconds: 10),
 }) async {
+  final base = kRelayBaseUrl;
+  if (base == null || kRelayToken.isEmpty) return null;
   final client = HttpClient()
     ..connectionTimeout = timeout
     ..userAgent = 'InkFetch/1.0';
   try {
-    final url = '$kRelayBaseUrl/gh/api/${path.replaceFirst(RegExp(r'^/'), '')}';
+    final url = '$base/gh/api/${path.replaceFirst(RegExp(r'^/'), '')}';
     final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
     request.headers.set('X-InkFetch-Relay', kRelayToken);
     final response = await request.close().timeout(timeout);
@@ -200,12 +213,14 @@ Future<String?> fetchTextViaRelay(
   String path, {
   Duration timeout = const Duration(seconds: 15),
 }) async {
+  final base = kRelayBaseUrl;
+  if (base == null || kRelayToken.isEmpty) return null;
   final client = HttpClient()
     ..connectionTimeout = timeout
     ..userAgent = 'InkFetch/1.0';
   try {
     final url =
-        '$kRelayBaseUrl/gh/raw/${path.replaceFirst(RegExp(r'^/'), '')}';
+        '$base/gh/raw/${path.replaceFirst(RegExp(r'^/'), '')}';
     final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
     request.headers.set('X-InkFetch-Relay', kRelayToken);
     final response = await request.close().timeout(timeout);

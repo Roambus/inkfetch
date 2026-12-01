@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-URL = "https://www.<SITE>/inkfetch/"
+URL = "https://<SITE>/inkfetch/"
 
 
 def main() -> int:

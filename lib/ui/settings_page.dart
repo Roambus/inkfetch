@@ -304,7 +304,7 @@ class SettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            kHomepageUrl,
+            kHomepageUrl ?? 'https://github.com/Roambus/inkfetch',
             style: TextStyle(
               fontFamily: kMono,
               fontFamilyFallback: kMonoFallback,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkfetch/core/endpoints.dart';
 import 'package:inkfetch/core/update_check.dart';
 
 /// 联网验证：官网的版本清单真的能取到、能被解析。
@@ -8,12 +9,18 @@ import 'package:inkfetch/core/update_check.dart';
 /// 单元测试里的 fetch 是注入的假数据，只用它无法证明「应用内检查更新」
 /// 在真实网络下能工作。这一条真的去拉官网，确认整条链路通。
 ///
-/// 网络不通时自动跳过，不让 CI 因为环境问题红掉。
+/// 站点地址是编译期注入的（INKFETCH_SITE_URL）。没注入时这些用例
+/// 自动跳过，而不是硬失败——仓库里不保存真实域名。
 void main() {
   test('真的能从官网取到版本清单', () async {
-    final text = await fetchSmallText(kVersionManifestUrl);
+    final url = kVersionManifestUrl;
+    if (url == null) {
+      markTestSkipped('未注入 INKFETCH_SITE_URL，跳过官网联网验证');
+      return;
+    }
+    final text = await fetchSmallText(url);
     if (text == null) {
-      markTestSkipped('取不到 ${kVersionManifestUrl}，跳过联网验证');
+      markTestSkipped('取不到 $url，跳过联网验证');
       return;
     }
     // 能取到就必须是合法 JSON 且带 version
@@ -25,7 +32,6 @@ void main() {
     expect(result.source, '官网');
     // 0.0.1 一定比任何真实版本旧
     expect(result.hasUpdate, isTrue);
-    print('官网版本 ${result.latest}（来源 ${result.source}）');
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('已是最新时不提示更新', () async {
@@ -38,11 +44,16 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('官网图标可下载（设置页与品牌标记用同一张）', () async {
+    final site = kSiteBaseUrl;
+    if (site == null) {
+      markTestSkipped('未注入 INKFETCH_SITE_URL，跳过图标联网检查');
+      return;
+    }
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
     try {
       final req = await client.getUrl(
-        Uri.parse('https://www.<SITE>/inkfetch/assets/cat-ink-cut.png'),
+        Uri.parse('$site/inkfetch/assets/cat-ink-cut.png'),
       );
       final res = await req.close().timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) {

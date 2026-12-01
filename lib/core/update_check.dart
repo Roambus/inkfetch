@@ -3,7 +3,10 @@ import 'dart:io';
 
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'endpoints.dart';
 import 'platform.dart';
+
+export 'endpoints.dart' show kHomepageUrl, kVersionManifestUrl;
 
 /// 版本检查。
 ///
@@ -12,15 +15,13 @@ import 'platform.dart';
 /// 这是单文件免安装的工具，用户随时可以自己换掉那个 exe。
 ///
 /// 关于「官网版本」的取得方式，这里有一条明确的优先级：
-///   1. 主站 `https://www.<SITE>/inkfetch/version.json`；
-///   2. 主站取不到时，走 GitHub Release 的 tag。
+///   1. 主站版本清单（地址由 `INKFETCH_SITE_URL` 注入，见 endpoints.dart）；
+///   2. 主站未配置或取不到时，走 GitHub Release 的 tag。
 /// 两条都拿不到就当「检查失败」安静退出，不弹任何东西——
 /// 网络不通不是用户需要处理的问题。
-const String kHomepageUrl = 'https://www.<SITE>/inkfetch/';
-
-/// 版本清单地址。放在产品主页同目录下，和下载文件放在一起，
-/// 发布时只需要替换这一个 JSON。
-const String kVersionManifestUrl = 'https://www.<SITE>/inkfetch/version.json';
+///
+/// 注意：站点地址不再写死在这里。未注入 `INKFETCH_SITE_URL` 时，
+/// 第 1 步直接跳过，只走 GitHub Release 兜底，功能仍然可用。
 
 /// 兜底：GitHub 仓库的 latest release。
 const String kGitHubLatestReleaseUrl =
@@ -99,15 +100,18 @@ Future<String> currentAppVersion() async {
 /// 拉取线上版本。
 ///
 /// [fetch] 允许注入，测试里用它避免真的联网。
+/// [manifestUrl] 也允许注入：站点地址来自编译期配置，测试不该依赖它。
 Future<UpdateCheckResult> checkForUpdate({
   Future<String?> Function(String url)? fetch,
   String? currentVersion,
+  String? manifestUrl,
 }) async {
   final current = currentVersion ?? await currentAppVersion();
   final getter = fetch ?? fetchSmallText;
 
-  // 1) 主站清单
-  final raw = await getter(kVersionManifestUrl);
+  // 1) 主站清单（未注入站点地址时跳过，直接走兜底）
+  final resolvedManifest = manifestUrl ?? kVersionManifestUrl;
+  final raw = resolvedManifest == null ? null : await getter(resolvedManifest);
   if (raw != null && raw.trim().isNotEmpty) {
     try {
       final json = jsonDecode(raw);
@@ -196,7 +200,11 @@ Future<String?> fetchSmallText(String url) async {
 }
 
 /// 打开官网。桌面用系统浏览器，Android 交给系统 Intent。
-Future<void> openHomepage() => NativeBridge.openUrl(kHomepageUrl);
+///
+/// 未配置站点地址时退回 GitHub 仓库页，保证按钮始终有去处。
+Future<void> openHomepage() => NativeBridge.openUrl(
+  kHomepageUrl ?? 'https://github.com/Roambus/inkfetch',
+);
 
 /// 打开 Release 页面（拿不到时退回仓库地址）。
 Future<void> openReleasePage([String? url]) =>
