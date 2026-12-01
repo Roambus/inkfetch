@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
@@ -8,6 +9,7 @@ import 'package:crypto/crypto.dart';
 import 'models.dart';
 import 'resume_store.dart';
 import 'scheduler.dart';
+import 'steal_policy.dart';
 
 const int _maxAttempts = 9;
 const int _maxSiteErrors = 4;
@@ -42,6 +44,13 @@ class _Part {
   int get remaining => end - start + 1 - written;
   /// 还没写的那段是否够长，值得再对半切给空闲线程。
   bool get canSplit => remaining > 2 * _minTailPart;
+
+  /// 这一片被「重复下载」抢过几次。
+  ///
+  /// 与 canSplit 抢尾不同：抢尾是把 [end] 压下来、各自下不同的段，
+  /// 两边不重叠。这里记的是**同一段被两个连接同时下**的次数，
+  /// 用来防止反复复制同一个卡住的分片。
+  int stealAttempts = 0;
 }
 
 class DownloadResult {
@@ -60,6 +69,12 @@ class DownloadResult {
   /// 是否与 GitHub 官方 digest 比对通过。
   final bool shaVerified;
 
+  /// 本地算出的 SHA-256 与官方 digest 不一致。
+  ///
+  /// 单独标出来是给命令行用的：这种情况要返回「校验失败」的退出码，
+  /// 与普通的网络 / 分片失败区分开，脚本才能决定是重试还是报警。
+  final bool shaMismatch;
+
   const DownloadResult({
     required this.success,
     required this.cancelled,
@@ -73,6 +88,7 @@ class DownloadResult {
     required this.averageSpeedBps,
     required this.sites,
     this.shaVerified = false,
+    this.shaMismatch = false,
   });
 }
 
@@ -122,6 +138,179 @@ class _WorkerState {
   int get written => activeWritten;
 }
 
+/// 一次「重复下载」：某个连接正在把一段数据重新下一遍。
+///
+/// 与抢尾的区别：抢尾是把 [end] 压下来、两边下**不同**的段；
+/// 这里是两边下**同一**段，谁先完成算谁的，输的一方丢缓冲。
+class _DuplicateRun {
+  final _Part target;
+
+  /// 输掉/取消时置为 true，下载循环看到就立刻收手。
+  bool cancelled = false;
+
+  /// 这一份已经下了多少字节。
+  int written = 0;
+
+  _DuplicateRun(this.target);
+}
+
+/// 一轮内的抢占状态机。
+///
+/// 放在独立对象里，是为了让「什么时候抢、抢几个、抢完怎么收」这三件事
+/// 集中在一处，而不是散在 worker 循环里。
+class _StealContext {
+  final StealPolicy policy;
+
+  /// 正在重复下载的那些分片。
+  final Map<int, List<_DuplicateRun>> runs = {};
+
+  /// 上一轮判据用的快照时间，控制检查频率。
+  DateTime lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 检查间隔。
+  ///
+  /// 原来定 3 秒，实测发现**小文件在 1 秒内就下完了**，判据一次都没跑到，
+  /// 抢占等于没启用。现在改成 700ms：慢源停滞本来也要 8 秒才判定，
+  /// 700ms 的检查频率足够在小文件上抓到机会，又不会密到反复空转
+  /// （每次检查只是遍历在途分片，开销很小）。
+  static const checkInterval = Duration(milliseconds: 700);
+
+  _StealContext({required this.policy});
+
+  int get activeCount {
+    var n = 0;
+    for (final list in runs.values) {
+      n += list.where((r) => !r.cancelled).length;
+    }
+    return n;
+  }
+
+  /// 取消所有还在跑的重复下载，返回仍然活跃的数量（0）。
+  int cancelAll() {
+    for (final list in runs.values) {
+      for (final run in list) {
+        run.cancelled = true;
+      }
+    }
+    runs.clear();
+    return 0;
+  }
+
+  /// 从候选里挑出这次该抢的分片。
+  ///
+  /// [inFlight] 是当前正在下载的分片，[now] 用来算闲置时长。
+  List<_DuplicateRun> pick(
+    Iterable<_Part> inFlight, {
+    required int idleWorkers,
+    required DateTime now,
+  }) {
+    if (now.difference(lastCheck) < checkInterval) return const [];
+    lastCheck = now;
+
+    final candidates = <StealCandidate>[];
+    for (final part in inFlight) {
+      if (part.remaining <= 0) continue;
+      candidates.add(
+        StealCandidate(
+          chunk: part.chunk,
+          remaining: part.remaining,
+          idleFor: now.difference(part.lastProgressAt),
+          steals: part.stealAttempts,
+          inFlight: true,
+        ),
+      );
+    }
+    if (candidates.isEmpty) return const [];
+
+    final decision = planSteals(
+      candidates: candidates,
+      idleWorkers: idleWorkers,
+      activeSteals: activeCount,
+      policy: policy,
+    );
+    if (decision.isEmpty) return const [];
+
+    final byChunk = {for (final p in inFlight) p.chunk: p};
+    final created = <_DuplicateRun>[];
+    for (final chunk in decision.targets) {
+      final part = byChunk[chunk];
+      if (part == null) continue;
+      // 同一个分片已经在被抢了，不再叠一份
+      final existing = runs[chunk];
+      if (existing != null && existing.any((r) => !r.cancelled)) continue;
+      final run = _DuplicateRun(part);
+      (runs[chunk] ??= []).add(run);
+      part.stealAttempts += 1;
+      created.add(run);
+    }
+    return created;
+  }
+
+  /// 一份重复下载结束了，从记录里摘掉。
+  void finish(int chunk, _DuplicateRun run) {
+    final list = runs[chunk];
+    if (list == null) return;
+    list.remove(run);
+    if (list.isEmpty) runs.remove(chunk);
+  }
+}
+
+/// 抢占监管者。
+///
+/// 存在的理由是实测暴露的一个设计缺陷：如果抢占只由「闲着的 worker」
+/// 发起，那么在 12 条连接对应几十个分片的正常场景里，worker 几乎从不
+/// 空闲——`_claimDuplicate()` 一次都等不到机会，整个抢占机制等于没启用
+/// （端到端测试里 24MB 文件跑完，重复下载 0 次）。
+///
+/// 所以改成一个独立的定时器：它不参与分片分配，只负责周期性地看
+/// 「谁一直慢」，然后用**自己新开的连接**把那段重复拉一遍。
+/// 这样即使所有 worker 都在忙，慢源那一小段也有人来帮。
+class _StealSupervisor {
+  final DownloadJob _job;
+  final _StealContext _ctx;
+  Timer? _timer;
+  bool _busy = false;
+
+  _StealSupervisor(this._job, this._ctx);
+
+  void start() {
+    _timer?.cancel();
+    _timer = Timer.periodic(_StealContext.checkInterval, (_) {
+      if (_busy) return;
+      unawaited(_tick());
+    });
+  }
+
+  void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> _tick() async {
+    if (_job._abort || _job._cancelled || _job._paused) return;
+    if (_job._client == null || _job._raf == null) return;
+
+    final idle = _job._idleDuplicateSlots();
+    if (idle <= 0) return;
+
+    final runs = _ctx.pick(
+      _job._inFlight,
+      idleWorkers: idle,
+      now: DateTime.now(),
+    );
+    if (runs.isEmpty) return;
+
+    _busy = true;
+    try {
+      // 只取一个：这一轮抢一份就够了，剩下的交给下一个 tick，
+      // 避免一次涌上去把所有带宽都摊在重复下载上。
+      await _job._runDuplicateFromSupervisor(runs.first);
+    } finally {
+      _busy = false;
+    }
+  }
+}
+
 class DownloadJob {
   final String taskId;
   final ParsedUrl parsed;
@@ -131,6 +320,9 @@ class DownloadJob {
   final bool verifySha;
   final void Function(DownloadSnapshot snapshot) onUpdate;
 
+  /// 抢占策略。默认值保守，由调用方按需要换（例如命令行可以用 aggressive）。
+  final StealPolicy stealPolicy;
+
   /// 断点续传状态写到哪里：Windows 注入注册表实现，其他平台用默认的文件实现。
   final ResumeStore resumeStore;
 
@@ -138,6 +330,9 @@ class DownloadJob {
   HttpClient? _client;
   RandomAccessFile? _raf;
   final AsyncMutex _writeMutex = AsyncMutex();
+
+  /// 当前这一轮的抢占执行器；轮次之间为 null。
+  _StealContext? _stealCtx;
 
   int _total = 0;
   int _chunkSize = 0;
@@ -183,6 +378,7 @@ class DownloadJob {
     required this.verifySha,
     required this.onUpdate,
     this.resumeStore = const FileResumeStore(),
+    this.stealPolicy = const StealPolicy(),
   });
 
   bool get isPaused => _paused;
@@ -279,6 +475,7 @@ class DownloadJob {
               false,
               error: 'SHA-256 校验失败：镜像文件可能被篡改',
               sha256: hash,
+              shaMismatch: true,
             );
           }
           _shaVerified = true;
@@ -367,11 +564,27 @@ class DownloadJob {
       final workerCount = workerSites.length;
       final workers = <Future<void>>[];
       final activeSites = <int>{...alive};
+      final stealCtx = _StealContext(policy: stealPolicy);
+      _stealCtx = stealCtx;
       for (final siteIndex in workerSites) {
         if (_abort) break;
         workers.add(_workerLoop(siteIndex, activeSites, workerCount));
       }
+      // 起一个独立的监管者：它不管分片怎么分配，只负责发现
+      // 「某条连接一直很慢」然后复制那一段给空闲连接去并行抢。
+      //
+      // 为什么不能只靠 worker 自己发起：12 条连接对应几十个分片时，
+      // worker 几乎从不空闲，`_claimDuplicate()` 永远等不到机会。
+      // 而抢占的价值恰恰在于「有连接慢得离谱」这种时候——
+      // 必须从一个不参与下载的视角去观察。
+      final supervisor = _StealSupervisor(this, stealCtx);
+      supervisor.start();
+
       await Future.wait(workers);
+      supervisor.stop();
+      // 本轮所有 worker 已退出，还在飞行的重复下载没有意义了。
+      stealCtx.cancelAll();
+      _stealCtx = null;
       if (_abort) break;
       alive
         ..clear()
@@ -406,6 +619,10 @@ class DownloadJob {
       // 而不是立刻 return——否则最容易在最后几十 KB 时留下一条
       // 慢连接孤独收尾，表现为进度卡在 99.x% 不动。
       var part = _queue.isNotEmpty ? _takePart(workerCount) : _stealTail();
+      if (part != null) {
+        // 有正常分片可下时，优先下正常分片——重复下载只是填空，
+        // 不能抢在真正有意义的活前面。
+      }
       if (part == null) {
         var waited = 0;
         while (!_abort && !_cancelled && waited < 40 && _queue.isEmpty) {
@@ -422,8 +639,28 @@ class DownloadJob {
             part = _takeoverStalled(DateTime.now());
             if (part != null) break;
           }
+          // 以上都是「把不同的一段分给我」。如果还是没活，就考虑
+          // **重复下载**某一段：慢源攥着它不动，我这边同时下一份，
+          // 谁先完成算谁的。
+          //
+          // 注意这里不等 waited 攒够——能走到这一轮说明我确实闲着，
+          // 那就有资格去抢。等太久只会让闲连接空转。
+          final dup = _claimDuplicate();
+          if (dup != null) {
+            await _runDuplicate(worker, dup);
+            break;
+          }
         }
-        if (part == null) return;
+        if (part == null) {
+          // 收尾之前再看一眼有没有值得重复下载的分片：空闲连接
+          // 停在这里太浪费，而慢源可能还要磨很久。
+          final dup = _claimDuplicate();
+          if (dup != null) {
+            await _runDuplicate(worker, dup);
+            continue;
+          }
+          return;
+        }
       }
       final chunkIndex = part.chunk;
       final attempts = _attempts[chunkIndex];
@@ -513,6 +750,165 @@ class DownloadJob {
     if (progress != null) progress.bytes += bytes;
     if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
       _completedChunkSet.add(chunkIndex);
+    }
+  }
+
+  /// 还能再开几个「重复下载」。
+  ///
+  /// 与 worker 是否空闲无关——监管者用自己新开的连接，
+  /// 所以这里只受策略里的并发上限约束。
+  int _idleDuplicateSlots() {
+    final ctx = _stealCtx;
+    if (ctx == null) return 0;
+    return math.max(0, ctx.policy.maxConcurrentSteals - ctx.activeCount);
+  }
+
+  /// 由监管者发起的重复下载。
+  ///
+  /// 挑一个吞吐最高的源来拉这一段：抢的目的就是「换条更快的路」，
+  /// 如果还用那个慢源去抢，等于什么也没改变。
+  Future<void> _runDuplicateFromSupervisor(_DuplicateRun run) async {
+    if (_sites.isEmpty) return;
+    // 选当前实测速度最高的源
+    var best = -1;
+    var bestSpeed = -1;
+    for (var i = 0; i < _sites.length; i++) {
+      final progress = _progressByIndex[i];
+      final speed = progress?.speedBps ?? _sites[i].speedBps;
+      if (speed > bestSpeed) {
+        bestSpeed = speed;
+        best = i;
+      }
+    }
+    if (best < 0) return;
+    final worker = _WorkerState(best, _sites[best]);
+    await _runDuplicate(worker, run);
+  }
+
+  /// 认领一份「重复下载」。没有可抢的就返回 null。
+  ///
+  /// 「闲连接」的定义是本条的难点。最初写成「计划连接数 - 正在下载的分片数」，
+  /// 结果是**永远为 0**：正常下载时每个 worker 都攥着一个分片，
+  /// 两个数字必然相等，抢占逻辑等于从来没被启用过。
+  ///
+  /// 正确的判断依据是**调用它的这个 worker 自己闲着**——能走到这里，
+  /// 就说明它没有分片可下、也抢不到尾巴。此时它就是那个"闲置源"，
+  /// 让它去重复下载某一段是纯增量，不会减少任何正在进行的下载。
+  _DuplicateRun? _claimDuplicate() {
+    final ctx = _stealCtx;
+    if (ctx == null) return null;
+    if (_paused || _abort || _cancelled) return null;
+    final runs = ctx.pick(_inFlight, idleWorkers: 1, now: DateTime.now());
+    return runs.isEmpty ? null : runs.first;
+  }
+
+  /// 把一段数据重新下一遍，下到内存缓冲里。
+  ///
+  /// 三个关键点：
+  ///
+  /// **一、必须用缓冲，不能直接写文件。** 同一段有两个连接在写，
+  /// 直接写会互相覆盖出坏数据。缓冲下来、确认完整，再一次性落到
+  /// 正式位置——这样赢的那份是原子的，输的那份碰不到文件。
+  ///
+  /// **二、记账只记「真正新增的字节」。** 重复下载的字节在结果上会
+  /// 和原持有者的进度重叠，两边都记会让总进度超过 100%。所以这里
+  /// 落盘后重新按文件真实状态校正该分片已完成量，而不是简单相加。
+  ///
+  /// **三、允许失败。** 原持有者还在下，重复下载失败不影响最终结果，
+  /// 所以这里任何异常都静默放弃，不抛给上层。
+  Future<void> _runDuplicate(
+    _WorkerState worker,
+    _DuplicateRun run,
+  ) async {
+    final target = run.target;
+    final start = target.start + target.written;
+    final end = target.end;
+    final expected = end - start + 1;
+    if (expected <= 0) {
+      _stealCtx?.finish(target.chunk, run);
+      return;
+    }
+
+    final buffer = BytesBuilder(copy: false);
+    var written = 0;
+    var complete = false;
+
+    try {
+      final request = await _client!.getUrl(Uri.parse(worker.site.url));
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
+      final response = await request.close().timeout(
+        const Duration(seconds: 40),
+      );
+      if (response.statusCode != HttpStatus.partialContent) {
+        await response.drain<void>().catchError((_) {});
+        return;
+      }
+      final contentRange = response.headers.value(
+        HttpHeaders.contentRangeHeader,
+      );
+      final parsedRange = contentRange == null
+          ? null
+          : parseContentRange(contentRange);
+      if (parsedRange == null ||
+          parsedRange.$1 != start ||
+          parsedRange.$2 != end) {
+        await response.drain<void>().catchError((_) {});
+        return;
+      }
+
+      await for (final chunk in response.timeout(_stallTimeout)) {
+        if (_abort || _cancelled || run.cancelled) break;
+        if (_paused) break;
+        if (chunk.isEmpty) continue;
+        final remain = expected - written;
+        buffer.add(chunk.length <= remain ? chunk : chunk.sublist(0, remain));
+        written += chunk.length;
+        run.written = written;
+        if (written >= expected) break;
+      }
+      complete = written >= expected;
+    } catch (_) {
+      complete = false;
+    } finally {
+      _stealCtx?.finish(target.chunk, run);
+    }
+
+    if (!complete || _abort || _cancelled) return;
+    // 到我写文件时可能原持有者已经把这片做完了，别白写。
+    if (_completedChunkSet.contains(target.chunk)) return;
+
+    final bytes = buffer.takeBytes();
+    if (bytes.length != expected) return;
+
+    await _writeMutex.run(() async {
+      await _raf!.setPosition(start);
+      await _raf!.writeFrom(bytes);
+    });
+
+    // 让原持有者立刻收手：把它的可写上界压到它已经写到的位置之前，
+    // 它下一轮读 part.end 时会当作「被抢尾」正常结束。
+    final holderWritten = target.start + target.written;
+    target.end = holderWritten - 1;
+
+    // 这一片现在从 start 到 end 都有数据了。完成量取「已写到的位置」
+    // 与原来进度的较大者——不是相加，否则会和原持有者的进度重复计算。
+    final reached = end + 1 - target.start;
+    _chunkDoneBytes[target.chunk] = math.min(
+      _chunkLength(target.chunk),
+      math.max(_chunkDoneBytes[target.chunk], reached),
+    );
+    if (_chunkDoneBytes[target.chunk] >= _chunkLength(target.chunk)) {
+      _completedChunkSet.add(target.chunk);
+    }
+    // 进度按真实新增量补记，避免总进度跳变
+    final added = math.max(0, reached - holderWritten + target.start);
+    if (added > 0) {
+      _completedBytes += added;
+      _sessionBytes += added;
+      final progress = _progressByIndex[worker.siteIndex];
+      if (progress != null) progress.bytes += added;
     }
   }
 
@@ -933,6 +1329,7 @@ class DownloadJob {
     bool cancelled = false,
     String? error,
     String? sha256,
+    bool shaMismatch = false,
   }) {
     _clock.stop();
     final elapsed = _clock.elapsedMilliseconds;
@@ -952,6 +1349,7 @@ class DownloadJob {
       averageSpeedBps: success ? avg : 0,
       sites: _siteProgress,
       shaVerified: _shaVerified,
+      shaMismatch: shaMismatch,
     );
   }
 
