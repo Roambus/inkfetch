@@ -221,7 +221,10 @@ class _HomePageState extends State<HomePage> {
                     style: TextStyle(fontSize: 13.5, color: palette.ink),
                     decoration: InputDecoration(
                       isDense: true,
-                      hintText: '粘贴 GitHub 文件、Release、压缩包或 Gist 链接',
+                      // 现在支持的不止 GitHub 文件：仓库链接、Release 页、
+                      // Hugging Face、以及套了镜像前缀的链接都能直接粘。
+                      // 提示里写全，否则用户根本不知道可以这么用。
+                      hintText: '粘贴链接：GitHub 文件 / 仓库 / Release，或 Hugging Face 模型',
                       prefixIcon: null,
                     ),
                   ),
@@ -467,8 +470,9 @@ class _HomePageState extends State<HomePage> {
   /// 示例链接做成可点的整行，每行说明它是什么类型的链接——
   /// 比三条下划线 URL 有用得多。
   ///
-  /// 用的是本项目自己的仓库：真能下、大小有区分，
-  /// Release 那条还带官方 digest，能顺带演示 SHA-256 校验。
+  /// 选这几条的标准是「点了真的能下」，而且覆盖现在支持的全部入口：
+  /// 单文件、仓库快照、Release 资产、Hugging Face 模型。
+  /// 最后一条尤其重要：很多用户不知道这个工具也能下 HF。
   Widget _buildExamples(BuildContext context) {
     final palette = AppPalette.of(context);
     final examples = [
@@ -486,6 +490,11 @@ class _HomePageState extends State<HomePage> {
         'Release 资产',
         'scrcpy-LiteUI · Kuaitou-v2.1.0.exe',
         'https://github.com/Roambus/scrcpy-LiteUI/releases/download/v2.1.0/Kuaitou-v2.1.0.exe',
+      ),
+      (
+        'HF 模型',
+        'gpt2 · config.json',
+        'https://hf-mirror.com/openai-community/gpt2/resolve/main/config.json',
       ),
     ];
     return Column(

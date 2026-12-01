@@ -180,17 +180,21 @@ class _HistoryRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          if (completed)
+          if (completed) ...[
             IconButton(
               tooltip: '打开文件',
               onPressed: () => controller.openHistoryFile(entry),
               icon: const Icon(Icons.open_in_new_rounded, size: 17),
             ),
-          IconButton(
-            tooltip: '打开文件夹',
-            onPressed: () => controller.openHistoryFolder(entry),
-            icon: const Icon(Icons.folder_open_outlined, size: 17),
-          ),
+            // 「打开文件夹」只在完成时给：取消或失败的任务没有这个文件，
+            // 点了只会定位到一个空目录（或者干脆什么也不发生），
+            // 看起来像按钮坏了。
+            IconButton(
+              tooltip: '打开文件夹',
+              onPressed: () => controller.openHistoryFolder(entry),
+              icon: const Icon(Icons.folder_open_outlined, size: 17),
+            ),
+          ],
           PopupMenuButton<String>(
             tooltip: '更多操作',
             icon: const Icon(Icons.more_horiz_rounded, size: 18),
