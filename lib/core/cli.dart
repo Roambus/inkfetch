@@ -20,7 +20,8 @@ import 'mirrors.dart';
 import 'models.dart';
 import 'probe.dart';
 import 'resume_store.dart';
-import 'url_parser.dart';
+import 'github_release.dart';
+import 'site_parser.dart';
 
 /// 显示名与版本号。
 ///
@@ -55,6 +56,7 @@ const String kCliUsage = '''
 
 参数
   --url <链接>      下载 GitHub 文件 / Release 资产 / 仓库压缩包 / Gist
+  --list <链接>     列出这个链接下可以下载的内容（仓库快照 / Release 资产）
   --probe <链接>    只探测可用镜像与线程分配，不下载
   --out <目录>      保存目录；相对路径按当前工作目录解析，默认系统下载目录
   --no-verify       跳过 SHA-256 校验（默认开启；跳过时 sha256 字段为 null）
@@ -67,11 +69,12 @@ const String kCliUsage = '''
   0 成功   1 参数错误   2 下载失败（含被中断）   3 SHA-256 校验失败
 ''';
 
-enum CliCommand { download, probe, listMirrors, version, help }
+enum CliCommand { download, probe, list, listMirrors, version, help }
 
 const Map<CliCommand, String> _commandFlags = {
   CliCommand.download: '--url',
   CliCommand.probe: '--probe',
+  CliCommand.list: '--list',
   CliCommand.listMirrors: '--list-mirrors',
   CliCommand.version: '--version',
   CliCommand.help: '--help',
@@ -134,6 +137,7 @@ CliArgs? parseCliArgs(List<String> argv) {
 
   String? url;
   String? probeUrl;
+  String? listUrl;
   String? out;
   var json = false;
   var noVerify = false;
@@ -169,6 +173,13 @@ CliArgs? parseCliArgs(List<String> argv) {
       case '--list-mirrors':
         listMirrors = true;
         index++;
+      case '--list':
+        if (listUrl != null) {
+          throw CliUsageException('--list 重复指定，只能给一个链接');
+        }
+        final (value, next) = _valueOf(argv, index, '--list');
+        listUrl = value;
+        index = next;
       case '--version':
         version = true;
         index++;
@@ -196,6 +207,7 @@ CliArgs? parseCliArgs(List<String> argv) {
   final commands = <CliCommand>[
     if (url != null) CliCommand.download,
     if (probeUrl != null) CliCommand.probe,
+    if (listUrl != null) CliCommand.list,
     if (listMirrors) CliCommand.listMirrors,
     if (version) CliCommand.version,
   ];
@@ -208,7 +220,12 @@ CliArgs? parseCliArgs(List<String> argv) {
   }
 
   final command = commands.single;
-  final target = command == CliCommand.download ? url : probeUrl;
+  final target = switch (command) {
+    CliCommand.download => url,
+    CliCommand.probe => probeUrl,
+    CliCommand.list => listUrl,
+    _ => null,
+  };
   if (target != null) {
     if (target.trim().isEmpty) {
       throw CliUsageException('${_commandFlags[command]} 的链接不能为空');
@@ -381,6 +398,8 @@ Future<int> runCli(List<String> argv, {CliIo? io}) async {
       return _runListMirrors(args, channel);
     case CliCommand.probe:
       return _runProbe(args, channel);
+    case CliCommand.list:
+      return _runList(args, channel);
     case CliCommand.download:
       return _runDownload(args, channel);
   }
@@ -472,7 +491,7 @@ Future<int> _runProbe(CliArgs args, CliIo io) async {
 
   ParsedUrl parsed;
   try {
-    parsed = parseGitHubUrl(url);
+    parsed = parseSiteUrl(url);
   } on UrlParseException catch (error) {
     return _fail(
       io,
@@ -561,6 +580,99 @@ Future<int> _runProbe(CliArgs args, CliIo io) async {
   return CliExit.ok;
 }
 
+/// `--list`：列出某个链接底下可以下载的东西。
+///
+/// 存在的理由：仓库链接在界面上会弹选择面板，但命令行没法弹窗。
+/// 没有这个命令，AI 拿到一个仓库链接就只能盲下一个 HEAD.zip，
+/// 拿不到「这个仓库还发布了哪些 Release 资产」这种信息。
+Future<int> _runList(CliArgs args, CliIo io) async {
+  final url = args.url!;
+  void note(String message) {
+    if (!args.json) io.writeErr('$message\n');
+  }
+
+  ParsedUrl parsed;
+  try {
+    parsed = parseSiteUrl(url);
+  } on UrlParseException catch (error) {
+    return _fail(
+      io,
+      json: args.json,
+      code: CliExit.badArgs,
+      message: error.message,
+      extra: {'url': url},
+    );
+  }
+
+  List<ParseChoice> choices;
+  try {
+    // 仓库链接：快照 + 最新 release 资产合并
+    // 其它链接：解析层已经给出的可选项（HF 单文件、已带 choice 的归档）
+    if (parsed.kind == UrlKind.archive && parsed.owner != null) {
+      note('正在读取仓库与最新 release…');
+      final fetched = await buildRepoChoicePanel(parsed: parsed);
+      choices = [...parsed.downloadableChoices, ...fetched];
+    } else {
+      choices = parsed.downloadableChoices;
+    }
+  } catch (error) {
+    return _fail(
+      io,
+      json: args.json,
+      code: CliExit.downloadFailed,
+      message: '读取可下载内容失败：$error',
+      extra: {'url': parsed.normalized},
+    );
+  }
+
+  // 同一项可能出现两次（解析层的快照 + 重新拉取的快照），去重。
+  // 纯提示项（例如「这个仓库没有 Release」）也保留在输出里——
+  // 对调用方来说「为什么没有别的选项」和「有什么选项」同样重要，
+  // 但用 selectable 字段标出来，不要让它看起来可以下载。
+  final seen = <String>{};
+  final unique = <ParseChoice>[];
+  for (final choice in choices) {
+    final key = choice.url.isNotEmpty ? choice.url : choice.label;
+    if (seen.add(key)) unique.add(choice);
+  }
+  final selectableCount = unique.where((c) => c.selectable).length;
+
+  if (args.json) {
+    _emitJson(io, {
+      'ok': true,
+      'url': parsed.normalized,
+      'kind': parsed.kind.name,
+      'count': selectableCount,
+      'choices': [
+        for (final choice in unique)
+          {
+            'label': choice.label,
+            'subtitle': choice.subtitle,
+            'url': choice.url,
+            'kind': choice.resourceKind.name,
+            'size': choice.size,
+            'detail': choice.detail,
+            'selectable': choice.selectable,
+          },
+      ],
+    });
+    return CliExit.ok;
+  }
+
+  if (selectableCount == 0) {
+    io.writeOut('这个链接里没有可选内容，可以直接下载：${parsed.normalized}\n');
+    return CliExit.ok;
+  }
+  io.writeOut('共 $selectableCount 项可下载：\n');
+  for (final choice in unique) {
+    io.writeOut(choice.selectable ? '  ${choice.label}' : '  （${choice.label}）');
+    if (choice.subtitle.isNotEmpty) io.writeOut('  —  ${choice.subtitle}');
+    io.writeOut('\n');
+    if (choice.url.isNotEmpty) io.writeOut('    ${choice.url}\n');
+  }
+  return CliExit.ok;
+}
+
 Future<int> _runDownload(CliArgs args, CliIo io) async {
   final url = args.url!;
   void note(String message) {
@@ -569,7 +681,7 @@ Future<int> _runDownload(CliArgs args, CliIo io) async {
 
   ParsedUrl parsed;
   try {
-    parsed = parseGitHubUrl(url);
+    parsed = parseSiteUrl(url);
   } on UrlParseException catch (error) {
     return _fail(
       io,
