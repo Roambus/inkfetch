@@ -16,12 +16,18 @@ void main() {
   group('仓库里不预置任何服务器地址', () {
     test('relay.dart 里没有写死的中转域名', () {
       final source = File('lib/core/relay.dart').readAsStringSync();
-      // 之前的实现把 https://www.roambus.me 写成了 kRelayBaseUrl，
-      // 现在这些常量必须彻底消失。
-      expect(source.contains('kRelayBaseUrl'), isFalse);
-      expect(source.contains('kRelayProbeUrl'), isFalse);
+      // 中转地址必须来自两个地方之一：编译期注入（endpoints.dart）
+      // 或用户手填。源码里不能出现任何**具体域名**。
+      //
+      // 注意 kRelayBaseUrl 这个名字是可以出现的——它是 endpoints.dart
+      // 导出的注入值，本身就可能是 null，不是「写死了某某域名」。
+      // 真正该禁的是具体网址字符串。
       expect(source.contains('roambus'), isFalse,
           reason: '中转地址不该在代码里出现任何具体域名');
+      expect(source.contains('relay.example'), isFalse);
+      // 允许的唯一硬编码是 GitHub 官方 API（那不是中转，是测速对照基准）
+      expect(source.contains('api.github.com'), isTrue,
+          reason: '直连对照基准应当是 GitHub 官方 API');
     });
 
     test('windows_proxy.dart 里没有写死的 PAC 地址', () {
@@ -110,10 +116,14 @@ void main() {
   });
 
   group('探针与 PAC 地址都从填写的地址推导', () {
-    test('探针地址拼在根路径下', () {
+    test('探针地址拼在根路径下，且去掉重复的斜杠', () {
       expect(
         relayProbeUrl('https://relay.example.com/'),
-        'https://relay.example.com/$kRelayProbeFile',
+        'https://relay.example.com/relay-probe.txt',
+      );
+      expect(
+        relayProbeUrl('https://relay.example.com'),
+        'https://relay.example.com/relay-probe.txt',
       );
     });
 
@@ -139,7 +149,7 @@ void main() {
   group('未配置时的行为：不报错、不发请求', () {
     test('未配置的评估结论是「未配置服务器」，不是「不可达」', () {
       final a = RelayAssessment.unconfigured();
-      expect(a.configured, isFalse);
+      expect(a.isUnconfigured, isTrue);
       expect(a.summary, '未配置服务器');
       expect(a.relayReachable, isFalse);
       expect(a.worthUsing, isFalse);
@@ -149,14 +159,14 @@ void main() {
       final stopwatch = Stopwatch()..start();
       final a = await assessRelay(baseUrl: null);
       stopwatch.stop();
-      expect(a.configured, isFalse);
+      expect(a.isUnconfigured, isTrue);
       // 真发了请求就不可能这么快（最短也是 TCP 握手）。
       expect(stopwatch.elapsedMilliseconds, lessThan(500));
     });
 
     test('assessRelay 地址不合法时同样立刻返回', () async {
       final a = await assessRelay(baseUrl: 'ftp://bad');
-      expect(a.configured, isFalse);
+      expect(a.isUnconfigured, isTrue);
       expect(a.summary, '未配置服务器');
     });
 

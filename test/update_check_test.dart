@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkfetch/core/update_check.dart';
 
+/// 测试专用清单地址：不依赖编译期注入的真实站点。
+const String _testManifest = 'https://site.test/inkfetch/version.json';
+
 void main() {
   group('compareVersions', () {
     test('按段比较数字', () {
@@ -70,8 +73,9 @@ void main() {
     test('读官网清单里的 version 字段', () async {
       final result = await checkForUpdate(
         currentVersion: '2.5.1',
+        manifestUrl: _testManifest,
         fetch: (url) async {
-          if (url == kVersionManifestUrl) {
+          if (url == _testManifest) {
             return '{"version":"2.6.0","url":"https://example.test/dl"}';
           }
           return null;
@@ -88,7 +92,7 @@ void main() {
       final result = await checkForUpdate(
         currentVersion: '2.5.1',
         fetch: (url) async {
-          if (url == kVersionManifestUrl) return null;
+          if (url == _testManifest) return null;
           if (url == kGitHubLatestReleaseUrl) {
             return '{"tag_name":"v2.7.0","html_url":"https://gh.test/r"}';
           }
@@ -114,7 +118,7 @@ void main() {
       final result = await checkForUpdate(
         currentVersion: '2.5.1',
         fetch: (url) async {
-          if (url == kVersionManifestUrl) return '<html>404</html>';
+          if (url == _testManifest) return '<html>404</html>';
           return '{"tag_name":"v2.6.3"}';
         },
       );
@@ -127,7 +131,7 @@ void main() {
       final result = await checkForUpdate(
         currentVersion: '2.5.1',
         fetch: (url) async {
-          if (url == kVersionManifestUrl) return '{"foo":"bar"}';
+          if (url == _testManifest) return '{"foo":"bar"}';
           return '{"tag_name":"2.6.1"}';
         },
       );

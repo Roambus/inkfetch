@@ -15,12 +15,14 @@
 """
 import asyncio
 import logging
+import os
 import re
 import sys
 
 LISTEN_HOST = "0.0.0.0"
-LISTEN_PORT = 8899
-TOKEN = "inkfetch-8f3a2c"
+LISTEN_PORT = int(os.environ.get("GHRELAY_PORT", "8899"))
+# 口令由环境变量注入，仓库里不留真实值。
+TOKEN = os.environ.get("GHRELAY_TOKEN", "")
 
 # 允许的目标主机名白名单（正则，整体匹配）
 ALLOW_HOSTS = re.compile(
@@ -125,15 +127,18 @@ async def handle(reader, writer):
                     supplied = decoded
             except Exception:
                 supplied = ""
-    # 口令校验。设计上只作为「轻量门槛」，真正的安兄边界是
+    # 口令校验。设计上只作为「轻量门槛」，真正的安全边界是
     # 下面的 github 主机名白名单——即使有人猜中口令，也只能连 GitHub，
     # 无法把这里当开放代理。
-    if supplied and supplied != TOKEN:
-        logging.warning("口令不匹配 supplied=%r", supplied)
+    #
+    # 注意：这里必须是 `not supplied or supplied != TOKEN`。
+    # 旧写法是 `if supplied and supplied != TOKEN`，导致**完全不带口令**
+    # 时条件为假、直接放行——等于没有校验，扫到端口就能白嫖。
+    if not supplied or supplied != TOKEN:
         writer.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
         await writer.drain()
         writer.close()
-        logging.warning("拒绝（口令错误） from %s", peer)
+        logging.warning("拒绝（口令缺失或不匹配） from %s", peer)
         return
 
     if method.upper() != "CONNECT":
@@ -174,6 +179,12 @@ async def handle(reader, writer):
 
 
 async def main():
+    if not TOKEN:
+        # 没有口令就等于没有门槛，绝不允许在空口令下启动。
+        raise SystemExit(
+            "GHRELAY_TOKEN 未设置，拒绝启动。"
+            "请用环境变量提供一个足够长的随机口令。"
+        )
     server = await asyncio.start_server(handle, LISTEN_HOST, LISTEN_PORT)
     logging.info("GitHub 专用代理监听 %s:%s", LISTEN_HOST, LISTEN_PORT)
     async with server:
@@ -183,5 +194,5 @@ async def main():
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KyboardInterrupt:
+    except KeyboardInterrupt:
         pass

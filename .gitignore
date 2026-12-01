@@ -65,5 +65,9 @@ app.*.map.json
 # 打包输出
 /dist/
 
-# DSH 工具产生的临时状态
+# Python 编译缓存
+__pycache__/
+*.pyc
+
+# DSH 自检产物
 .dsh/

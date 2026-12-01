@@ -23,9 +23,14 @@ void main() {
           : (throw StateError('缺少 docs/relay/inkfetch-gh.pac'));
     });
 
-    test('包含代理地址与端口', () {
-      expect(pac.contains('8.133.220.160:8899'), isTrue,
-          reason: 'PAC 里必须有中转地址，否则等于没配');
+    test('代理地址是占位符，而不是真实主机', () {
+      // 仓库里不写真实 IP/端口：PAC 模板只保留占位符，
+      // 真实地址由部署脚本替换。这条测试防止有人又把真地址提交回来。
+      expect(pac.contains('__INKFETCH_RELAY_HOST__'), isTrue,
+          reason: 'PAC 模板必须使用占位符');
+      final realIp = RegExp(r'\b\d{1,3}(\.\d{1,3}){3}\b');
+      expect(realIp.hasMatch(pac), isFalse,
+          reason: 'PAC 里不应出现真实 IPv4 地址');
     });
 
     test('必须保留 DIRECT 回退', () {

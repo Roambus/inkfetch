@@ -1,14 +1,24 @@
 # 产品主页
 
+<<<<<<< HEAD
 墨取的产品主页部署在 `https://www.roambus.me/inkfetch/`。
+=======
+墨取的产品主页部署在 `https://<SITE>/inkfetch/`。
+>>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 ## 文件在哪
 
 | 用途 | 服务器路径 |
 |---|---|
+<<<<<<< HEAD
 | 页面与资源 | `/var/www/roambus/inkfetch/` |
 | 版本清单 | `/var/www/roambus/inkfetch/version.json` |
 | 安装包 | `/var/www/roambus/download/` |
+=======
+| 页面与资源 | `/var/www/<SITE>/inkfetch/` |
+| 版本清单 | `/var/www/<SITE>/inkfetch/version.json` |
+| 安装包 | `/var/www/<SITE>/download/` |
+>>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 源码在本仓库 `product/site/`。静态文件由已有站点直接服务，不需要改 nginx 配置。
 
@@ -63,7 +73,11 @@ python tool\sync_site.py
 
 ## 主页入口
 
+<<<<<<< HEAD
 `www.roambus.me` 主页的「桌面工具」分组里有墨取的入口，指向 `/inkfetch/`。
+=======
+`<SITE>` 主页的「桌面工具」分组里有墨取的入口，指向 `/inkfetch/`。
+>>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 主页不是本仓库的文件，改动记录如下，方便以后核对：
 
@@ -71,7 +85,11 @@ python tool\sync_site.py
 - hero 文案：`两件桌面工具` → `三件桌面工具`
 - 卡片插在「桌面工具」的 `<ul class="stops">` 最前面，按站内链接（非下载）的写法
 
+<<<<<<< HEAD
 改动前的备份留在服务器：`/var/www/roambus/index.html.bak-before-inkfetch-20261126-150450`。
+=======
+改动前的备份留在服务器：`/var/www/<SITE>/index.html.bak-before-inkfetch-20261126-150450`。
+>>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 ## 截图验证的坑
 

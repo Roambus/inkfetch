@@ -387,13 +387,16 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            kHomepageUrl,
-            style: TextStyle(
-              fontFamily: kMono,
-              fontFamilyFallback: kMonoFallback,
-              fontSize: 10.5,
-              color: palette.faint,
+          // 官网地址由编译期注入，未注入时为 null。没有就不显示这一行，
+          // 而不是显示一个空字符串或写死的地址。
+          if (kHomepageUrl != null)
+            Text(
+              kHomepageUrl!,
+              style: TextStyle(
+                fontFamily: kMono,
+                fontFamilyFallback: kMonoFallback,
+                fontSize: 10.5,
+                color: palette.faint,
             ),
           ),
           const SizedBox(height: 16),

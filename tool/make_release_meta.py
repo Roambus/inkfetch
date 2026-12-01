@@ -69,7 +69,7 @@ def main(argv: list[str]) -> int:
     manifest = {
         "version": version,
         "releasedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "url": "https://www.roambus.me/inkfetch/",
+        "url": "https://<SITE>/inkfetch/",
         "notes": notes,
         "files": entries,
     }
