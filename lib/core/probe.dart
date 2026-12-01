@@ -394,6 +394,19 @@ Future<ProbeReport> probeSources(
   const maxProbed = 48;
   const enoughRangeSources = 4;
 
+  // 某些链接形态根本不可能有 Range 源，扫满 48 个是白费时间。
+  //
+  // 实测：GitHub 的仓库压缩包，github.com 会 302 到 codeload，而 codeload
+  // 忽略 Range 头、直接返回 200 + 完整文件。所以 archive 类型的候选里
+  // 一个 healthy 都不会有，但旧逻辑仍会把三层全扫完，48 个源 × 每个
+  // 近 300ms ≈ 14 秒，全花在注定没有结果的事情上。
+  //
+  // 这类链接只探少量源确认「能下、多快」，然后立刻交给单流下载。
+  final rangeImpossible =
+      parsed.kind == UrlKind.archive || parsed.kind == UrlKind.hfRepo;
+  final probeBudget = rangeImpossible ? 6 : maxProbed;
+  final enough = rangeImpossible ? 1 : enoughRangeSources;
+
   final sources = <SourceProbe>[];
   try {
     final digestFuture = _releaseDigest(parsed);
@@ -413,7 +426,7 @@ Future<ProbeReport> probeSources(
 
     var probed = 0;
     for (var tier = 0; tier < tiers.length; tier++) {
-      final remaining = maxProbed - probed;
+      final remaining = probeBudget - probed;
       if (remaining <= 0) break;
       final batch = tiers[tier].take(remaining).toList();
       if (batch.isEmpty) continue;
@@ -434,7 +447,7 @@ Future<ProbeReport> probeSources(
       final healthy = sources
           .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
           .length;
-      if (healthy >= enoughRangeSources) break;
+      if (healthy >= enough) break;
     }
 
     onProgress?.call('正在校验各镜像文件一致性…');
