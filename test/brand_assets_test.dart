@@ -40,13 +40,12 @@ void main() {
   });
 
   group('首页示例链接', () {
-    test('示例指向的文件在仓库里真实存在', () {
+    test('指向本仓库的示例，其路径真实存在', () {
       final home = File('lib/ui/home_page.dart').readAsStringSync();
-      // 抓出仓库内路径的示例（blob/main/...）
+      // 抓出仓库内路径的示例（blob/main/... 这种具体文件）
       final matches = RegExp(
         r'github\.com/Roambus/inkfetch/blob/main/([^'"'"']+)',
       ).allMatches(home);
-      expect(matches, isNotEmpty, reason: '至少要有一个指向本仓库的示例');
 
       for (final m in matches) {
         final path = m.group(1)!;
@@ -56,6 +55,20 @@ void main() {
           reason: '示例指向 $path，但文件不存在——用户点了会下载失败',
         );
       }
+    });
+
+    test('示例覆盖多种链接形态', () {
+      final home = File('lib/ui/home_page.dart').readAsStringSync();
+      // 示例是用户理解「这工具能干什么」的主要途径，
+      // 只给一种形态等于把其它能力藏起来。
+      expect(home.contains('github.com/Roambus/inkfetch'), isTrue,
+          reason: '应当有仓库链接示例（展示仓库识别）');
+      expect(home.contains('/archive/refs/heads/'), isTrue,
+          reason: '应当有仓库快照示例');
+      expect(home.contains('/releases/download/'), isTrue,
+          reason: '应当有 Release 资产示例');
+      expect(home.contains('hf-mirror.com'), isTrue,
+          reason: '应当有 Hugging Face 示例——这是最容易被忽略的能力');
     });
   });
 

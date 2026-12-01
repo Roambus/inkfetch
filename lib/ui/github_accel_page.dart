@@ -53,9 +53,11 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
                 children: [
                   PageHead(
                     title: 'GitHub 加速',
+                    // Windows 上写 hosts 需要管理员权限，会弹一次 UAC。
+                    // 提前说出来，用户点按钮时看到系统弹窗才不会以为出问题了。
                     subtitle: Platform.isAndroid
                         ? '用 DNS 分流接管 GitHub 域名解析，只影响这些域名。'
-                        : '把实测可用的 IP 写进系统 hosts，随时可以关掉。',
+                        : '把实测可用的 IP 写进系统 hosts。启用时系统会弹一次管理员授权。',
                     trailing: _StatusBadge(enabled: accel.enabled),
                   ),
                   const SizedBox(height: 22),

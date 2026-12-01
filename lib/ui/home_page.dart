@@ -477,9 +477,9 @@ class _HomePageState extends State<HomePage> {
     final palette = AppPalette.of(context);
     final examples = [
       (
-        '单文件',
-        'inkfetch · InkMono-Regular.ttf',
-        'https://github.com/Roambus/inkfetch/blob/main/assets/fonts/InkMono-Regular.ttf',
+        '仓库',
+        'inkfetch · 选文件或快照',
+        'https://github.com/Roambus/inkfetch',
       ),
       (
         '仓库快照',

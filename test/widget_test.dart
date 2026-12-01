@@ -67,19 +67,23 @@ void main() {
     expect(controller.urlInput, startsWith('https://github.com/'));
   });
 
-  testWidgets('三类示例链接分别覆盖单文件、仓库快照与 Release 资产', (tester) async {
+  testWidgets('示例链接覆盖仓库、快照、Release 与 Hugging Face 四类', (tester) async {
     final controller = AppController();
     await tester.pumpWidget(InkFetchApp(controller: controller, accel: AccelController()));
     await tester.pumpAndSettle();
 
-    // 三条示例各自代表的链接类型，用标签本身来锚定。
-    expect(find.text('单文件'), findsOneWidget);
+    // 示例是用户理解「这工具能干什么」的主要途径。
+    // 四类各给一条：少了哪一类，那项能力就等于被藏起来了。
+    // 用标签本身来锚定，不依赖具体文件名。
+    expect(find.text('仓库'), findsOneWidget);
     expect(find.text('仓库快照'), findsOneWidget);
     expect(find.text('Release 资产'), findsOneWidget);
+    expect(find.text('HF 模型'), findsOneWidget);
 
-    // 全部指向 Roambus 名下的仓库，不再混入第三方项目。
+    // 全部指向自有资源，不混入第三方项目。
     expect(find.textContaining('photocraft'), findsOneWidget);
     expect(find.textContaining('scrcpy-LiteUI'), findsOneWidget);
+    expect(find.textContaining('gpt2'), findsOneWidget);
     expect(find.textContaining('rust-lang'), findsNothing);
   });
 }
