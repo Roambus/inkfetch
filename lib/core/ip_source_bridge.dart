@@ -184,3 +184,174 @@ String _shortIp(String ip) {
   if (parts.length == 4) return '${parts[2]}.${parts[3]}';
   return ip;
 }
+
+/// 把 IP 池里的可用 IP 做成可以交给 [probeSources] 的额外源。
+///
+/// 这些源要真的被探测过才算「可用」：TCP 通不代表能拿数据。
+/// 所以这里对每条 IP 拉一小段真实字节，拿到大小与首段哈希，
+/// 上层再拿基准源比对——不同 IP 偶尔会返回错误页或旧版本。
+///
+/// 任何一条 IP 失败都只是跳过它，不影响其它 IP，也不抛异常：
+/// IP 源是增强项，不是必需项。
+Future<List<SourceProbe>> probeIpSources({
+  required String host,
+  required String url,
+  required List<IpRecord> ips,
+  required IpSourceBridge bridge,
+  int maxSources = 4,
+  int sampleBytes = 64 * 1024,
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  if (ips.isEmpty) return const [];
+
+  final sorted = ips.toList()
+    ..sort((a, b) => a.latencyMs.compareTo(b.latencyMs));
+  final picked = sorted.take(maxSources).toList();
+
+  final results = <SourceProbe>[];
+  for (var i = 0; i < picked.length; i++) {
+    final record = picked[i];
+    final started = DateTime.now();
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..autoUncompress = false
+      ..idleTimeout = timeout;
+    var ok = false;
+    var latencyMs = 0;
+    int? totalSize;
+    String? firstHash;
+    String? error;
+
+    try {
+      // 每条 IP 单独建一个 racer，而不是复用 bridge.racer：
+      // racer 的端口是构造时固定的（默认 443），而这里要按目标 URL
+      // 的实际端口来连——否则测试服务、非标准端口、明文 http 全都连不上。
+      final target = Uri.parse(url);
+      final port = target.hasPort
+          ? target.port
+          : (target.scheme == 'https' ? 443 : 80);
+      final racer = IpRacer(port: port, connectTimeout: timeout);
+      final single = IpPool()..add(
+        host,
+        record.ip,
+        latencyMs: record.latencyMs,
+        origin: 'IP 源探测',
+      );
+      client.connectionFactory = (Uri u, String? ph, int? pp) async {
+        final winner = await racer.raceTls(
+          u.host,
+          single.raceOrder(u.host),
+          pool: single,
+          timeout: timeout,
+        );
+        return ConnectionTask.fromSocket<Socket>(
+          Future<Socket>.value(winner.socket),
+          winner.socket.destroy,
+        );
+      };
+
+      final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
+      // 只要一小段：既验证能拿数据，又验证支持 Range
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${sampleBytes - 1}');
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/2.0');
+      final response = await request.close().timeout(timeout);
+      latencyMs = DateTime.now().difference(started).inMilliseconds;
+
+      if (response.statusCode == HttpStatus.partialContent ||
+          response.statusCode == HttpStatus.ok) {
+        final range = response.headers.value(HttpHeaders.contentRangeHeader);
+        if (range != null) {
+          final parsed = parseContentRangeHeader(range);
+          totalSize = parsed?.$3;
+        }
+        totalSize ??= int.tryParse(
+          response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
+        );
+        final bytes = <int>[];
+        await for (final chunk in response.timeout(timeout)) {
+          bytes.addAll(chunk);
+          if (bytes.length >= sampleBytes) break;
+        }
+        if (bytes.isNotEmpty) {
+          firstHash = fastHashHex(bytes);
+          ok = true;
+        } else {
+          error = '没有返回数据';
+        }
+      } else {
+        error = 'HTTP ${response.statusCode}';
+        await response.drain<void>().catchError((_) {});
+      }
+    } catch (e) {
+      error = '$e';
+    } finally {
+      client.close(force: true);
+    }
+
+    // 成功就回报给池子（更新 EWMA 延迟），失败记一次失败
+    if (ok) {
+      bridge.pool.reportSuccess(host, record.ip, latencyMs);
+    } else {
+      bridge.pool.reportFailure(host, record.ip);
+    }
+
+    results.add(
+      SourceProbe(
+        id: 'ip-${record.ip}',
+        name: 'IP ${_shortIp(record.ip)}',
+        url: url,
+        lane: 'ip',
+        status: ok ? ProbeStatus.healthy : ProbeStatus.failed,
+        supportsRange: ok,
+        totalSize: totalSize,
+        latencyMs: latencyMs,
+        speedBps: ok && latencyMs > 0 ? (sampleBytes * 1000 ~/ latencyMs) : 0,
+        firstHash: firstHash,
+        score: ok ? (1.0 / (1 + latencyMs / 100.0)) : 0.0,
+        maxConns: 3,
+        error: error,
+        experimental: false,
+      ),
+    );
+  }
+  return results;
+}
+
+/// 解析 `Content-Range: bytes 0-1023/12345`，返回 (start, end, total)。
+(int, int, int?)? parseContentRangeHeader(String value) {
+  // 允许 bytes 与数字之间、数字与斜杠之间有任意空白
+  final match = RegExp(
+    r'bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)',
+  ).firstMatch(value);
+  if (match == null) return null;
+  final start = int.tryParse(match.group(1)!);
+  final end = int.tryParse(match.group(2)!);
+  if (start == null || end == null) return null;
+  final totalText = match.group(3);
+  final total = totalText == '*' ? null : int.tryParse(totalText ?? '');
+  return (start, end, total);
+}
+
+/// 首段内容哈希：用 64-bit FNV-1a，够用来判断「是不是同一份数据」。
+///
+/// 不直接用 SHA-256 是因为这里只做一致性比对，不要求抗碰撞；
+/// 每次探测都算加密哈希会让大批量探测变慢。
+///
+/// Dart 的 int 在 VM 上是 64 位有符号，乘法的溢出会变成负数，
+/// 而 `toRadixString` 会带出负号。所以必须每步都掩回无符号位域，
+/// 最后再按位拼十六进制——直接在负数上截断字符串会得到错的哈希。
+String fastHashHex(List<int> bytes) {
+  var hash = 0xcbf29ce484222325;
+  for (final b in bytes) {
+    hash ^= b;
+    // 每步都截到 64 位无符号范围，避免累成负数
+    hash = (hash * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+  }
+  // 分成高低两个 32 位分别转十六进制：任何一段都不会是负数，
+  // 拼起来一定是 16 位，不依赖字符串截断。
+  final hi = (hash >> 32) & 0xFFFFFFFF;
+  final lo = hash & 0xFFFFFFFF;
+  return hi.toRadixString(16).padLeft(8, '0') +
+      lo.toRadixString(16).padLeft(8, '0');
+}

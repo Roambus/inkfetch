@@ -368,6 +368,15 @@ Future<ProbeReport> probeSources(
   ProbeOptions options, {
   List<String> disabledMirrors = const [],
   void Function(String message)? onProgress,
+  /// 额外的下载源（例如「同域名的不同 IP」）。
+  ///
+  /// 由调用方在外面准备好再传进来，而不是在这里自己去解析、测速：
+  /// 探测这一层的职责是「给候选源打分成可用/不可用」，不该顺带做
+  /// IP 收集那种会失败、会拖时间的副作用。
+  ///
+  /// 传进来的源会参与同一套首段哈希校验与连接分配，所以它们必须
+  /// 指向**同一个文件**——IP 源天然满足这点（只是换了个拨号目标）。
+  List<SourceProbe> extraSources = const [],
 }) async {
   final started = Stopwatch()..start();
   final candidates = buildCandidates(parsed, disabledMirrors);
@@ -459,6 +468,33 @@ Future<ProbeReport> probeSources(
       if (byRank != 0) return byRank;
       return b.score.compareTo(a.score);
     });
+
+    // 外部准备好的额外源（IP 源）追加进来。
+    //
+    // 放在最后追加而不是一开始就混进候选：它们不参与镜像探测的那套
+    // 分层扫描（测速逻辑不同），但必须经过上面同一套首段哈希校验——
+    // 不同 IP 偶尔会返回错误页或旧版本，把坏数据拼进结果比慢更糟。
+    if (extraSources.isNotEmpty) {
+      final baselineHash = baseline?.firstHash;
+      for (final source in extraSources) {
+        if (source.status == ProbeStatus.failed) continue;
+        // 有基准哈希就核对，没有就保留（无基准时无法判断真假）
+        if (baselineHash != null) {
+          final sizeOk = source.totalSize == null ||
+              baseline?.totalSize == null ||
+              source.totalSize == baseline!.totalSize;
+          if (source.firstHash != baselineHash || !sizeOk) {
+            source.identityOk = false;
+            source.status = ProbeStatus.failed;
+            source.score = 0;
+            source.error = '首段内容与基准源不一致，已隔离';
+            continue;
+          }
+          source.identityOk = true;
+        }
+        sources.add(source);
+      }
+    }
 
     int? firstKnownSize;
     if (baseline?.totalSize != null) {
