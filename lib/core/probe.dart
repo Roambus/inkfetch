@@ -149,7 +149,30 @@ Future<SourceProbe> _probeOne(
     if (contentEncoding != null &&
         contentEncoding.toLowerCase() != 'identity') {
       await response.drain<void>().catchError((_) {});
-      return _failedProbe(candidate, '镜像返回了压缩响应，无法校验分片', status);
+      // 某些镜像（实测 hf-mirror 对部分小文件）即使请求里写了
+      // Accept-Encoding: identity 仍会返回压缩内容。
+      //
+      // 这类响应不能用来分片：解开之后拿到的字节偏移与文件里的
+      // 位置对不上，拼出来就是坏文件。但「不能分片」不等于「不能下」——
+      // 只有单文件、无 Range 才是真的没希望，所以这里降级为
+      // noRange 而不是 failed，让它去做单流兜底。
+      return SourceProbe(
+        id: candidate.id,
+        name: candidate.name,
+        url: candidate.url,
+        lane: candidate.lane,
+        status: ProbeStatus.noRange,
+        httpStatus: status,
+        supportsRange: false,
+        totalSize: totalSize,
+        contentType: contentType,
+        latencyMs: stopwatch.elapsed.inMilliseconds,
+        speedBps: 0,
+        score: 0,
+        maxConns: 1,
+        error: '响应被压缩（$contentEncoding），只能单流下载',
+        experimental: candidate.experimental,
+      );
     }
     if (contentRange != null && contentRange.$1 != 0) {
       await response.drain<void>().catchError((_) {});

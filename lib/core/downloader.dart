@@ -1083,16 +1083,41 @@ class DownloadJob {
         final encoding = response.headers.value(
           HttpHeaders.contentEncodingHeader,
         );
-        if (encoding != null && encoding.toLowerCase() != 'identity') {
+        // 单流下载可以接受压缩响应，分片下载不能。
+        //
+        //   分片：解压后字节偏移与文件位置对不上，拼出来是坏文件，绝不能用。
+        //   单流：整份文件从头到尾一次写完，没有偏移问题，解压后就是原文件。
+        //         实测 hf-mirror 对部分小文件即使请求了 identity 仍返回 gzip，
+        //         这时若直接放弃，用户就永远下不了那个文件。
+        //
+        // HttpClient 的 autoUncompress 在创建时统一关掉了（分片需要原始字节），
+        // 所以这里自己解压。
+        final encodingName = encoding?.toLowerCase();
+        final compressed = encodingName != null && encodingName != 'identity';
+        if (compressed && _total != 0) {
+          // 已知总大小的场景走的是分片路径，不该到这里；
+          // 真到了说明源被标错，跳过更安全。
           await response.drain<void>().catchError((_) {});
           continue;
         }
-        if (_total == 0 && response.contentLength > 0) {
+        if (_total == 0 && response.contentLength > 0 && !compressed) {
           _total = response.contentLength;
         }
-        await for (final chunk in response.timeout(
+        // 按响应头挑解压流；未知编码只能放弃这个源。
+        Stream<List<int>> body = response.timeout(
           const Duration(seconds: 35),
-        )) {
+        );
+        if (compressed) {
+          if (encodingName == 'gzip' || encodingName == 'x-gzip') {
+            body = response.timeout(const Duration(seconds: 35)).transform(gzip.decoder);
+          } else if (encodingName == 'deflate') {
+            body = response.timeout(const Duration(seconds: 35)).transform(zlib.decoder);
+          } else {
+            await response.drain<void>().catchError((_) {});
+            continue;
+          }
+        }
+        await for (final chunk in body) {
           if (_abort) throw _AbortSignal();
           if (_paused) {
             await _idleWhilePaused();
