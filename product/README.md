@@ -1,24 +1,14 @@
 # 产品主页
 
-<<<<<<< HEAD
-墨取的产品主页部署在 `https://www.roambus.me/inkfetch/`。
-=======
-墨取的产品主页部署在 `https://<SITE>/inkfetch/`。
->>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
+墨取的产品主页部署在 `https://<SITE>/inkfetch/`（`<SITE>` 是部署站点的根域名）。
 
 ## 文件在哪
 
 | 用途 | 服务器路径 |
 |---|---|
-<<<<<<< HEAD
-| 页面与资源 | `/var/www/roambus/inkfetch/` |
-| 版本清单 | `/var/www/roambus/inkfetch/version.json` |
-| 安装包 | `/var/www/roambus/download/` |
-=======
 | 页面与资源 | `/var/www/<SITE>/inkfetch/` |
 | 版本清单 | `/var/www/<SITE>/inkfetch/version.json` |
 | 安装包 | `/var/www/<SITE>/download/` |
->>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 源码在本仓库 `product/site/`。静态文件由已有站点直接服务，不需要改 nginx 配置。
 
@@ -51,7 +41,8 @@
 不要手改版本号和哈希，容易漏。按顺序跑：
 
 ```powershell
-# 1. 改 pubspec.yaml 的 version（例如 2.6.0 → 2.7.0，build 号 +1）
+# 1. 改 pubspec.yaml 的 version（例如 2.7.0 → 2.8.0，build 号 +1）
+#    同时改 lib/core/cli.dart 的 kCliAppVersion（CLI 拿不到 PackageInfo）
 # 2. 构建
 flutter build windows --release
 powershell -File scripts\build_single_exe.ps1 -SkipBuild
@@ -59,7 +50,8 @@ flutter build apk --release --target-platform android-arm64
 # ...每个 ABI 各构建一次，复制到 dist\
 
 # 3. 生成版本清单（读 dist\ 里的实际文件，算 SHA-256）
-python tool\make_release_meta.py 2.7.0 "这一版改了什么"
+$env:INKFETCH_SITE_URL = "https://你的站点"
+python tool\make_release_meta.py 2.8.0 "这一版改了什么"
 
 # 4. 把版本号/哈希/体积同步进页面
 python tool\sync_site.py
@@ -67,17 +59,31 @@ python tool\sync_site.py
 # 5. 上传：index.html、version.json、assets\、dist\ 里的安装包
 ```
 
+**`INKFETCH_SITE_URL` 是必须的**：它写进 `version.json` 的 `url` 字段，应用内「去下载」按钮打开的就是它。没设这个变量脚本会直接报错退出，而不是生成一个带占位符的清单——带着占位符发布出去，用户的按钮就点了没反应。
+
 `tool/sync_site.py` 会改这几处：按钮与链接里的版本号、Windows 的 `data-sha` 与展示用短哈希、四个体积数字、三个 APK 的下载文件名。跑完可以搜一下页面里还有没有旧版本号残留。
 
-`test/brand_assets_test.dart` 会检查页面版本与 `pubspec.yaml` 是否一致，不一致就失败——所以忘了改会在这里被拦下。
+`test/brand_assets_test.dart` 会检查页面版本与 `pubspec.yaml` 是否一致，`test/cli_version_test.dart` 会检查 CLI 常量与 `pubspec.yaml` 是否一致——忘了改会在测试阶段被拦下。
+
+## 凭据与地址不写死在仓库里
+
+这个仓库是公开的，所以以下三样都通过编译期注入，源码里只有 `String.fromEnvironment`：
+
+```
+--dart-define=INKFETCH_SITE_URL=https://example.com
+--dart-define=INKFETCH_RELAY_URL=https://relay.example.com
+--dart-define=INKFETCH_RELAY_TOKEN=xxxxxxxx
+```
+
+未注入时**安全降级**而不是崩溃：更新检查直接走 GitHub Release，加速入口隐藏。
+
+用户也可以在应用设置里手动填写加速服务器地址，那是注入值之外的第二个来源——两条路都没有时，中转功能显示「未配置服务器」，不影响下载与 hosts 方案。
+
+发版时注意：`make_release_meta.py` 的站点地址来自环境变量（见上），**不要**把它改回硬编码。
 
 ## 主页入口
 
-<<<<<<< HEAD
-`www.roambus.me` 主页的「桌面工具」分组里有墨取的入口，指向 `/inkfetch/`。
-=======
 `<SITE>` 主页的「桌面工具」分组里有墨取的入口，指向 `/inkfetch/`。
->>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 主页不是本仓库的文件，改动记录如下，方便以后核对：
 
@@ -85,11 +91,7 @@ python tool\sync_site.py
 - hero 文案：`两件桌面工具` → `三件桌面工具`
 - 卡片插在「桌面工具」的 `<ul class="stops">` 最前面，按站内链接（非下载）的写法
 
-<<<<<<< HEAD
-改动前的备份留在服务器：`/var/www/roambus/index.html.bak-before-inkfetch-20261126-150450`。
-=======
 改动前的备份留在服务器：`/var/www/<SITE>/index.html.bak-before-inkfetch-20261126-150450`。
->>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
 
 ## 截图验证的坑
 

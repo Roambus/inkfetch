@@ -53,13 +53,10 @@ InkFetch.exe --version
 
 ## 下载
 
-<<<<<<< HEAD
-在 [Releases](https://github.com/Roambus/inkfetch/releases) 或[官网](https://www.roambus.me/inkfetch/)获取最新版本。
-=======
-在 [Releases](https://github.com/Roambus/inkfetch/releases) 或[官网](https://<SITE>/inkfetch/)获取最新版本。
->>>>>>> 5099fb0b7aa1aba0ceaf1f1f867568c9b3be913d
+在 [Releases](https://github.com/Roambus/inkfetch/releases) 获取最新版本。
 
-应用启动后会自动检查官网有没有新版本，弹窗里可以直接去下载，也可以跳过这个版本。
+应用启动后会自动检查有没有新版本，弹窗里可以直接去下载，也可以跳过这个版本。
+更新源优先用编译期注入的站点（`INKFETCH_SITE_URL`），未注入时回退到 GitHub Release。
 
 | 产物 | 说明 |
 | --- | --- |

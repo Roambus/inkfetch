@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -48,6 +49,21 @@ def main(argv: list[str]) -> int:
         print(f"没有 {DIST}", file=sys.stderr)
         return 1
 
+    # 站点根地址从环境变量来，不写死在脚本里。
+    #
+    # 这是仓库公开之后的要求：源码里不该出现真实域名。
+    # 但 version.json 里的 url 必须是真地址，否则应用内「去下载」按钮
+    # 会打开一个无效链接。所以发版时由人显式提供。
+    site = os.environ.get("INKFETCH_SITE_URL", "").strip().rstrip("/")
+    if not site:
+        print(
+            "缺少 INKFETCH_SITE_URL。这个值会写进 version.json 的 url 字段，"
+            "应用内「去下载」按钮打开的就是它，所以不能用占位符。\n"
+            "  例：INKFETCH_SITE_URL=https://example.com python tool/make_release_meta.py 2.8.0",
+            file=sys.stderr,
+        )
+        return 1
+
     files = sorted(p for p in DIST.iterdir() if p.is_file() and p.suffix in (".exe", ".apk"))
     if not files:
         print("dist/ 里没有 exe / apk", file=sys.stderr)
@@ -61,7 +77,7 @@ def main(argv: list[str]) -> int:
                 "size": path.stat().st_size,
                 "sizeLabel": human_size(path.stat().st_size),
                 "sha256": sha256_of(path),
-                "url": f"/download/{path.name}",
+                "url": f"{site}/download/{path.name}",
             }
         )
         print(f"  {path.name}  {human_size(path.stat().st_size)}  {entries[-1]['sha256'][:16]}…")
@@ -69,7 +85,7 @@ def main(argv: list[str]) -> int:
     manifest = {
         "version": version,
         "releasedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "url": "https://<SITE>/inkfetch/",
+        "url": f"{site}/inkfetch/",
         "notes": notes,
         "files": entries,
     }
