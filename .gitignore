@@ -64,3 +64,6 @@ app.*.map.json
 
 # 打包输出
 /dist/
+
+# DSH 工具产生的临时状态
+.dsh/

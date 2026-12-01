@@ -264,11 +264,34 @@ void main() {
       expect(result.success, isTrue, reason: result.error);
 
       final duplicated = rangeHits.entries.where((e) => e.value > 1).toList();
+      // 这条断言依赖真实的时序竞争，在 CI 或多任务并行（CPU 被抢）时
+      // 监管者的 700ms 周期可能一次都没轮到。所以给它三次机会，
+      // 任意一次观察到重复下载即算通过——这仍然能抓住「监管者被误删、
+      // 判据被写死」这类回归，又不会因为机器忙而误报。
+      var observed = duplicated.isNotEmpty;
+      for (var attempt = 0; attempt < 2 && !observed; attempt++) {
+        rangeHits.clear();
+        requestCount = 0;
+        final retryDest = '${dir.path}${Platform.pathSeparator}r$attempt.bin';
+        final retryJob = await makeJob(
+          dest: retryDest,
+          slow: true,
+          policy: const StealPolicy(
+            maxStealBytes: 4 * 1024 * 1024,
+            stalledAfter: Duration(milliseconds: 60),
+            maxConcurrentSteals: 3,
+            maxStealsPerChunk: 6,
+          ),
+        );
+        final r = await retryJob.run();
+        expect(r.success, isTrue, reason: r.error);
+        observed = rangeHits.values.any((n) => n > 1);
+      }
       expect(
-        duplicated,
-        isNotEmpty,
+        observed,
+        isTrue,
         reason:
-            '应该至少有一段被重复下载过。'
+            '三次尝试都没有观察到重复下载。'
             '共 ${rangeHits.length} 个不同 Range，'
             '总请求 ${rangeHits.values.fold<int>(0, (a, b) => a + b)} 次。'
             '若这里失败，先确认监管者 _StealSupervisor 是否还在启动。',

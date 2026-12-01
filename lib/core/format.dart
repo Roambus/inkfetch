@@ -43,6 +43,13 @@ String kindLabel(UrlKind kind) => switch (kind) {
   UrlKind.release => 'Release 资产',
   UrlKind.archive => '仓库压缩包',
   UrlKind.gist => 'Gist',
+  UrlKind.hfFile => 'Hugging Face 文件',
+  UrlKind.hfRepo => 'Hugging Face 仓库',
+};
+
+String siteLabel(SiteKind site) => switch (site) {
+  SiteKind.github => 'GitHub',
+  SiteKind.huggingFace => 'Hugging Face',
 };
 
 String laneLabel(String lane) => switch (lane) {

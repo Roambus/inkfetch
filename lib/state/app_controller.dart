@@ -11,6 +11,7 @@ import '../core/mirrors.dart';
 import '../core/models.dart';
 import '../core/platform.dart';
 import '../core/probe.dart';
+import '../core/relay.dart';
 import '../core/resume_store.dart';
 import '../core/storage.dart';
 import '../core/update_check.dart';
@@ -63,6 +64,59 @@ class AppController extends ChangeNotifier {
 
   int noticeSeq = 0;
   String? notice;
+
+  /// ── 加速服务器（中转）配置状态 ─────────────────────────────
+  /// 正在跑「测试连接」。
+  bool testingRelay = false;
+
+  /// 上一次测试连接的结果；null 表示还没测过。
+  RelayTestResult? relayTestResult;
+
+  /// 测一次用户填写的加速服务器。
+  ///
+  /// 失败不弹通知、不抛异常：这是用户主动点的一次探测，结果就摆在那行
+  /// 文字里。地址没填或格式不对时立刻返回，一个请求都不发。
+  Future<void> testRelayConnection(String? rawUrl) async {
+    if (testingRelay) return;
+    final error = relayBaseUrlError(rawUrl);
+    final normalized = normalizeRelayBaseUrl(rawUrl);
+    if (error != null || normalized == null) {
+      relayTestResult = RelayTestResult(
+        ok: false,
+        error: error ?? '未配置服务器',
+      );
+      _safeNotify();
+      return;
+    }
+    testingRelay = true;
+    relayTestResult = null;
+    _safeNotify();
+    try {
+      final trip = await measureRoundTrip(
+        relayProbeUrl(normalized)!,
+        headers: const {'X-InkFetch-Relay': kRelayToken},
+      );
+      if (!trip.ok) {
+        relayTestResult = RelayTestResult(
+          ok: false,
+          error: trip.error ?? '连不上',
+        );
+      } else if (trip.bytes == 0) {
+        // 能连上但探针是空的：多半是 404 占了 200，或文件被清掉了。
+        relayTestResult = const RelayTestResult(
+          ok: false,
+          error: '服务器有响应，但没有取到探针文件',
+        );
+      } else {
+        relayTestResult = RelayTestResult(ok: true, latencyMs: trip.totalMs);
+      }
+    } catch (error) {
+      relayTestResult = RelayTestResult(ok: false, error: error.toString());
+    } finally {
+      testingRelay = false;
+      _safeNotify();
+    }
+  }
 
   /// ── 版本检查状态 ────────────────────────────────────────────
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
@@ -184,6 +238,26 @@ class AppController extends ChangeNotifier {
     }
     _safeNotify();
   }
+
+  /// 把「用户在选择面板里挑好的那一项」落成可直接下载的链接。
+  ///
+  /// 之后一切（探测、下载、重试、加入队列）都只认 [urlInput]，
+  /// 不需要各自再处理一遍"这个链接下面有多个文件"这件事。
+  void setResolvedUrl(ParsedUrl resolved) {
+    parsed = resolved;
+    urlInput = resolved.normalized;
+    // 换了目标，之前的探测结果作废。
+    report = null;
+    reportUrl = null;
+    probeError = null;
+    probeMessage = '';
+    _safeNotify();
+    final note = resolved.note;
+    if (note != null && note.isNotEmpty) _emitNotice(note);
+  }
+
+  /// 界面层遇到需要告诉用户的问题时用这个，不要直接弹 SnackBar。
+  void notifyError(String message) => _emitNotice(message);
 
   Future<ProbeReport?> probe({bool silent = false, bool force = false}) async {
     if (probing || downloading) return null;
@@ -740,6 +814,26 @@ class AppController extends ChangeNotifier {
     settings.deepProbeAll = value;
     await _store.saveSettings(settings);
     _safeNotify();
+  }
+
+  /// 保存用户填写的中转服务器地址。
+  ///
+  /// 传 null 或空串表示「清空配置」，回落到未配置状态。地址在这里不校验
+  /// 合法性——输入框已经拦过一遍了；即便存进来一个坏地址，中转相关功能
+  /// 也只会在使用时安静失败，不会影响下载。
+  Future<void> setRelayBaseUrl(String? value) async {
+    final normalized = normalizeRelayBaseUrl(value);
+    final raw = (value ?? '').trim();
+    // 非空但规整不出来 = 用户存了个不合法的地址，此时保持原样存下，
+    // 让设置页能把错误显示出来；真正的中转调用会自己判定为不可用。
+    final next = normalized ?? (raw.isEmpty ? null : raw);
+    if (settings.relayBaseUrl == next) return;
+    settings.relayBaseUrl = next;
+    // 先通知界面再落盘：设置是内存里的状态，存盘只是持久化。
+    // 存储在某些环境里会慢（注册表、平台通道），不该让输入框的反馈
+    // 等它——用户点完「保存」，页面上就应该立刻变。
+    _safeNotify();
+    await _store.saveSettings(settings);
   }
 
   Future<void> toggleMirror(String id, bool enabled) async {

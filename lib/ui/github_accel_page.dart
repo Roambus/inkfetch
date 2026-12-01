@@ -72,6 +72,9 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
                     if (accel.relay != null) ...[
                       const SizedBox(height: 16),
                       _relayCard(context, palette, accel, narrow),
+                    ] else if (!accel.relayConfigured) ...[
+                      const SizedBox(height: 16),
+                      _relayUnconfiguredCard(palette),
                     ],
                     if (accel.bestIp != null) ...[
                       const SizedBox(height: 16),
@@ -471,6 +474,56 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
           ],
         ),
       ],
+    );
+  }
+
+  /// 没填加速服务器时，中转这块只说明「未配置」，不摆一堆空数字。
+  ///
+  /// 关键是不能让用户以为功能坏了：这不是错误，只是他没配。
+  Widget _relayUnconfiguredCard(AppPalette palette) {
+    return AppCard(
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SectionHeader(
+              title: '中转线路',
+              trailing: Text(
+                '未配置',
+                style: TextStyle(fontSize: 11, color: palette.faint),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              decoration: BoxDecoration(
+                color: palette.surfaceAlt,
+                borderRadius: BorderRadius.circular(8),
+                border: Border(
+                  left: BorderSide(color: palette.borderStrong, width: 2.5),
+                ),
+              ),
+              child: Text(
+                '未配置服务器',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.5,
+                  fontWeight: FontWeight.w600,
+                  color: palette.muted,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '中转是可选的第二条路：用自己的服务器替 GitHub 的访问类请求提速。'
+              '不填也能正常下载，hosts 方案不受影响。要启用就到设置里填写服务器地址。',
+              style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

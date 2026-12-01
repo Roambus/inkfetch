@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../core/format.dart';
 import '../core/mirrors.dart';
 import '../core/models.dart';
+import '../core/relay.dart';
 import '../core/update_check.dart';
 import '../state/app_controller.dart';
 import 'theme.dart';
@@ -32,6 +33,8 @@ class SettingsPage extends StatelessWidget {
               _buildDestination(context),
               const SizedBox(height: 12),
               _buildPerformance(context),
+              const SizedBox(height: 12),
+              _buildRelay(context),
               const SizedBox(height: 12),
               _buildAppearance(context),
               const SizedBox(height: 12),
@@ -194,8 +197,89 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  Widget _buildAppearance(BuildContext context) {
+  /// 加速服务器（中转）。
+  ///
+  /// 这里是一个空输入框——应用不带任何预置服务器，仓库里也没有。不填
+  /// 就只是「没有这条加速路径」，下载和 hosts 方案照常工作。
+  Widget _buildRelay(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final saved = c.settings.relayBaseUrl;
+    final normalized = normalizeRelayBaseUrl(saved);
+    final hasValue = (saved ?? '').isNotEmpty;
+    final result = c.relayTestResult;
+
     return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: '加速服务器',
+            subtitle: '可选。填了才会用它测速与分流，不填不影响下载',
+            trailing: hasValue
+                ? null
+                : Text(
+                    '未配置',
+                    style: TextStyle(fontSize: 11, color: palette.faint),
+                  ),
+          ),
+          const SizedBox(height: 14),
+          _RelayUrlField(
+            key: const ValueKey('relay-url-field'),
+            initialValue: saved ?? '',
+            onSubmitted: c.setRelayBaseUrl,
+            onTest: c.testRelayConnection,
+            testing: c.testingRelay,
+          ),
+          const SizedBox(height: 10),
+          if (!hasValue)
+            Text(
+              '需要一台自己的服务器：把 PAC 与探针文件放上去，'
+              '地址填在这里。留空就是不用中转。',
+              style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.6),
+            )
+          else if (normalized == null)
+            Text(
+              '这个地址还不能用：${relayBaseUrlError(saved) ?? '格式不对'}',
+              style: TextStyle(fontSize: 11.5, color: palette.danger, height: 1.6),
+            )
+          else
+            Row(
+              children: [
+                Icon(Icons.link_rounded, size: 13, color: palette.faint),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    normalized,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: kMono,
+                      fontFamilyFallback: kMonoFallback,
+                      fontSize: 10.5,
+                      color: palette.faint,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          if (result != null) ...[
+            const SizedBox(height: 10),
+            _RelayTestLine(result: result),
+          ],
+          const SizedBox(height: 12),
+          Divider(color: palette.border, height: 1),
+          const SizedBox(height: 10),
+          Text(
+            '中转只用于 api.github.com 与小文本等「访问类」请求，'
+            '不代理 Release 资产和仓库归档的下载——那会占满你的服务器带宽。',
+            style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.6),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppearance(BuildContext context) {    return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -497,6 +581,184 @@ class _ThemeChoice extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// 中转服务器地址的输入框。
+///
+/// 校验放在输入时就做（[relayBaseUrlError]），保存时才把尾部斜杠去掉：
+/// 让用户实时看到「还差什么」，而不是等到按了按钮才被打回。
+class _RelayUrlField extends StatefulWidget {
+  final String initialValue;
+  final ValueChanged<String?> onSubmitted;
+  final ValueChanged<String?> onTest;
+  final bool testing;
+
+  const _RelayUrlField({
+    super.key,
+    required this.initialValue,
+    required this.onSubmitted,
+    required this.onTest,
+    required this.testing,
+  });
+
+  @override
+  State<_RelayUrlField> createState() => _RelayUrlFieldState();
+}
+
+class _RelayUrlFieldState extends State<_RelayUrlField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final text = _controller.text;
+    final error = relayBaseUrlError(text);
+    final empty = text.trim().isEmpty;
+    final borderColor = error != null
+        ? palette.danger
+        : empty
+        ? palette.border
+        : palette.borderStrong;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: borderColor),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (value) => widget.onSubmitted(value),
+                  style: TextStyle(fontSize: 12.5, color: palette.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: 'https://你的服务器地址',
+                    hintStyle: TextStyle(
+                      fontSize: 12.5,
+                      color: palette.faint,
+                    ),
+                  ),
+                ),
+              ),
+              if (!empty) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    _controller.clear();
+                    setState(() {});
+                    widget.onSubmitted(null);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 14,
+                      color: palette.faint,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 9),
+        Wrap(
+          spacing: 9,
+          runSpacing: 9,
+          children: [
+            OutlinedButton(
+              onPressed: () => widget.onSubmitted(text),
+              child: const Text('保存'),
+            ),
+            OutlinedButton(
+              onPressed: widget.testing ? null : () => widget.onTest(text),
+              child: Text(widget.testing ? '测试中…' : '测试连接'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 「测试连接」的结果：成功给延迟，失败给原因。
+class _RelayTestLine extends StatelessWidget {
+  final RelayTestResult result;
+
+  const _RelayTestLine({required this.result});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final color = result.ok ? palette.positive : palette.danger;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(
+            result.ok
+                ? Icons.check_circle_outline_rounded
+                : Icons.error_outline_rounded,
+            size: 14,
+            color: color,
+          ),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Row(
+            children: [
+              if (result.ok) ...[
+                Text(
+                  '连接正常 · ',
+                  style: TextStyle(fontSize: 11.5, color: palette.muted),
+                ),
+                // 「118ms」是数字，走等宽；前缀是中文，普通样式。
+                Text(
+                  '${result.latencyMs}ms',
+                  style: dataStyle(
+                    size: 11.5,
+                    weight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ] else
+                Expanded(
+                  child: Text(
+                    '连不上：${result.error ?? '原因未知'}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: palette.muted,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

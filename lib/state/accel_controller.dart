@@ -6,6 +6,7 @@ import '../core/accel_platform.dart';
 import '../core/github_accel.dart';
 import '../core/hosts_file.dart';
 import '../core/ip_sources.dart';
+import '../core/models.dart';
 import '../core/relay.dart';
 import '../core/speed_bench.dart';
 import '../core/windows_proxy.dart';
@@ -31,6 +32,23 @@ enum AccelApproach {
 /// （取列表 → 验证 → 提权写入 → 可停用），塞进主控制器只会让
 /// 那个类越来越难以理解，也会让下载逻辑无谓地跟着一起重建。
 class AccelController extends ChangeNotifier {
+  /// 读取当前设置，只为了拿用户填写的中转地址。
+  ///
+  /// 用回调而不是缓存一份字符串：设置由 AppController 持有，用户在设置页
+  /// 改完之后这里立刻就看到新值，不需要两处同步。没接上（例如测试里
+  /// 直接 new）时视为「未配置」，一切中转功能安静地不生效。
+  final AppSettings? Function()? settingsReader;
+
+  AccelController({this.settingsReader});
+
+  /// 用户填写的中转服务器地址；null 表示没填。
+  String? get relayBaseUrl => settingsReader?.call()?.relayBaseUrl;
+
+  /// 用户是否填了中转服务器。
+  ///
+  /// 为 false 时界面显示「未配置服务器」，并且绝不发起中转测速请求。
+  bool get relayConfigured => normalizeRelayBaseUrl(relayBaseUrl) != null;
+
   /// 当前平台是否支持加速。
   final bool supported = AccelPlatform.isSupported;
 
@@ -69,8 +87,21 @@ class AccelController extends ChangeNotifier {
   /// 候选 IP 的出处统计，界面上说明「试了几个来源」。
   int candidateCount = 0;
 
-  /// 中转评估结果（是否值得走自己的阿里云中转）。
-  RelayAssessment? relay;
+  /// 中转评估结果（是否值得走用户自己的中转服务器）。
+  ///
+  /// 未配置服务器时是 [RelayAssessment.unconfigured]，界面据此显示
+  /// 「未配置服务器」，而不是「不可达」——两者对用户意味着完全不同的动作。
+  ///
+  /// 结论是绑定在「当时那个地址」上的：用户在设置里把地址改掉之后，
+  /// 旧结论会被自动作废（返回 null）等下次测速，不会拿旧服务器的延迟
+  /// 去描述新服务器。这样两个控制器之间不需要互相同步。
+  RelayAssessment? get relay {
+    if (_relayEvaluatedFor != relayBaseUrl) return null;
+    return _relay;
+  }
+
+  RelayAssessment? _relay;
+  String? _relayEvaluatedFor;
 
   /// 是否启用中转。只在 relay.worthUsing 为真时才可能为 true。
   bool relayEnabled = false;
@@ -264,10 +295,16 @@ class AccelController extends ChangeNotifier {
 
     // 两条路都评估，不再「IP 有效就跳过中转」。
     // 用户明确反馈过：中转明明更快，界面却不给选。
-    progress = '正在评估中转线路…';
-    _safeNotify();
-    relay = await assessRelay();
-    relayEnabled = relay?.worthUsing ?? false;
+    if (relayConfigured) {
+      progress = '正在评估中转线路…';
+      _safeNotify();
+      _relay = await assessRelay(baseUrl: relayBaseUrl);
+    } else {
+      // 没填服务器：一个请求都不发，直接记为「未配置」。
+      _relay = RelayAssessment.unconfigured();
+    }
+    _relayEvaluatedFor = relayBaseUrl;
+    relayEnabled = _relay?.worthUsing ?? false;
 
     // 让 comparison 反映「择优后」的真实提升，而不是无脑用列表 IP。
     final top = bestIp!.best;
@@ -285,7 +322,10 @@ class AccelController extends ChangeNotifier {
     // 结论按「实际会采用哪条」来说，而不是只看 IP。
     final effective = effectiveApproach;
     if (effective == AccelApproach.none) {
-      message = '两条路都没有明显提升，不建议改动任何设置';
+      // 没填服务器的用户不该只看到「没有提升」——他还有一件事可以做。
+      message = relayConfigured
+          ? '两条路都没有明显提升，不建议改动任何设置'
+          : 'hosts 方案没有明显提升；中转未配置服务器，可以在设置里填写';
     } else if (effective == AccelApproach.relay) {
       final relayMs = relay?.toRelay.totalMs;
       message = '选择中转线路（${relay?.summary ?? ''}）'
@@ -323,6 +363,8 @@ class AccelController extends ChangeNotifier {
   /// 优先级：中转 > hosts。理由是中转只改当前用户的代理配置、
   /// 不碰系统文件、随时可关，代价比改 hosts 小。
   AccelApproach _fallbackApproach() {
+    // relayReachable 在未配置时恒为 false，所以没填服务器的用户
+    // 不会走到中转这条路上。
     if (relay?.relayReachable ?? false) return AccelApproach.relay;
     if (bestIp?.best != null) return AccelApproach.hosts;
     // 候选 IP 存在但都没测通时，仍允许写 hosts 试试
@@ -354,7 +396,9 @@ class AccelController extends ChangeNotifier {
       choice = _fallbackApproach();
     }
     if (choice == AccelApproach.none) {
-      message = '没有可用的加速路径，请稍后重测';
+      message = relayConfigured
+          ? '没有可用的加速路径，请稍后重测'
+          : '没有可用的加速路径；中转未配置服务器，可以在设置里填写后再试';
       _safeNotify();
       return;
     }
@@ -365,9 +409,14 @@ class AccelController extends ChangeNotifier {
       // 为什么用 PAC 而不是普通系统代理：用户要求「只针对 GitHub，
       // 其它流量还是走默认网络」。普通代理会把所有站点都推给中转，
       // 既影响其它上网、也浪费服务器带宽；PAC 能精确到域名。
+      if (!relayConfigured) {
+        message = '未配置服务器，先在设置里填写中转地址';
+        _safeNotify();
+        return;
+      }
       _begin('正在启用中转');
       try {
-        final (ok, text) = await WindowsProxy.enable();
+        final (ok, text) = await WindowsProxy.enable(relayBaseUrl);
         message = text;
         if (ok) {
           relayEnabled = true;
@@ -439,6 +488,7 @@ class AccelController extends ChangeNotifier {
   /// 只要两条路都有实测数据，就把选择权交出来。
   bool get hasBothOptions {
     final ipOk = bestIp?.best != null;
+    // 未配置服务器时 relayReachable 为 false，界面上不会出现中转选项。
     final relayOk = relay?.relayReachable ?? false;
     return ipOk && relayOk;
   }
@@ -460,6 +510,24 @@ class AccelController extends ChangeNotifier {
     failures = const {};
     message = '';
     resolvedSourceName = null;
+    _safeNotify();
+  }
+
+  /// 用户在设置里改了中转地址。
+  ///
+  /// 之前测出来的中转结论已经作废——那是对旧服务器的测量。[relay] getter
+  /// 靠地址比对自动失效，这里只需要把跟中转相关的开关收回去、并通知界面
+  /// 重画。不主动发起请求：用户可能还在输入框里改地址，每敲一个字都打
+  /// 一次网络既没意义也很吵。真正测速等他点「测速」或「启用加速」。
+  void onRelayBaseUrlChanged() {
+    final hadResult = _relay != null || _relayEvaluatedFor != null;
+    final hadRelayChoice = approach == AccelApproach.relay;
+    _relay = null;
+    _relayEvaluatedFor = null;
+    relayEnabled = false;
+    if (hadRelayChoice) approach = AccelApproach.auto;
+    // 没有任何东西真的变了就不必重画界面（用户可能只是打了一个字又删掉）。
+    if (!hadResult && !hadRelayChoice) return;
     _safeNotify();
   }
 

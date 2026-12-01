@@ -10,6 +10,12 @@ const _everything = {
 const _releaseArchive = {UrlKind.release, UrlKind.archive};
 const _archiveOnly = {UrlKind.archive};
 
+/// Hugging Face 链接只能由 HF 自己的源处理。
+///
+/// 把 HF 直链塞进 ghproxy 之类的 GitHub 镜像没有意义（它们的后端只会
+/// 认 github.com），所以这里用独立的 supports 集合把它们隔开。
+const _hfOnly = {UrlKind.hfFile};
+
 MirrorSpec _proxyMirror(String id, String name, String base, int priority) =>
     MirrorSpec(
       id: id,
@@ -872,6 +878,39 @@ final List<MirrorSpec> builtinMirrors = [
     experimental: true,
     lane: 'cdn',
   ),
+
+  // ── Hugging Face ──────────────────────────────────────────────
+  // HF 直链本身是可以 Range 的（实测 LFS 走 302 到 CDN 后仍返回 206，
+  // 见 tool/hf_range_probe.dart 的实测输出），所以这里只列官方源与
+  // 社区反代，分片策略与 GitHub 一致。
+  //
+  // 注意 hf-mirror.com 是**域名替换**型反代，不是前缀型：
+  //   https://hf-mirror.com/{owner}/{repo}/resolve/...    ✅ 307 正常
+  //   https://hf-mirror.com/https://huggingface.co/...    ❌ 404
+  // 实测见上，所以它的 kind 必须是 domainReplace（下面 case 处理），
+  // 不能走 prefix 分支，否则拼出来的地址是死的。
+  MirrorSpec(
+    id: 'hf-official',
+    name: 'Hugging Face 官方',
+    kind: MirrorKind.official,
+    base: '',
+    supports: _hfOnly,
+    maxConns: 8,
+    priority: 0,
+    experimental: false,
+    lane: 'official',
+  ),
+  MirrorSpec(
+    id: 'hf-mirror',
+    name: 'HF Mirror',
+    kind: MirrorKind.domainReplace,
+    base: 'hf-mirror.com',
+    supports: _hfOnly,
+    maxConns: 6,
+    priority: 200,
+    experimental: false,
+    lane: 'proxy',
+  ),
 ];
 
 const Map<String, String> laneNames = {
@@ -898,6 +937,15 @@ String? _rawPath(ParsedUrl parsed) {
 }
 
 String? buildMirrorUrl(MirrorSpec spec, ParsedUrl parsed) {
+  // 站点隔离：GitHub 镜像不接 HF 链接，HF 镜像也不接 GitHub 链接。
+  // 少这一层的话，ghproxy 会把 HF 直链当 GitHub 路径拼成无效地址，
+  // 白白多探几十个必然失败的源。
+  final isHf = parsed.site == SiteKind.huggingFace;
+  if (isHf && spec.id != 'hf-official' && spec.kind == MirrorKind.official) {
+    return null;
+  }
+  if (!isHf && spec.id.startsWith('hf-')) return null;
+
   switch (spec.kind) {
     case MirrorKind.official:
       return parsed.normalized;
@@ -942,6 +990,15 @@ String? buildMirrorUrl(MirrorSpec spec, ParsedUrl parsed) {
       if (path == null) return null;
       return '${spec.base}/$path';
     case MirrorKind.domainReplace:
+      // Hugging Face 的域名替换：只换 host，路径原样保留。
+      //   https://huggingface.co/{owner}/{repo}/resolve/... →
+      //   https://hf-mirror.com/{owner}/{repo}/resolve/...
+      if (parsed.site == SiteKind.huggingFace) {
+        if (parsed.kind != UrlKind.hfFile) return null;
+        final uri = Uri.tryParse(parsed.normalized);
+        if (uri == null || uri.host.isEmpty) return null;
+        return uri.replace(host: spec.base).toString();
+      }
       if (parsed.kind != UrlKind.release && parsed.kind != UrlKind.archive) {
         return null;
       }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkfetch/core/update_check.dart';
 
@@ -13,7 +14,7 @@ void main() {
   test('真的能从官网取到版本清单', () async {
     final text = await fetchSmallText(kVersionManifestUrl);
     if (text == null) {
-      markTestSkipped('取不到 ${kVersionManifestUrl}，跳过联网验证');
+      markTestSkipped('取不到 $kVersionManifestUrl，跳过联网验证');
       return;
     }
     // 能取到就必须是合法 JSON 且带 version
@@ -25,7 +26,7 @@ void main() {
     expect(result.source, '官网');
     // 0.0.1 一定比任何真实版本旧
     expect(result.hasUpdate, isTrue);
-    print('官网版本 ${result.latest}（来源 ${result.source}）');
+    debugPrint('官网版本 ${result.latest}（来源 ${result.source}）');
   }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('已是最新时不提示更新', () async {

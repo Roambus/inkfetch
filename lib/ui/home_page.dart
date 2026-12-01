@@ -5,6 +5,8 @@ import '../core/format.dart';
 import '../core/models.dart';
 import '../state/app_controller.dart';
 import 'theme.dart';
+import '../core/site_parser.dart';
+import 'choice_picker.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -63,6 +65,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _test() async {
     _focus.unfocus();
+    if (!await _resolveChoiceIfNeeded()) return;
     await c.probe();
   }
 
@@ -73,7 +76,44 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _download() async {
     _focus.unfocus();
+    if (!await _resolveChoiceIfNeeded()) return;
     await c.startDownload();
+  }
+
+  /// 链接底下有多个可下的东西时，先让用户挑。
+  ///
+  /// 放在 UI 层而不是 controller 里：弹窗是界面行为，控制器不该依赖
+  /// BuildContext。返回 false 表示用户取消了，调用方应该停下。
+  ///
+  /// 识别失败不算错——用户的链接可能本来就是单文件，交给后面正常的
+  /// 探测流程去报错，那里给出的提示更具体。
+  Future<bool> _resolveChoiceIfNeeded() async {
+    final input = c.urlInput;
+    if (input.trim().isEmpty) return true;
+
+    ParsedUrl parsed;
+    try {
+      parsed = parseSiteUrl(input);
+    } on UrlParseException {
+      return true; // 让 probe 自己报错
+    }
+
+    if (!parsed.needsUserChoice) return true;
+
+    final picked = await pickChoice(context, parsed);
+    if (picked == null) return false;
+    if (!mounted) return false;
+
+    // 把用户的选择落回输入框：后续 probe / 下载都只认 urlInput，
+    // 这样重试、重新测试、加入队列都不需要再处理一遍"选择"。
+    try {
+      final resolved = selectChoice(parsed, picked);
+      c.setResolvedUrl(resolved);
+    } catch (error) {
+      c.notifyError('$error');
+      return false;
+    }
+    return true;
   }
 
   void _showAllMirrors() {

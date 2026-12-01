@@ -1,14 +1,31 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'core/cli.dart';
 import 'state/accel_controller.dart';
 import 'state/app_controller.dart';
 import 'ui/app_shell.dart';
 import 'ui/theme.dart';
 
-void main() {
+Future<void> main(List<String> arguments) async {
+  // 命令行模式：桌面端只要带了参数就完全不启动 Flutter 引擎。
+  //
+  // 判断放在最前面是因为 CLI 只需要 Dart 侧的 HTTP 与文件 IO，
+  // 起引擎（以及 Windows 上的窗口）纯属浪费。没有参数时行为与以前
+  // 完全一致：走下面原来的 UI 启动路径。
+  if (shouldRunCli(arguments)) {
+    final code = await runCli(arguments);
+    // exit() 之后不会再有机会刷缓冲，先把这一行 JSON 推出去。
+    try {
+      await stdout.flush();
+      await stderr.flush();
+    } catch (_) {}
+    exit(code);
+  }
+
   WidgetsFlutterBinding.ensureInitialized();
   runZonedGuarded(
     () {
