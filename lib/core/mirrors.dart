@@ -1,5 +1,32 @@
 import 'models.dart';
 
+/// 实测结论（2026-12，中国电信出口，测 ripgrep Release 资产首 1MB）：
+///
+/// | 源                | 内容一致 | Range | 速度      |
+/// |-------------------|---------|-------|-----------|
+/// | GitHub 官方        | —       | 是    | 2.2 MB/s  |
+/// | gh.dpik.top       | 是      | 是    | 0.62 MB/s |
+/// | fastgit.cc        | 是      | 是    | 0.61 MB/s |
+/// | githubproxy.cc    | 是      | 是    | 0.58 MB/s |
+/// | gh.monlor.com     | 是      | 是    | 0.53 MB/s |
+/// | gh-proxy.com      | 是      | 是    | 0.50 MB/s |
+/// | github.ednovas.xyz| 是      | 是    | 0.49 MB/s |
+/// | gh.nxnow.top      | 是      | 是    | 0.41 MB/s |
+/// | gh.noki.icu       | 是      | 是    | 0.35 MB/s |
+/// | ghproxy.net       | 是      | 是    | 0.09 MB/s |
+/// | githubfast.com    | 是      | 否    | —         |
+///
+/// 两条结论：
+///
+/// 1. 这些代理源**内容都是对的**（MD5 与官方一致），所以留着不会污染结果，
+///    只会慢。它们的价值是「官方连不上时的兜底」，不是「比官方快」。
+/// 2. 他们的速度普遍只有官方的 1/4 到 1/20。所以分层探测里它们必须排在
+///    官方源之后，且不应该抢占连接——这一点由 priority 与 lane 体现，
+///    测速之后实际配权也会自然把连接让给快的源。
+///
+/// 不支持 Range 的源（githubfast.com）没有收录：分片下载拿它没办法，
+/// 留着只会让探测多花时间。
+
 const _rawOnly = {UrlKind.raw};
 const _everything = {
   UrlKind.raw,
