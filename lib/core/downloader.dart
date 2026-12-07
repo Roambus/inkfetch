@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import 'adaptive_scheduler.dart';
 import 'models.dart';
 import 'resume_store.dart';
 import 'scheduler.dart';
@@ -25,6 +26,22 @@ const int _minTailPart = 4 * 1024;
 // 原来只靠 35 秒的整体超时，尾部只剩几十 KB 时等 35 秒太久了。
 const Duration _stallTimeout = Duration(seconds: 8);
 const Duration _sampleInterval = Duration(milliseconds: 300);
+
+// 自适应调度的观测窗口长度：5 个采样 tick ≈ 1.5 秒。
+//
+// 窗口太短会被建连 RTT 与尾部收分片的空窗带偏（一条新连接要 50ms~1s 才
+// 真正开始出数），太长则慢源要等到很久之后才被降权。1.5 秒是这两者的折中。
+const int _adaptiveWindowTicks = 5;
+
+/// 最多重规划多少轮。
+///
+/// 每一轮都在实际下载（不是重试），正常情况下第一轮就把队列下空，所以
+/// 放大上限几乎没有副作用；它的作用只是防止主循环永不退出，以及给「某轮
+/// 有源退出、剩余分片要后续轮次补」的大文件留足补救机会。
+///
+/// 曾经回到 4：那对「一轮=整场下载」的旧模型够用，但现在一轮的边界不再
+/// 可预期（源可能中途被停用），4 轮会让几百片的大文件在源抖动时直接判失败。
+const int _maxPasses = 64;
 
 class _Part {
   final int chunk;
@@ -271,19 +288,44 @@ class _StealSupervisor {
   Timer? _timer;
   bool _busy = false;
 
+  /// 正在进行中的那一次 tick。
+  ///
+  /// 必须留着它，否则 [stop] 只是"以后不再发起新的抢占"，而**正在跑的那
+  /// 一次可能正在写文件**。主流程随后就会 `_raf.closeSync()`，两者撞上就是
+  /// `FileSystemException: An async operation is currently pending`——
+  /// 实测在 64MB 文件上偶发，表现为下载明明跑完了却报失败。
+  Future<void>? _inflight;
+
   _StealSupervisor(this._job, this._ctx);
 
   void start() {
     _timer?.cancel();
     _timer = Timer.periodic(_StealContext.checkInterval, (_) {
       if (_busy) return;
-      unawaited(_tick());
+      _busy = true;
+      _inflight = _tick().whenComplete(() {
+        _busy = false;
+        _inflight = null;
+      });
+      unawaited(_inflight);
     });
   }
 
-  void stop() {
+  /// 停止抢占，并**等到手上的那一次真正结束**。
+  ///
+  /// 调用方紧接着就会关文件句柄，所以这里不能只是取消计时器。
+  Future<void> stop() async {
     _timer?.cancel();
     _timer = null;
+    final pending = _inflight;
+    if (pending != null) {
+      // 抢占失败只是少一次优化，不该让下载失败——异常在这里吃掉。
+      try {
+        await pending;
+      } catch (_) {}
+    }
+    _busy = false;
+    _inflight = null;
   }
 
   Future<void> _tick() async {
@@ -300,7 +342,6 @@ class _StealSupervisor {
     );
     if (runs.isEmpty) return;
 
-    _busy = true;
     try {
       // 只取一个：这一轮抢一份就够了，剩下的交给下一个 tick，
       // 避免一次涌上去把所有带宽都摊在重复下载上。
@@ -343,6 +384,15 @@ class DownloadJob {
   final Set<int> _completedChunkSet = {};
   final List<int> _chunkDoneBytes = [];
 
+  /// 上一轮 [_loadResume] 因分片尺寸变化而迁移出的已完成分片数。
+  ///
+  /// 只在迁移路径上被赋值，用来给调用方留一个可观测的痕迹：大于 0 就说明
+  /// 这次下载确实复用了旧布局下已下完的数据，而不是从头开始。要显示给用户
+  /// 还得改 DownloadSnapshot（models.dart），那一层的代价大于收益，所以这里
+  /// 只暴露一个只读计数。
+  int _migratedChunks = 0;
+  int get migratedChunks => _migratedChunks;
+
   final List<_Part> _queue = [];
   /// 正在被某个线程下载的分片，结尾时供空闲线程「抢尾」。
   final Set<_Part> _inFlight = {};
@@ -352,6 +402,65 @@ class DownloadJob {
   final List<SiteProgress> _siteProgress = [];
   final Map<int, SiteProgress> _progressByIndex = {};
   final Map<int, int> _passErrors = {};
+
+  // ── 自适应调度（lib/core/adaptive_scheduler.dart）的状态 ────────────────
+  //
+  // 引擎本身不持有跨窗口记忆（纯函数）：locked / peakBps / coldUntil 都必须
+  // 由调用方存回去。这里的分工是：
+  //
+  //   * 采样 timer 只**采集**观测（窗口字节数、窗口吞吐、连续零字节窗口数），
+  //     **不做决策**——timer 改不了正在跑的 worker，在那里改配额只会让
+  //     「账面上的配额」和「实际在跑的连接数」脱节。
+  //   * 决策只在 pass 边界做（_planPassWorkers）：那一刻上一批 worker 已经
+  //     全部退出，配额和实际连接数必然一致。
+  final Map<int, int> _windowBytes = {};
+  final Map<int, int> _windowBps = {};
+  final Map<int, int> _prevWindowBps = {};
+  final Map<int, int> _prevQuota = {};
+
+  /// 本轮（pass）开始时的配额。在下一个 pass 边界转存到 [_prevQuota]，
+  /// 这正是 `SourceObservation.previousQuota` 要的「上一窗口**开始时**的配额」。
+  /// 写反成「上一窗口结束后的配额」会让每个稳定源都被判成「加了没效果」，
+  /// 开局把全部源锁死。
+  final Map<int, int> _passQuota = {};
+  final Map<int, int> _zeroStreak = {};
+  final Map<int, int> _peakBps = {};
+  final Map<int, bool> _locked = {};
+  final Map<int, DateTime> _coldUntil = {};
+  final List<int> _recentWindowTotals = [];
+  int _windowTicks = 0;
+  int _windowStartMs = 0;
+
+  /// 引擎停用的源（跨 pass 保持）。
+  ///
+  /// 为什么不直接复用 `progress.disabled`：每个 pass 开头都会把它重置成
+  /// false（否则上一轮被 reactively 停用的源永远回不来），引擎的判据一旦
+  /// 写在那里就会被同一个重置冲掉——刚停用下一轮立刻复活，判据白做。
+  /// 注意：这与 `_passErrors` 那套「本轮错误太多就停用」是两套独立机制，
+  /// 两者取并集，谁也不覆盖谁。
+  final Set<int> _engineDisabled = {};
+  final Map<int, int> _engineDisabledAtPass = {};
+
+  /// 全局劣化标志：只观测、不自动处理。
+  ///
+  /// 连续两个窗口总吞吐都只有探测预测的 60% 以下，说明是「整体网络不行」
+  /// 而不是某个源慢。这时候逐源降权是错的动作（把每个源都削一遍总吞吐
+  /// 只会更低），正确反应是重规划（换源 / 换线路）。但重探测是真正的网络
+  /// IO（数秒、要换站点列表），属于上层（AppController / CLI）的决策，
+  /// 下载器只把信号吐出来，不自己发起。
+  bool _globalDegraded = false;
+
+  /// 只读观测：上层可据此提示「网络整体变慢，建议重新探测」。
+  bool get globalDegraded => _globalDegraded;
+
+  /// 已进入第几个 pass（从 0 起）。
+  ///
+  /// 用来给引擎停用的源记一个时间点：刚停用的源不该在紧接着的下一轮就被
+  /// 复活，但也不该永久排除。记 pass 号比记绝对时间简单，且不受时钟回拨影响。
+  int _passSeq = 0;
+
+  /// ETA 指数平滑，只用于展示（见 _emit）。
+  final EtaSmoother _etaSmoother = EtaSmoother();
 
   int _inflightBytes = 0;
   int _lastSampleBytes = 0;
@@ -411,6 +520,28 @@ class DownloadJob {
   Future<DownloadResult> run() async {
     _running = true;
     _clock.start();
+    // 每次新 job 都清空自适应引擎的跨窗口记忆。
+    //
+    // 尤其是 `_locked`：引擎文档写明「一旦置真就一直保留，解除是调用方的
+    // 责任」。上一次下载把某个源锁死（加了连接没换来吞吐）不该影响这一次——
+    // 线路、限流策略、时间段可能全变了。不清空的话该源永久退出探索，
+    // 之后只会被减半/降权，不会再加连接。
+    _locked.clear();
+    _peakBps.clear();
+    _coldUntil.clear();
+    _zeroStreak.clear();
+    _windowBps.clear();
+    _prevWindowBps.clear();
+    _prevQuota.clear();
+    _passQuota.clear();
+    _windowBytes.clear();
+    _recentWindowTotals.clear();
+    _engineDisabled.clear();
+    _engineDisabledAtPass.clear();
+    _globalDegraded = false;
+    _windowTicks = 0;
+    _etaSmoother.reset();
+
     final plan = report.plan;
     _total = report.totalSize ?? 0;
     _chunkSize = plan.chunkSize;
@@ -453,6 +584,16 @@ class DownloadJob {
         return _result(false, error: '部分分片下载失败，请重试');
       }
 
+      // 关文件前必须把写入队列排空。
+      //
+      // 所有落盘都经过 _writeMutex（普通分片、抢尾、重复下载、单流分块），
+      // 而 closeSync 是同步的：只要队列里还挂着一次 writeFrom，就会抛
+      // `FileSystemException: An async operation is currently pending`。
+      // 实测在 64MB / 多源场景下偶发，表现为「文件其实下完了却报失败」——
+      // 比慢更糟，因为用户会重下一次。
+      //
+      // 用一个空操作挤进队列：AsyncMutex 保证前序任务都完成后才轮到它。
+      await _writeMutex.run(() async {});
       _raf?.closeSync();
       _raf = null;
       _stopTimers();
@@ -547,19 +688,52 @@ class DownloadJob {
     final alive = <int>{for (var i = 0; i < _sites.length; i++) i};
 
     var pass = 0;
-    while (pass < 4 && _queue.isNotEmpty && !_abort) {
+    // pass 上限：每一轮都在实际下载（不是重试），上限只防主循环永不退出。
+    //
+    // 为什么不能太小：大文件分片数可以达到几百（1GB → 576 片），一轮里只要
+    // 有源因错误/限流退出，剩余分片就要靠后续轮次补。上限太小会让「其实
+    // 还能下完」的任务被判「还剩 N 个分片未能完成」，用户看到的就是反复重试。
+    // 4 轮对早年的「一轮=整场下载」够用，但现在一轮的边界不可预期，需要放宽。
+    //
+    // 同时**必须**保留 `_queue.isEmpty` 退出条件：正常情况下第一轮就会把队列
+    // 下空，多出的轮数不会被用到，所以放宽上限没有副作用。
+    while (pass < _maxPasses && _queue.isNotEmpty && !_abort) {
+      _passSeq = pass;
       // 每轮重新启用所有源，并按本轮实测速度重新分配连接数。
       //
       // 注意这里必须遍历「全部源」而不是 alive：上一轮被停用的源已经从
       // alive 里移除了，只重置 alive 会让它们永远停在“已停用”状态——
       // 界面上一片灰色但下载还在跑，正是这个原因。
+      //
+      // 但引擎停用（_engineDisabled）是跨 pass 的判据，不能被这次重置复活：
+      // 刚因为连续零字节被停用、下一轮立刻重开的源，等于判据白做。所以
+      // 这里跳过它们（坑 A）。
+      //
+      // 同时给它们一个「刑满释放」的机会：隔了两个 pass 之后重新纳入试跑。
+      // 永久排除是不对的——网络状况会变，一个源在开头 1.5 秒里没出数，
+      // 不代表它整场都不可用。只有持续零字节（由引擎重新判定）才会再被停。
+      final released = <int>[];
+      for (final index in _engineDisabled) {
+        final at = _engineDisabledAtPass[index] ?? 0;
+        if (_passSeq - at >= 2) released.add(index);
+      }
+      for (final index in released) {
+        _engineDisabled.remove(index);
+        _engineDisabledAtPass.remove(index);
+        _zeroStreak[index] = 0;
+      }
       for (var index = 0; index < _sites.length; index++) {
         final progress = _progressByIndex[index];
-        if (progress != null) progress.disabled = false;
+        if (progress != null) {
+          progress.disabled = _engineDisabled.contains(index);
+        }
       }
       _passErrors.clear();
       alive.addAll([for (var i = 0; i < _sites.length; i++) i]);
-      final workerSites = _planPassWorkers(alive);
+      // 坑 B：两套停用机制取并集。错误数超限的源已在上一轮从 activeSites
+      // 里移除（下一轮照旧会给它机会）；引擎停用的源在这里继续排除。
+      alive.removeAll(_engineDisabled);
+      final workerSites = _planPassWorkers(alive, allowReexplore: pass >= 1);
       if (workerSites.isEmpty) break;
       final workerCount = workerSites.length;
       final workers = <Future<void>>[];
@@ -580,24 +754,75 @@ class DownloadJob {
       final supervisor = _StealSupervisor(this, stealCtx);
       supervisor.start();
 
-      await Future.wait(workers);
-      supervisor.stop();
+      // 等本轮所有 worker 自然退出（队列下空、或确认没活可干）。
+      //
+      // 这里刻意**不做**中途重规划。尝试过「下完当前分片就收手、带新配额
+      // 重开一轮」的软检查点，结果与 [_takePart] 的「队列不够就二分」互相
+      // 放大：每次重入都再拆一次队列里的后半段，分片被反复二分、请求数
+      // 暴涨（实测 40MB 文件从应有 40 个请求涨到 106 个），表现为小文件
+      // 反复重下、大文件进度到 100% 却迟迟不结束。
+      //
+      // 配额调整因此落在 pass 的自然边界：一个 pass 跑到队列清空。大文件
+      // 中途会自然经历多轮（队列清空本身会反复发生），小文件则完全不被打断。
+      await _awaitPassCompletion(workers);
+      // 必须 await：停抢占之前可能还有一次 tick 正在写文件，
+      // 不等它就会和后面的 closeSync 撞上（见 _StealSupervisor._inflight）。
+      await supervisor.stop();
       // 本轮所有 worker 已退出，还在飞行的重复下载没有意义了。
       stealCtx.cancelAll();
       _stealCtx = null;
       if (_abort) break;
+      // 队列里剩下的分片原样带进下一轮。
+      //
+      // 这里刻意**不**重建队列、也不动 _chunkDoneBytes：队列里的 part 都
+      // 是干净的待下载区间。曾经的写法是「把未完成分片整片重排并清零进度」，
+      // 那会与 _takePart 的拆分产生冲突（同一分片被拆成两段各自统计），
+      // 最终算错完成度、产出空洞文件。
       alive
         ..clear()
         ..addAll(activeSites);
       pass++;
     }
 
-    await _raf?.flush();
+    // 收尾 flush 也要排进写入队列。
+    //
+    // 直接 `_raf.flush()` 是错的：队列里可能还压着一次 writeFrom，
+    // 两个异步操作同时作用在同一个 RandomAccessFile 上会抛
+    // `FileSystemException: An async operation is currently pending`。
+    // 走 mutex 既能保证顺序（先写完再 flush），也能顺带把队列排空，
+    // 让随后那句 closeSync 安全。
+    await _writeMutex.run(() => _raf?.flush() ?? Future<void>.value());
+    // 收尾判据沿用「队列空 + 进度足够」，**不要**用 _completedChunkSet 的
+    // 完整性来判。
+    //
+    // 原因：抢尾（_stealTail）会把一个分片的 end 压下来，把后半段交给别的
+    // 连接。于是原持有者永远达不到该分片的原始 _chunkLength，那个分片的
+    // index 也就永远不会进 _completedChunkSet——但**数据其实是完整的**，
+    // 因为后半段由接手者写满了。用完成集合判会误报「还有 N 个分片没下完」，
+    // 而文件内容是对的（实测 same=true）。
+    //
+    // 所以唯一可靠的判据还是「队列空了 + 总进度达标」，与改造前一致。
     if (_queue.isNotEmpty && !_cancelled) {
       throw _ChunkFailure(
         _fatalError ?? '还剩 ${_queue.length} 个分片未能完成，可能是镜像限流，请稍后重试',
       );
     }
+    if (!_cancelled && _total > 0 && _completedBytes < _total) {
+      throw _ChunkFailure(
+        _fatalError ??
+            '下载不完整（$_completedBytes/$_total 字节），可能是镜像限流，请稍后重试',
+      );
+    }
+  }
+
+  /// 等本轮所有 worker 自然退出（把队列下空、或确认没活可干）。
+  ///
+  /// 这里**不做**中途重规划：它会和 [_takePart] 的「队列不够就二分」互相
+  /// 放大，导致分片被反复拆分、同一段被重复下载。配额调整统一放在 pass
+  /// 边界发生——队列清空本身就是天然的分界点，大文件会自然经历多轮。
+  Future<void> _awaitPassCompletion(List<Future<void>> workers) async {
+    if (workers.isEmpty) return;
+    await Future.wait(workers);
   }
 
   Future<void> _workerLoop(
@@ -619,10 +844,6 @@ class DownloadJob {
       // 而不是立刻 return——否则最容易在最后几十 KB 时留下一条
       // 慢连接孤独收尾，表现为进度卡在 99.x% 不动。
       var part = _queue.isNotEmpty ? _takePart(workerCount) : _stealTail();
-      if (part != null) {
-        // 有正常分片可下时，优先下正常分片——重复下载只是填空，
-        // 不能抢在真正有意义的活前面。
-      }
       if (part == null) {
         var waited = 0;
         while (!_abort && !_cancelled && waited < 40 && _queue.isEmpty) {
@@ -927,6 +1148,11 @@ class DownloadJob {
   /// 从正在下载的分片里挑最长的一条，把它的后半段抢过来自己下。
   /// 结尾阶段队列是空的，但还有几十条连接闲着——让它们去抢尾巴，
   /// 最后那点数据才能并行收口。
+  ///
+  /// 按「剩余最多」挑而不是「最停滞」，是经过实测的：改成按停滞程度排序
+  /// 会让同一个分片被反复拆给不同连接，拆分点不断移动，`_chunkDoneBytes`
+  /// 的累计口径对不上实际写入区间，最终产出「数据全对但报告分片未完成」
+  /// 或真实的空洞。分片拆分/抢尾这套记账对拆分顺序很敏感，不宜再动。
   _Part? _stealTail() {
     _Part? donor;
     for (final part in _inFlight) {
@@ -936,7 +1162,10 @@ class DownloadJob {
     if (donor == null) {
       return null;
     }
-    final mid = donor.start + donor.written + (donor.remaining ~/ 2);
+    final remaining = donor.remaining;
+    if (remaining <= 0) return null;
+    final mid = donor.start + donor.written + (remaining ~/ 2);
+    if (mid <= donor.start + donor.written || mid > donor.end) return null;
     final tail = _Part(donor.chunk, mid, donor.end);
     // 持有者写到这里就会停手，把后半段彻底让出来。
     donor.end = mid - 1;
@@ -1149,7 +1378,7 @@ class DownloadJob {
     return HttpClient()
       ..connectionTimeout = const Duration(seconds: 20)
       ..idleTimeout = const Duration(seconds: 30)
-      ..maxConnectionsPerHost = 12
+      ..maxConnectionsPerHost = 48
       ..autoUncompress = false
       ..userAgent = 'InkFetch/1.0'
       ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
@@ -1162,29 +1391,119 @@ class DownloadJob {
     if (_abort) throw _AbortSignal();
   }
 
-  List<int> _planPassWorkers(Set<int> alive) {
+  /// 规划本轮每个源开几条 worker。
+  ///
+  /// [allowReexplore] 为 true 时，把上一轮被「加了连接没换来吞吐」锁住的源
+  /// 重新放回试探。锁是用来防止在一个 pass 里反复押注的，不是给源判死刑：
+  /// 一轮之后线路可能已经变了（换基站、限流窗口过去），永久锁死等于让这个
+  /// 源本次下载再也拿不到新连接。所以从第二个 pass 起给它们一次机会。
+  List<int> _planPassWorkers(Set<int> alive, {bool allowReexplore = false}) {
     final indexes = alive.toList()..sort();
     if (indexes.isEmpty) return const [];
-    final target = math.max(indexes.length, report.plan.totalConnections);
-    final caps = [
-      for (final index in indexes)
-        math.max(1, math.min(maxConnections, _sites[index].maxConns)),
-    ];
-    final weights = [
-      for (final index in indexes)
-        math.max(
-          1.0,
-          _progressByIndex[index]!.speedBps > 0
-              ? _progressByIndex[index]!.speedBps.toDouble()
-              : (_sites[index].speedBps > 0
-                    ? _sites[index].speedBps.toDouble()
-                    : _sites[index].score),
+
+    final now = DateTime.now();
+
+    // 观测必须与 indexes 同序构造：引擎返回的 quotas 是按 observations 的
+    // 位置回写的，一旦顺序错位，配额就会悄悄串到别的源上——表现是某个源
+    // 莫名拿到几十条连接，而真正快的源只剩 1 条，且很难从日志看出来。
+    final observations = <SourceObservation>[];
+    for (final index in indexes) {
+      final site = _sites[index];
+      final progress = _progressByIndex[index];
+      final cap = math.max(1, math.min(maxConnections, site.maxConns));
+      // 本窗口没采到数据（例如整个 pass 只跑了 200ms）时，退回上一次的
+      // 观测值：拿 0 去喂「连续零字节」判据会冤枉一个其实健康的源。
+      final observed = _windowBps[index] ?? progress?.speedBps ?? 0;
+      final previous = _prevWindowBps[index] ?? 0;
+      final reexplore = allowReexplore && (_locked[index] ?? false);
+      // currentQuota 必须是「本轮**开始**时实际在跑几条」，而 previousQuota
+      // 是「上一轮开始时几条」。这两个值不能同源——写成同一个会让引擎
+      // 永远看到 previousQuota == currentQuota，「加了连接没换来吞吐就锁定」
+      // 这条保护完全失效（永远判不出「加过」）。
+      //
+      // 所以这里读的是两个不同的历史槽位：
+      //   _passQuota  = 上一轮**结束**时定下的配额 → 也就是本轮开始时的配额
+      //   _prevQuota  = 再上一轮定下的配额          → 也就是上一轮开始时的配额
+      // 回写时整体向前挪一格，见循环后面的赋值。
+      final currentQuota = (_passQuota[index] ?? site.connections).clamp(
+        1,
+        cap,
+      );
+      observations.add(
+        SourceObservation(
+          siteIndex: index,
+          currentQuota: currentQuota,
+          observedBps: observed,
+          previousBps: previous,
+          maxConns: cap,
+          errors: _passErrors[index] ?? 0,
+          consecutiveZeroWindows: _zeroStreak[index] ?? 0,
+          peakBps: _peakBps[index] ?? 0,
+          locked: reexplore ? false : (_locked[index] ?? false),
+          previousQuota: _prevQuota[index] ?? 0,
+          coldUntil: _coldUntil[index],
         ),
-    ];
-    final quotas = allocate(target, weights, caps);
+      );
+    }
+
+    final decision = reallocateByMarginalGain(
+      observations: observations,
+      totalBudget: math.max(1, report.plan.totalConnections),
+      now: now,
+    );
+
+    // 回写状态供下一轮使用：先把「本轮开始时的配额」挪进 previousQuota 槽，
+    // 再写本轮决策结果。顺序反了就会把上面那个 bug 又写回来。
+    for (var i = 0; i < indexes.length; i++) {
+      final index = indexes[i];
+      _prevQuota[index] = observations[i].currentQuota;
+    }
+    for (var i = 0; i < indexes.length; i++) {
+      final index = indexes[i];
+      final quota = decision.quotas[i];
+      _locked[index] = decision.locked[i];
+      final peak = decision.peakBps[index];
+      if (peak != null) _peakBps[index] = peak;
+      _passQuota[index] = quota;
+      if (decision.disabled.contains(index)) {
+        _engineDisabled.add(index);
+        _engineDisabledAtPass[index] = _passSeq;
+        final progress = _progressByIndex[index];
+        if (progress != null) progress.disabled = true;
+      }
+      // 界面上每源「N 线程」显示的是 SiteProgress.connections，
+      // 它是 final 的，所以重配后要换一个新对象，否则用户看到的
+      // 一直是首次分配的数——自适应在跑，但界面像没反应。
+      final progress = _progressByIndex[index];
+      if (progress != null && progress.connections != quota) {
+        final fresh = SiteProgress(
+          id: progress.id,
+          name: progress.name,
+          lane: progress.lane,
+          connections: quota,
+          speedBps: progress.speedBps,
+          bytes: progress.bytes,
+          errors: progress.errors,
+          disabled: progress.disabled,
+        );
+        _progressByIndex[index] = fresh;
+        _siteProgress[index] = fresh;
+      }
+    }
+    _coldUntil
+      ..clear()
+      ..addAll(decision.coldUntil);
+    _globalDegraded = detectGlobalDegradation(
+      predictedBps: report.plan.sites.fold<int>(
+        0,
+        (sum, site) => sum + site.speedBps,
+      ),
+      recentWindows: _recentWindowTotals,
+    );
+
     return [
       for (var i = 0; i < indexes.length; i++)
-        for (var c = 0; c < quotas[i]; c++) indexes[i],
+        for (var c = 0; c < decision.quotas[i]; c++) indexes[i],
     ];
   }
 
@@ -1197,14 +1516,42 @@ class DownloadJob {
     try {
       final json = await resumeStore.load(destPath);
       if (json == null) return <int>{};
+      // 不同 URL 的数据绝不能混；总长度不同则连字节坐标系都不一样。
       if (json['url'] != parsed.normalized) return <int>{};
       if (json['total'] != _total) return <int>{};
-      if (json['chunkSize'] != _chunkSize) return <int>{};
-      if (json['chunkCount'] != _chunkCount) return <int>{};
-      return (json['completed'] as List<dynamic>? ?? [])
+      final completed = (json['completed'] as List<dynamic>? ?? [])
           .map((e) => (e as num).toInt())
-          .where((index) => index >= 0 && index < _chunkCount)
-          .toSet();
+          .toList();
+      if (json['chunkSize'] == _chunkSize &&
+          json['chunkCount'] == _chunkCount) {
+        return completed
+            .where((index) => index >= 0 && index < _chunkCount)
+            .toSet();
+      }
+      // 分片布局变了（例如 kMinChunk 从 256KB 提到 1MB，几乎所有文件的
+      // plan.chunkSize 都跟着变）。这里以前直接丢弃整份状态，导致升级前
+      // 没下完的几 GB 任务从头重下——用户看到的是「续传坏了」。
+      //
+      // 改成按字节区间迁移：chunkCount 必然随 chunkSize 一起变，所以两者
+      // 一起归到这个可迁移分支，不能让 chunkCount 单独提前 return。
+      // 迁移只复用「被旧已完成区间完整覆盖」的新分片，宁可多下几片也不
+      // 把「一半有数据一半是零」的分片标成完成（那会让 SHA 校验失败）。
+      //
+      // 没有加用户可见提示：DownloadSnapshot 里的 chunkMap / progress 本身
+      // 就会把恢复出来的分片显示成已完成，加文字提示需要改 models.dart 与
+      // UI 通道，代价明显大于收益。migratedChunks 留作可观测的钩子。
+      final oldChunkSize = json['chunkSize'];
+      final oldChunkCount = json['chunkCount'];
+      if (oldChunkSize is! num || oldChunkCount is! num) return <int>{};
+      final migrated = migrateCompletedChunks(
+        total: _total,
+        oldChunkSize: oldChunkSize.toInt(),
+        oldChunkCount: oldChunkCount.toInt(),
+        newChunkSize: _chunkSize,
+        oldCompleted: completed,
+      );
+      _migratedChunks = migrated.length;
+      return migrated;
     } catch (_) {
       return <int>{};
     }
@@ -1259,6 +1606,8 @@ class DownloadJob {
 
   void _startSampling() {
     _lastSampleBytes = _completedBytes;
+    _windowTicks = 0;
+    _windowStartMs = DateTime.now().millisecondsSinceEpoch;
     _sampleTimer?.cancel();
     _sampleTimer = Timer.periodic(_sampleInterval, (_) {
       final downloaded = _downloadedNow();
@@ -1273,18 +1622,54 @@ class DownloadJob {
         final bytes = progress.bytes;
         final oldBytes = _siteLastSample[i] ?? bytes;
         _siteLastSample[i] = bytes;
+        final delta = math.max(0, bytes - oldBytes);
         final siteSpeed = math
-            .max(
-              0,
-              ((bytes - oldBytes) / _sampleInterval.inMilliseconds) * 1000,
-            )
+            .max(0, (delta / _sampleInterval.inMilliseconds) * 1000)
             .round();
         progress.speedBps = siteSpeed;
+        // 自适应判据要的是「一个窗口内这个源到底传了多少」，所以必须
+        // 在这里按源累加真实字节，而不是事后读 progress.speedBps：
+        // 上面那个 `disabled` 的 continue 会让被停用的源 speedBps 保持旧值
+        // 或 0，读它等于把「没测」误判成「真的零吞吐」，进而误停用。
+        _windowBytes[i] = (_windowBytes[i] ?? 0) + delta;
+      }
+      _windowTicks++;
+      if (_windowTicks >= _adaptiveWindowTicks) {
+        _settleWindow();
       }
       if (!_verifying && !_cancelled && _fatalError == null) {
         _emit(_paused ? DownloadPhase.paused : DownloadPhase.downloading);
       }
     });
+  }
+
+  /// 结算一个观测窗口：把累计字节折成 bps，推进「上一窗口」与零字节计数。
+  ///
+  /// 只做**观测**，不在这里做决策：这个 timer 改不了正在跑的 worker，
+  /// 在这里改配额只会让「记录的分到的连接数」和「实际在跑的连接数」
+  /// 悄悄脱节。决策统一放在 pass 边界（[_planPassWorkers]）。
+  void _settleWindow() {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final elapsedMs = math.max(1, nowMs - _windowStartMs);
+    for (var i = 0; i < _sites.length; i++) {
+      final bytes = _windowBytes[i] ?? 0;
+      final bps = (bytes * 1000 / elapsedMs).round();
+      _prevWindowBps[i] = _windowBps[i] ?? 0;
+      _windowBps[i] = bps;
+      if (bps <= 0) {
+        _zeroStreak[i] = (_zeroStreak[i] ?? 0) + 1;
+      } else {
+        _zeroStreak[i] = 0;
+      }
+      _windowBytes[i] = 0;
+    }
+    // 全局劣化判据用的是**总**吞吐的逐窗口序列，不是累计值。
+    _recentWindowTotals.add(_currentSpeed);
+    if (_recentWindowTotals.length > 6) {
+      _recentWindowTotals.removeAt(0);
+    }
+    _windowTicks = 0;
+    _windowStartMs = nowMs;
   }
 
   final Map<int, int> _siteLastSample = {};
@@ -1302,6 +1687,26 @@ class DownloadJob {
         .toInt();
   }
 
+  /// 下载阶段展示用的进度。
+  ///
+  /// 为什么不能直接用 [_downloadedNow]：它把 `_inflightBytes`（已经收到
+  /// 但还没落盘的那部分）也算进去了。最后一片在传的时候，这个值可能刚好
+  /// 等于 `_total`，于是界面上出现「进度 100% 但阶段还是下载中」——
+  /// 用户看到的就是「卡在最后不动了」。
+  ///
+  /// 所以下载阶段刻意用 `_completedBytes` 作为分子，并在还有分片没完成时
+  /// 压到 99% 以内；真正到 100% 的时刻交给 `completed` 阶段表达。
+  /// 这不是「藏进度」，而是避免用一个还没兑现的数字去宣布完成。
+  double _downloadPhaseProgress() {
+    if (_total <= 0) return 0.0;
+    if (_completedBytes >= _total) {
+      // 字节都齐了，但还没走完收尾（校验/关文件）：停在 99.9%，
+      // 让「校验中」「已完成」去表达最后那一步。
+      return 0.999;
+    }
+    return (_completedBytes / _total).clamp(0.0, 0.999).toDouble();
+  }
+
   void _emit(DownloadPhase phase, {String? error, String? sha256}) {
     final downloaded = _total > 0 ? _downloadedNow() : _sessionBytes;
     final elapsedMs = _clock.elapsedMilliseconds;
@@ -1311,6 +1716,11 @@ class DownloadJob {
     if (speed > 0 && _total > 0) {
       eta = remaining ~/ speed;
     }
+    // ETA 做指数平滑后再给界面。300ms 采样下瞬时 ETA 抖动可达 ±40%，
+    // 界面上那行「剩余时间」会每秒乱跳，看着像程序在慌。
+    // 注意：**只影响展示**，控制决策用的是窗口吞吐（见 _settleWindow），
+    // 绝不能拿这个平滑值去判断要不要降线程——它滞后于真实变化。
+    final smoothedEta = _etaSmoother.update(eta);
     onUpdate(
       DownloadSnapshot(
         taskId: taskId,
@@ -1320,7 +1730,7 @@ class DownloadJob {
         downloaded: downloaded,
         total: _total,
         speedBps: speed,
-        etaSecs: eta,
+        etaSecs: smoothedEta,
         elapsedMs: elapsedMs,
         sites: _siteProgress
             .map(
@@ -1341,9 +1751,15 @@ class DownloadJob {
         sha256: sha256,
         error: error ?? _fatalError,
         savedUri: null,
-        progress: _total > 0
-            ? (downloaded / _total).clamp(0.0, 1.0).toDouble()
-            : (phase == DownloadPhase.completed ? 1.0 : 0.0),
+        progress: switch (phase) {
+          // 下载中只报「已落盘」的比例，且封顶 99.9%：见 _downloadPhaseProgress。
+          DownloadPhase.downloading => _downloadPhaseProgress(),
+          // 其余阶段（校验中/已完成/失败/取消）用真实字节占比，
+          // 这里的 100% 是有依据的——字节确实都到齐了。
+          _ => _total > 0
+              ? (downloaded / _total).clamp(0.0, 1.0).toDouble()
+              : (phase == DownloadPhase.completed ? 1.0 : 0.0),
+        },
         shaVerified: _shaVerified,
       ),
     );

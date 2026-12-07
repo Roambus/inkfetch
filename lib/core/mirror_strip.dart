@@ -233,9 +233,27 @@ const Set<String> githubHostsAfterStrip = {
 const Set<String> huggingFaceHostsAfterStrip = {
   'huggingface.co',
   'www.huggingface.co',
+  'hf.co',
   'hf-mirror.com',
   'www.hf-mirror.com',
+  'hf-mirror.net',
+  'www.hf-mirror.net',
+  'aifasthub.com',
+  'www.aifasthub.com',
 };
+
+/// 任意镜像 host → 规范的官方 host。
+///
+/// 为什么必须统一：下载器的多源是**从 `ParsedUrl.normalized` 派生**的
+/// （`mirrors.dart` 的 `domainReplace` 分支拿 normalized 的 host 做替换，
+/// 换出整张 HF 镜像表）。如果解析结果里保留的是用户粘贴的那个镜像
+/// host，那么「官方源」就会指向该镜像本身，其余镜像又会从它换出来，
+/// 结果是同一批镜像地址被算成多个源，多源退化成一个。
+///
+/// 所以规则是：**识别用镜像 host，存储与派生一律用官方 host**。
+/// 用户粘贴 `hf-mirror.net/a/b/resolve/main/x` 时，我们记的是
+/// `huggingface.co/a/b/resolve/main/x`，镜像表由它重新展开。
+const String kCanonicalHfHost = 'huggingface.co';
 
 /// 剥离后是否落在一个已知站点上。
 bool isKnownSiteHost(String url) {

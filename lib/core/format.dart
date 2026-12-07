@@ -45,11 +45,14 @@ String kindLabel(UrlKind kind) => switch (kind) {
   UrlKind.gist => 'Gist',
   UrlKind.hfFile => 'Hugging Face 文件',
   UrlKind.hfRepo => 'Hugging Face 仓库',
+  UrlKind.generic => '通用直链',
+  UrlKind.githubUser => 'GitHub 用户',
 };
 
 String siteLabel(SiteKind site) => switch (site) {
   SiteKind.github => 'GitHub',
   SiteKind.huggingFace => 'Hugging Face',
+  SiteKind.other => '其它站点',
 };
 
 String laneLabel(String lane) => switch (lane) {
@@ -57,6 +60,7 @@ String laneLabel(String lane) => switch (lane) {
   'cdn' => 'CDN',
   'proxy' => '加速代理',
   'domain' => '域名镜像',
+  'ip' => 'IP 源',
   _ => lane,
 };
 

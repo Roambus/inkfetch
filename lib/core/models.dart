@@ -44,10 +44,44 @@ enum UrlKind {
 
   /// Hugging Face 仓库本身：需要先选文件，本身不可直接下载。
   hfRepo,
+
+  /// 任意站点的单个文件直链（通用下载）。
+  ///
+  /// 与 [raw] 的区别在「归属」而不在「形态」：
+  /// * [raw] 是 **GitHub 专用**的，含义是「raw.githubusercontent.com 上的
+  ///   文件」，因此可以套 jsDelivr / raw 域名替换 / ghproxy 前缀这一整套
+  ///   GitHub 镜像规则（见 `mirrors.dart` 的 `_rawOnly`）；
+  /// * [generic] 是 **站点无关**的：我们只知道「这是一条 http(s) 直链，
+  ///   指向一个文件」，不知道也不该假设它背后是哪个站点，所以不能套用
+  ///   任何 GitHub 镜像的 URL 拼接规则（拼出来必然是无效地址）。
+  ///
+  /// 一个链接永远不会同时是 raw 和 generic：能认出 GitHub 就还是 [raw]，
+  /// 只有在适配器认不出来时才兜底成 generic。
+  generic,
+
+  /// GitHub 用户 / 组织主页：本身不可下载，要先列出该账号的仓库，
+  /// 再从某个仓库的稳定版 / 预览版里选文件。
+  ///
+  /// 与 [archive] 的区别在于「几层选择」：仓库链接最多两层（快照 /
+  /// Release 资产），用户页是三层（仓库 → 版本 → 资产）。因此它的
+  /// [ParsedUrl.choice] 即使非空也**不代表可以下载**，UI 必须继续往下走。
+  githubUser,
 }
 
 /// 链接所属站点。
-enum SiteKind { github, huggingFace }
+enum SiteKind {
+  github,
+
+  huggingFace,
+
+  /// 非 GitHub / Hugging Face 的站点。
+  ///
+  /// 只表示「不是我们内置适配器的两家」，不表示「http(s)」，也不表示
+  /// 「认不出来」。和 [UrlKind.generic] 配对出现：通用直链的站点就是它。
+  /// 单独存在的意义是让 UI / 探测层有一个明确的判据去做「不要套 GitHub
+  /// 镜像」这类决策，而不必去字符串比对 url。
+  other,
+}
 
 enum MirrorKind {
   official,
@@ -61,6 +95,25 @@ enum MirrorKind {
 }
 
 enum ProbeStatus { healthy, noRange, failed }
+
+/// Release 的版本通道。
+///
+/// GitHub 用一个 `prerelease` 布尔量区分稳定版与预览版，但两者是
+/// **并列**的两条「最新」，不是「新旧」关系：一个仓库完全可以既有
+/// 最新稳定版、又有更新的预览版。所以解析结果里要分别给出，不能
+/// 只挑一个。
+enum ReleaseChannel {
+  /// 稳定版（`prerelease == false`）。
+  stable,
+
+  /// 预览版（`prerelease == true`）：alpha / beta / rc / nightly 之类。
+  preview;
+
+  String get label => switch (this) {
+    ReleaseChannel.stable => '稳定版',
+    ReleaseChannel.preview => '预览版',
+  };
+}
 
 /// Hugging Face 仓库类型。文件树 API 与下载链接前缀都取决于它。
 enum HfRepoType {
@@ -133,6 +186,22 @@ class ParseChoice {
   /// 是否只是一条提示（例如「没有 release」），不可选中、不可下载。
   final bool isNotice;
 
+  /// 分组标题，用于「用户页 → 多个仓库」这种两层清单。
+  ///
+  /// 非 null 时这一行是**仓库标题**（可展开/收起），它本身不可下载；
+  /// 同一 [group] 的子项挂在它下面。为 null 表示普通候选或不属于任何组。
+  ///
+  /// 为什么复用 [ParseChoice] 而不新建树形模型：这个清单是要被序列化
+  /// 进历史记录的（见 [ParsedUrl.toJson]），扁平列表加一个分组键比
+  /// 嵌套结构更容易保持向后兼容。
+  final String? group;
+
+  /// 该候选属于哪个版本通道；null 表示与版本无关（例如仓库快照）。
+  ///
+  /// 用来把「最新稳定版」与「最新预览版」分开呈现。GitHub 的
+  /// `prerelease` 标志直接映射到这里。
+  final ReleaseChannel? channel;
+
   const ParseChoice({
     required this.resourceKind,
     required this.label,
@@ -142,10 +211,15 @@ class ParseChoice {
     this.detail,
     this.sha256,
     this.isNotice = false,
+    this.group,
+    this.channel,
   });
 
   /// 是否可下载。
   bool get selectable => !isNotice;
+
+  /// 是否是一个分组的标题行（不可下载，只负责把子项归拢起来）。
+  bool get isGroupHeader => isNotice && group != null && url.isEmpty;
 }
 enum DownloadPhase {
   downloading,
@@ -200,6 +274,12 @@ class ParsedUrl {
   /// 由探测阶段去拿（见 `probe.dart` 的 `_releaseDigest`），不在这里。
   final String? expectedSha256;
 
+  /// 用户粘的是某个具体 Release 页面（`/releases/tag/v1.2.3`）时的 tag。
+  ///
+  /// 有值时列资产要拉**这个 tag**，而不是「latest」：用户点开的是哪一版，
+  /// 就该看到哪一版的文件。为 null 表示没指定，按最新 Release 处理。
+  final String? releaseTag;
+
   const ParsedUrl({
     required this.original,
     required this.normalized,
@@ -217,6 +297,7 @@ class ParsedUrl {
     this.choice,
     this.choiceReason,
     this.expectedSha256,
+    this.releaseTag,
   });
 
   /// 是否需要用户在下载前做一次选择（决定 UI 是否弹面板）。
@@ -231,7 +312,33 @@ class ParsedUrl {
   ///
   /// 为 true 时 [normalized] 不是文件地址，不能直接 probe / 下载。
   bool get requiresSelectionBeforeDownload =>
-      kind == UrlKind.hfRepo && !needsUserChoice;
+      kind == UrlKind.hfRepo || kind == UrlKind.githubUser;
+
+  /// 候选列表需要联网才能得到。
+  ///
+  /// 解析层不联网，所以仓库 / Release 页面 / HF 仓库这类链接解析完
+  /// 只有一个「待拉取」的标记，真正的文件清单要由 UI（或 CLI）调用
+  /// `remote_choices.dart` 去取。取回来之前 [choice] 里只有本地就能
+  /// 确定的项（仓库快照）和提示行。
+  ///
+  /// 判断依据是「解析层有没有产出选择意图」，而不是「是不是 archive」：
+  /// 用户直接粘 `/archive/main.zip` 时也属于 archive，但那是一个明确的
+  /// 单文件，不该为此多打一次 API。
+  bool get remoteChoicesPending =>
+      (kind == UrlKind.archive && (choice?.isNotEmpty ?? false)) ||
+      kind == UrlKind.githubUser ||
+      requiresSelectionBeforeDownload;
+
+  /// 这个结果本身是不是「还要再选一层」的中间态（用户页 → 仓库 → 资产）。
+  ///
+  /// UI 用它决定「选完之后要不要接着弹下一个面板」。普通仓库链接只需
+  /// 一次选择，用户页需要两次；不区分的话，用户选完仓库就会被当成
+  /// 已经选好，最后悄悄下了一个仓库快照。
+  ///
+  /// 判据就是「选出来的东西仍然是仓库」：用户页选项的资源类型是
+  /// [UrlKind.archive]，选中后得到的是一个**新的带 choice 的仓库结果**，
+  /// 调用方据此再走一轮即可，不需要额外的标志位。
+  bool get chainSelection => kind == UrlKind.githubUser;
 
   ParsedUrl copyWith({
     String? original,
@@ -250,6 +357,7 @@ class ParsedUrl {
     List<ParseChoice>? choice,
     String? choiceReason,
     String? expectedSha256,
+    String? releaseTag,
   }) {
     return ParsedUrl(
       original: original ?? this.original,
@@ -268,6 +376,7 @@ class ParsedUrl {
       choice: choice ?? this.choice,
       choiceReason: choiceReason ?? this.choiceReason,
       expectedSha256: expectedSha256 ?? this.expectedSha256,
+      releaseTag: releaseTag ?? this.releaseTag,
     );
   }
 
@@ -297,10 +406,13 @@ class ParsedUrl {
             'detail': c.detail,
             'sha256': c.sha256,
             'isNotice': c.isNotice,
+            'group': c.group,
+            'channel': c.channel?.name,
           },
       ],
     'choiceReason': choiceReason,
     'expectedSha256': expectedSha256,
+    'releaseTag': releaseTag,
   };
 
   factory ParsedUrl.fromJson(Map<String, dynamic> json) => ParsedUrl(
@@ -345,10 +457,20 @@ class ParsedUrl {
                   detail: entry['detail'] as String?,
                   sha256: entry['sha256'] as String?,
                   isNotice: entry['isNotice'] as bool? ?? false,
+                  // 老历史记录里没有这两个键：读成 null 即为「无分组、
+                  // 无版本通道」，与加字段之前的行为一致。
+                  group: entry['group'] as String?,
+                  channel: entry['channel'] == null
+                      ? null
+                      : ReleaseChannel.values.firstWhere(
+                          (c) => c.name == entry['channel'],
+                          orElse: () => ReleaseChannel.stable,
+                        ),
                 ),
           ],
     choiceReason: json['choiceReason'] as String?,
     expectedSha256: json['expectedSha256'] as String?,
+    releaseTag: json['releaseTag'] as String?,
   );
 }
 
@@ -856,6 +978,17 @@ class AppSettings {
   /// 不影响下载与 hosts 方案。
   String? relayBaseUrl;
 
+  /// 直连 api.github.com 失败时，是否允许自动改走公开转发节点。
+  ///
+  /// 默认 true：有些网络下 api.github.com 完全不可达，而**解析仓库、
+  /// 列出 Release 资产**全靠它。关掉这个开关，那些网络里的用户就只能
+  /// 拿到仓库快照，看不到任何 Release 文件。
+  ///
+  /// 之所以给开关：转发意味着把「你查了哪个仓库」这类元数据交给第三方
+  /// （**不包括文件内容**，下载字节永远走本地多源路径）。在意这一点的人
+  /// 应该有权关掉它，并自行改用 [relayBaseUrl]。
+  bool allowGitHubApiProxy;
+
   AppSettings({
     this.maxConnections = 32,
     this.theme = 'system',
@@ -869,6 +1002,7 @@ class AppSettings {
     this.skippedVersion,
     this.lastUpdateCheck,
     this.relayBaseUrl,
+    this.allowGitHubApiProxy = true,
   });
 
   Map<String, dynamic> toJson() => {
@@ -884,6 +1018,7 @@ class AppSettings {
     'skippedVersion': skippedVersion,
     'lastUpdateCheck': lastUpdateCheck,
     'relayBaseUrl': relayBaseUrl,
+    'allowGitHubApiProxy': allowGitHubApiProxy,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -902,5 +1037,7 @@ class AppSettings {
     lastUpdateCheck: json['lastUpdateCheck'] as String?,
     // 老版本存下来的 JSON 里没有这个键：读成 null 就是「未配置」。
     relayBaseUrl: json['relayBaseUrl'] as String?,
+    // 老配置没有这个键，默认开启（否则升级上来的用户会突然失去解析能力）。
+    allowGitHubApiProxy: json['allowGitHubApiProxy'] as bool? ?? true,
   );
 }

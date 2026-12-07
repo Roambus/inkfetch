@@ -28,7 +28,6 @@ class _AppShellState extends State<AppShell> {
   UpdateCheckResult? _shownUpdate;
 
   AppController get c => widget.controller;
-
   AccelController get accel => widget.accel;
 
   @override

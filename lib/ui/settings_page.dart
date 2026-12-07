@@ -180,7 +180,10 @@ class SettingsPage extends StatelessWidget {
           Divider(color: palette.border),
           _SwitchRow(
             title: 'SHA-256 完整性校验',
-            subtitle: '完成后计算哈希；Release 会与 GitHub 官方 digest 比对',
+            // 通用直链要单独说明：它没有官方 digest 可对，只能算出来给用户看。
+            // 不写这句的话，用户看到「校验开着」会以为连通用链接也有官方背书。
+            subtitle: '完成后计算哈希；Release 会与 GitHub 官方 digest 比对，'
+                '通用直链只能算出哈希供自行核对',
             value: c.settings.verifySha,
             onChanged: c.setVerifySha,
           ),

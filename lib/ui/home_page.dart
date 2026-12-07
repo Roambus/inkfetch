@@ -17,6 +17,115 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+/// 选择链的结局。
+enum ChoiceChainStatus {
+  /// 这个链接本来就不需要选，直接往下走。
+  notNeeded,
+
+  /// 用户一路选到了最终目标。
+  resolved,
+
+  /// 用户取消。
+  cancelled,
+
+  /// 轮数超过上限仍未落定（异常链路）。
+  overflow,
+}
+
+/// 一次选择链的结果。
+class ChoiceChainResult {
+  final ChoiceChainStatus status;
+
+  /// 最终落定的结果；只有 [ChoiceChainStatus.resolved] 时非 null。
+  final ParsedUrl? resolved;
+
+  /// 实际弹过几轮面板。
+  final int rounds;
+
+  const ChoiceChainResult({
+    required this.status,
+    this.resolved,
+    required this.rounds,
+  });
+
+  bool get done => status == ChoiceChainStatus.resolved;
+}
+
+/// 「选完可能还没到底」的循环逻辑。
+///
+/// 从 `HomePage` 里抽出来是为了能直接测：真正的 UI 版本依赖
+/// BuildContext、弹窗与 AppController，三者都很难在单测里驱动，
+/// 而这段循环恰恰是「用户页选完仓库后静默下 HEAD.zip」这个 bug 的
+/// 唯一修复点，必须能被断言。
+///
+/// 用户页链接一次选择不够：
+///
+/// ```text
+/// 用户页 → 选仓库 → 选版本/资产 → 下载
+/// ```
+///
+/// 只弹一轮的话，用户选出的是「仓库这一层的 ParsedUrl」，直接落盘就是
+/// HEAD.zip。判据是 [ParsedUrl.chainSelection]（选出来的东西仍是仓库）
+/// 与 [ParsedUrl.remoteChoicesPending]（下一层清单还得联网拉）。
+class ChoiceChain {
+  /// 最多弹几轮。
+  ///
+  /// 正常只需要两轮。设上限不是怕正常流程，而是怕解析层某条链路自我
+  /// 返回（例如 selectChoice 又产出一个仍带 choice 的相同结果），
+  /// 那会无限弹窗，用户只能杀进程。
+  final int maxRounds;
+
+  const ChoiceChain({this.maxRounds = 4});
+
+  Future<ChoiceChainResult> run({
+    required ParsedUrl initial,
+    required Future<ParseChoice?> Function(ParsedUrl parsed) pick,
+    required ParsedUrl Function(ParsedUrl parsed, ParseChoice choice) select,
+  }) async {
+    var parsed = initial;
+    var rounds = 0;
+    while (true) {
+      // 本地候选/联网清单都不需要：直接进探测与下载。
+      if (!parsed.needsUserChoice && !parsed.remoteChoicesPending) {
+        return ChoiceChainResult(
+          status: rounds == 0
+              ? ChoiceChainStatus.notNeeded
+              : ChoiceChainStatus.resolved,
+          resolved: rounds == 0 ? null : parsed,
+          rounds: rounds,
+        );
+      }
+      if (rounds >= maxRounds) {
+        return ChoiceChainResult(
+          status: ChoiceChainStatus.overflow,
+          rounds: rounds,
+        );
+      }
+
+      final picked = await pick(parsed);
+      if (picked == null) {
+        return ChoiceChainResult(
+          status: ChoiceChainStatus.cancelled,
+          rounds: rounds,
+        );
+      }
+      rounds++;
+
+      final resolved = select(parsed, picked);
+      // 选完还没到底（用户页 → 仓库）：接着弹下一轮。
+      if (resolved.chainSelection || resolved.remoteChoicesPending) {
+        parsed = resolved;
+        continue;
+      }
+      return ChoiceChainResult(
+        status: ChoiceChainStatus.resolved,
+        resolved: resolved,
+        rounds: rounds,
+      );
+    }
+  }
+}
+
 class _HomePageState extends State<HomePage> {
   final TextEditingController _text = TextEditingController();
   final FocusNode _focus = FocusNode();
@@ -61,6 +170,17 @@ class _HomePageState extends State<HomePage> {
     final text = data?.text?.trim();
     if (text == null || text.isEmpty) return;
     _fill(text);
+    // 粘贴完立刻解析并开始测试。
+    //
+    // 以前只把链接塞进输入框，界面毫无变化——用户看到的就是「粘了没反应」，
+    // 得自己再点一次按钮才动。既然粘贴这个动作本身就表达了「我要处理这个
+    // 链接」，就没有理由让用户多点一下。
+    //
+    // 有多个候选时先弹面板让用户挑（_resolveChoiceIfNeeded 内部处理），
+    // 用户取消就停在这里，不擅自开始探测。
+    if (!await _resolveChoiceIfNeeded()) return;
+    if (!mounted) return;
+    await c.probe();
   }
 
   Future<void> _test() async {
@@ -80,13 +200,19 @@ class _HomePageState extends State<HomePage> {
     await c.startDownload();
   }
 
+  /// 最多连续弹几轮选择面板。见 [ChoiceChain.maxRounds]。
+  static const int _maxChoiceRounds = 4;
+
   /// 链接底下有多个可下的东西时，先让用户挑。
   ///
   /// 放在 UI 层而不是 controller 里：弹窗是界面行为，控制器不该依赖
-  /// BuildContext。返回 false 表示用户取消了，调用方应该停下。
+  /// BuildContext。返回 false 表示用户取消了（或链路异常），调用方应该停下。
   ///
   /// 识别失败不算错——用户的链接可能本来就是单文件，交给后面正常的
   /// 探测流程去报错，那里给出的提示更具体。
+  ///
+  /// 循环逻辑本身在 [ChoiceChain] 里（可单测）；这里只负责把它接到
+  /// 弹窗、错误提示与 `setResolvedUrl` 上。
   Future<bool> _resolveChoiceIfNeeded() async {
     final input = c.urlInput;
     if (input.trim().isEmpty) return true;
@@ -98,22 +224,47 @@ class _HomePageState extends State<HomePage> {
       return true; // 让 probe 自己报错
     }
 
-    if (!parsed.needsUserChoice) return true;
-
-    final picked = await pickChoice(context, parsed);
-    if (picked == null) return false;
-    if (!mounted) return false;
-
-    // 把用户的选择落回输入框：后续 probe / 下载都只认 urlInput，
-    // 这样重试、重新测试、加入队列都不需要再处理一遍"选择"。
+    // 循环里任何一步弹窗之后页面被销毁，就整体当作取消。
+    var detached = false;
+    ChoiceChainResult result;
     try {
-      final resolved = selectChoice(parsed, picked);
-      c.setResolvedUrl(resolved);
+      result = await ChoiceChain(maxRounds: _maxChoiceRounds).run(
+        initial: parsed,
+        pick: (target) async {
+          if (!mounted) {
+            detached = true;
+            return null;
+          }
+          final picked = await pickChoice(context, target);
+          if (!mounted) detached = true;
+          return picked;
+        },
+        select: selectChoice,
+      );
     } catch (error) {
+      // selectChoice 对「不可选项 / 缺仓库信息」会抛 UrlParseException。
+      // 这类问题要讲给用户听，而不是让它冒到上层变成一次无声失败。
+      if (!mounted) return false;
       c.notifyError('$error');
       return false;
     }
-    return true;
+
+    if (detached) return false;
+
+    switch (result.status) {
+      case ChoiceChainStatus.notNeeded:
+      case ChoiceChainStatus.resolved:
+        final resolved = result.resolved;
+        if (resolved != null) c.setResolvedUrl(resolved);
+        return true;
+      case ChoiceChainStatus.cancelled:
+        return false;
+      case ChoiceChainStatus.overflow:
+        // 不要静默继续下载——那正是「下错东西」最坏的表现形式，
+        // 宁可让用户看到一句明确的话。
+        c.notifyError('选择层数过多，已停止。请直接粘贴具体仓库或 Release 链接。');
+        return false;
+    }
   }
 
   void _showAllMirrors() {
@@ -179,7 +330,9 @@ class _HomePageState extends State<HomePage> {
                 _buildReport(context, report),
               ],
               const SizedBox(height: 30),
-              if (report == null) _buildExamples(context) else _buildExamples(context),
+              // 示例始终显示：探测结果出来之后，用户往往还想换个链接再试，
+              // 这时候把示例收起来反而逼他去翻历史记录。
+              _buildExamples(context),
             ],
           ),
         ),
@@ -222,9 +375,14 @@ class _HomePageState extends State<HomePage> {
                     decoration: InputDecoration(
                       isDense: true,
                       // 现在支持的不止 GitHub 文件：仓库链接、Release 页、
-                      // Hugging Face、以及套了镜像前缀的链接都能直接粘。
-                      // 提示里写全，否则用户根本不知道可以这么用。
-                      hintText: '粘贴链接：GitHub 文件 / 仓库 / Release，或 Hugging Face 模型',
+                      // Hugging Face、套了镜像前缀的链接，以及**任意站点的
+                      // http(s) 直链**都能直接粘。
+                      //
+                      // 最后那类一定要写进来：它是最容易被用户忽略的能力——
+                      // 不写就会有人以为「这工具只能下 GitHub」，转而去装别的
+                      // 下载器。代价是这行变长，但漏掉一个入口可能等于该功能
+                      // 对用户不存在。
+                      hintText: '粘贴链接：GitHub / Hugging Face，或任意 http(s) 直链',
                       prefixIcon: null,
                     ),
                   ),
@@ -305,11 +463,7 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       destination,
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(child: actions),
-                        ],
-                      ),
+                      Row(children: [Expanded(child: actions)]),
                     ],
                   );
                 }
@@ -446,7 +600,11 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 16),
           Text(
             plan.reason,
-            style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.65),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: palette.muted,
+              height: 1.65,
+            ),
           ),
           const SizedBox(height: 14),
           Divider(height: 1),
@@ -476,11 +634,7 @@ class _HomePageState extends State<HomePage> {
   Widget _buildExamples(BuildContext context) {
     final palette = AppPalette.of(context);
     final examples = [
-      (
-        '仓库',
-        'inkfetch · 选文件或快照',
-        'https://github.com/Roambus/inkfetch',
-      ),
+      ('仓库', 'inkfetch · 选文件或快照', 'https://github.com/Roambus/inkfetch'),
       (
         '仓库快照',
         'photocraft · main.zip',
@@ -538,20 +692,12 @@ class _HowItWorks extends StatelessWidget {
     final palette = AppPalette.of(context);
     return Row(
       children: [
-        Icon(
-          Icons.info_outline_rounded,
-          size: 14,
-          color: palette.faint,
-        ),
+        Icon(Icons.info_outline_rounded, size: 14, color: palette.faint),
         const SizedBox(width: 7),
         Expanded(
           child: Text(
             '下载完成后会算 SHA-256，与官方校验值比对。',
-            style: TextStyle(
-              fontSize: 11.5,
-              color: palette.faint,
-              height: 1.6,
-            ),
+            style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
           ),
         ),
       ],
@@ -601,11 +747,7 @@ class _ExampleRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            Icon(
-              Icons.north_east_rounded,
-              size: 13,
-              color: palette.faint,
-            ),
+            Icon(Icons.north_east_rounded, size: 13, color: palette.faint),
           ],
         ),
       ),
@@ -626,18 +768,15 @@ class _MirrorCount extends StatelessWidget {
       children: [
         Text(
           '$count',
-          style: dataStyle(size: 19, weight: FontWeight.w600, color: palette.ink),
+          style: dataStyle(
+            size: 19,
+            weight: FontWeight.w600,
+            color: palette.ink,
+          ),
         ),
         const SizedBox(height: 1),
-        Text(
-          '个镜像源',
-          style: TextStyle(fontSize: 10, color: palette.faint),
-        ),
+        Text('个镜像源', style: TextStyle(fontSize: 10, color: palette.faint)),
       ],
     );
   }
 }
-
-
-
-

@@ -91,9 +91,32 @@ void main() {
       expect(parsed.filename, 'notes.md');
     });
 
-    test('拒绝非 GitHub 域名', () {
+    test('未知域名不再被拒绝：解析为通用直链，且不误认成 GitHub', () {
+      // 行为变更：以前这里抛 UrlParseException（「暂不支持该域名」）。
+      // 现在任意 http(s) 直链都能下，但必须保持「站点归属」正确——
+      // 一旦误认成 GitHub，下游就会套上无效的镜像 URL 规则。
+      final parsed = parseGitHubUrl('https://example.com/file.zip');
+      expect(parsed.kind, UrlKind.generic);
+      expect(parsed.site, SiteKind.other);
+      expect(parsed.owner, isNull);
+      expect(parsed.repo, isNull);
+      expect(parsed.filename, 'file.zip');
+      expect(parsed.normalized, 'https://example.com/file.zip');
+    });
+
+    test('仍然是非法输入时才报错（无主机名 / 非 http(s)）', () {
+      // 「非 GitHub 域名」已经不再是错误了（见上一个用例），
+      // 但「压根不是一条能下的链接」必须继续拒绝。
       expect(
-        () => parseGitHubUrl('https://example.com/file.zip'),
+        () => parseGitHubUrl('not a url'),
+        throwsA(isA<UrlParseException>()),
+      );
+      expect(
+        () => parseGitHubUrl('https://'),
+        throwsA(isA<UrlParseException>()),
+      );
+      expect(
+        () => parseGitHubUrl('ftp://example.com/file.zip'),
         throwsA(isA<UrlParseException>()),
       );
     });

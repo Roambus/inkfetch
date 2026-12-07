@@ -54,7 +54,7 @@ SourceProbe _probe(String id, String url, int size) {
   );
 }
 
-ProbeReport _report(String baseUrl, int size) {
+ProbeReport _report(String baseUrl, int size, {String? expectedSha256}) {
   final parsed = parseGitHubUrl(
     'https://raw.githubusercontent.com/owner/repo/main/big.bin',
   );
@@ -71,7 +71,7 @@ ProbeReport _report(String baseUrl, int size) {
     totalSize: size,
     baselineHash: 'x',
     plan: planThreads(sources, size, 4),
-    expectedSha256: null,
+    expectedSha256: expectedSha256,
     probedMs: 10,
   );
 }
@@ -160,7 +160,17 @@ void main() {
     final total = payload.length;
     final chunkSize = plan.chunkSize;
     final chunkCount = plan.chunkCount;
-    final done = <int>[0, 1, 5];
+    // chunkSize 必须落在调度器声明的区间内，防止只改一个常量导致区间不一致。
+    expect(chunkSize, greaterThanOrEqualTo(kMinChunk));
+    expect(chunkSize, lessThanOrEqualTo(kMaxChunk));
+    // 分片数随区间变化：取首、次、末三片，去重后再用。
+    // 不能写死下标——旧的 [0, 1, 5] 假设至少 6 片，1MB 下限后 3MB 文件只有 4 片，
+    // 会导致后面 sublist 越界。去重后仍保留「首片 / 中间片 / 末片」的覆盖意图。
+    final done = <int>{
+      0,
+      1,
+      chunkCount - 1,
+    }.where((i) => i >= 0 && i < chunkCount).toList()..sort();
 
     // 模拟上次中断：文件已按总长度占位，只有已完成分片有数据。
     final bytes = Uint8List(total);
@@ -209,6 +219,122 @@ void main() {
     expect(store.entries, isEmpty);
     await dir.delete(recursive: true);
   });
+
+  test('旧分片布局的续传状态按字节区间迁移，只补真正缺失的部分', () async {
+    // 真实故障场景：升级前 kMinChunk = 256KB，旧任务按 256KB 分片下了一半；
+    // 升级后 kMinChunk = 1MB，plan.chunkSize 变了。修复前 _loadResume 会因为
+    // chunkSize 不等而整份丢弃，几 GB 的进度白扔；修复后应按字节区间迁移。
+    const legacyChunkSize = 256 * 1024;
+    final dir = await Directory.systemTemp.createTemp('inkfetch_migrate_');
+    final destPath = '${dir.path}${Platform.pathSeparator}big.bin';
+    final report = _report(
+      baseUrl,
+      payload.length,
+      expectedSha256: sha256.convert(payload).toString(),
+    );
+    final plan = report.plan;
+    final total = payload.length;
+    final chunkSize = plan.chunkSize;
+    final chunkCount = plan.chunkCount;
+    // 这个用例必须真的跨布局，否则测不到迁移路径。
+    expect(chunkSize, isNot(legacyChunkSize));
+    expect(plan.singleStream, isFalse);
+    final legacyChunkCount = (total + legacyChunkSize - 1) ~/ legacyChunkSize;
+    expect(legacyChunkCount, greaterThan(1));
+
+    // 旧布局下完了第 0..8 片，覆盖字节 0..2.25MB-1；文件其余部分是占位零字节。
+    // 新布局 1MB 片：新片 0（0..1MB）、新片 1（1MB..2MB）被完整覆盖；
+    // 新片 2（2MB..末尾）的 2.25MB 之后没有数据，**不能**算完成。
+    final legacyDone = [for (var i = 0; i <= 8; i++) i];
+    final bytes = Uint8List(total);
+    for (final index in legacyDone) {
+      final start = index * legacyChunkSize;
+      final end = min(start + legacyChunkSize, total);
+      bytes.setRange(start, end, payload.sublist(start, end));
+    }
+    await File(destPath).writeAsBytes(bytes);
+
+    final store = MemoryResumeStore();
+    await store.save(destPath, {
+      'version': 1,
+      'url': report.parsed.normalized,
+      'total': total,
+      'etag': null,
+      'chunkSize': legacyChunkSize,
+      'chunkCount': legacyChunkCount,
+      'completed': legacyDone,
+    });
+
+    final job = DownloadJob(
+      taskId: 'migrate',
+      parsed: report.parsed,
+      report: report,
+      destPath: destPath,
+      maxConnections: 8,
+      verifySha: true,
+      resumeStore: store,
+      onUpdate: (_) {},
+    );
+    final result = await job.run();
+
+    expect(result.success, isTrue);
+    expect(result.shaMismatch, isFalse);
+    // 官方 digest 比对通过：说明迁移没有把「半截数据」当成已完成。
+    expect(result.shaVerified, isTrue);
+    expect(result.sha256, sha256.convert(payload).toString());
+    // 端到端的结果证明：旧进度被复用，文件内容仍然逐字节正确。
+    expect(await File(destPath).readAsBytes(), orderedEquals(payload));
+
+    // 迁移出 2 个新分片（0 和 1），2.25MB 之后的部分必须重新下载。
+    expect(job.migratedChunks, 2);
+    // 已迁移的新片一个字节都不该再请求。
+    expect(ranges.any((r) => r.$1 < 2 * 1024 * 1024), isFalse);
+    // 新片 2 从 2MB 起：旧状态只覆盖到 2.25MB，部分重叠不算完成，
+    // 所以这一片必须重下（这正是「保守迁移」的核心断言）。
+    expect(ranges.any((r) => r.$1 == 2 * 1024 * 1024), isTrue);
+    expect(chunkCount, greaterThan(2));
+    expect(await File('$destPath.octopart').exists(), isFalse);
+    expect(store.entries, isEmpty);
+    await dir.delete(recursive: true);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('分片数变了但尺寸没变时也走迁移而不是丢弃', () async {
+    // chunkCount 跟着 chunkSize 一起变，防线不能让它单独提前 return。
+    // 这里构造「尺寸相同、只把 chunkCount 写错」的状态：迁移前置校验会判定
+    // 旧布局不自洽（count 不足 total），保守地返回空集，等价于从头下载，
+    // 但不能因为它而破坏 url / total 匹配时的正常路径。
+    final dir = await Directory.systemTemp.createTemp('inkfetch_migrate2_');
+    final destPath = '${dir.path}${Platform.pathSeparator}big.bin';
+    final report = _report(baseUrl, payload.length);
+    final store = MemoryResumeStore();
+    final total = payload.length;
+    await store.save(destPath, {
+      'version': 1,
+      'url': report.parsed.normalized,
+      'total': total,
+      'etag': null,
+      'chunkSize': report.plan.chunkSize,
+      'chunkCount': report.plan.chunkCount - 1,
+      'completed': [0],
+    });
+    final job = DownloadJob(
+      taskId: 'migrate-bad-count',
+      parsed: report.parsed,
+      report: report,
+      destPath: destPath,
+      maxConnections: 8,
+      verifySha: true,
+      resumeStore: store,
+      onUpdate: (_) {},
+    );
+    final result = await job.run();
+    expect(result.success, isTrue);
+    expect(result.sha256, sha256.convert(payload).toString());
+    expect(await File(destPath).readAsBytes(), orderedEquals(payload));
+    // 不可信的旧布局没有被复用。
+    expect(job.migratedChunks, 0);
+    await dir.delete(recursive: true);
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
   test('取消时把续传状态写进注入的 store 而不是旁挂文件', () async {
     final dir = await Directory.systemTemp.createTemp('inkfetch_cancel_');

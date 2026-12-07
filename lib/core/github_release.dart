@@ -21,6 +21,13 @@ import 'models.dart';
 
 const String kGitHubApiOrigin = 'https://api.github.com';
 
+/// 一次拉多少条 release 用来挑「最新的那个」。
+///
+/// `/releases/latest` 只认「最新的非预发布、非草稿」，一个仓库如果把
+/// 最新的版本标记成 prerelease，或者干脆全是 prerelease，它会回 404——
+/// 但仓库明明有资产。那种时候退一步拉列表，自己挑。
+const int _releaseListPageSize = 20;
+
 /// 一个 release 资产。
 class GitHubReleaseAsset {
   /// 文件名，例如 `app-linux-x64.tar.gz`。
@@ -84,6 +91,8 @@ class GitHubRelease {
 
   final bool prerelease;
 
+  final bool draft;
+
   final DateTime? publishedAt;
 
   final List<GitHubReleaseAsset> assets;
@@ -93,6 +102,7 @@ class GitHubRelease {
     required this.name,
     required this.prerelease,
     required this.assets,
+    this.draft = false,
     this.publishedAt,
   });
 
@@ -102,6 +112,7 @@ class GitHubRelease {
     tag: json['tag_name'] as String? ?? '',
     name: json['name'] as String? ?? '',
     prerelease: json['prerelease'] as bool? ?? false,
+    draft: json['draft'] as bool? ?? false,
     publishedAt: DateTime.tryParse(json['published_at'] as String? ?? ''),
     assets: [
       for (final asset in (json['assets'] as List<dynamic>? ?? []))
@@ -110,7 +121,7 @@ class GitHubRelease {
   );
 }
 
-/// 拉取最新 release 的结果。
+/// 拉取 release 的结果。
 class GitHubReleaseResult {
   /// 成功时非 null。
   final GitHubRelease? release;
@@ -149,7 +160,7 @@ class GitHubReleaseResult {
   ///
   /// 失败时返回**一条不可选的提示**，而不是空列表：面板上空空如也
   /// 用户会以为是卡了，明确说出「没有 release / 被限流」才有用。
-  List<ParseChoice> toChoices({bool includePrerelease = false}) {
+  List<ParseChoice> toChoices() {
     final r = release;
     if (r == null || error != null) {
       return [
@@ -162,7 +173,12 @@ class GitHubReleaseResult {
         ),
       ];
     }
-    if (r.assets.isEmpty) {
+    // 空名字 / 空链接的资产是脏数据（API 偶尔会返回），
+    // 放进面板就是一个点了会失败的条目。
+    final assets = r.assets
+        .where((a) => a.name.isNotEmpty && a.downloadUrl.isNotEmpty)
+        .toList();
+    if (assets.isEmpty) {
       return [
         ParseChoice(
           resourceKind: UrlKind.release,
@@ -173,7 +189,6 @@ class GitHubReleaseResult {
         ),
       ];
     }
-    final assets = r.assets.toList();
     // 下载次数多的排前面：通常就是用户要找的那个包。
     assets.sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
     return [
@@ -218,7 +233,39 @@ String _humanCount(int count) {
   return '$count';
 }
 
-/// 拉取最新 release。
+/// 一次 API 请求的原始结果，内部用。
+class _ApiPage {
+  final int status;
+  final String body;
+  final int? rateLimitRemaining;
+  final DateTime? rateLimitResetAt;
+
+  const _ApiPage({
+    required this.status,
+    required this.body,
+    this.rateLimitRemaining,
+    this.rateLimitResetAt,
+  });
+
+  bool get ok => status == HttpStatus.ok;
+
+  dynamic get json {
+    if (body.isEmpty) return null;
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// 拉取一个仓库的 release。
+///
+/// * [tag] 给了就拉**这一版**（`/releases/tags/{tag}`）；
+/// * 没给就拉最新的一版（`/releases/latest`），并在它返回 404 时
+///   退到 `/releases` 列表里自己挑最上面那个——仓库把最新版标成
+///   prerelease（或全是 prerelease）时，`/latest` 会 404，
+///   但文件明明在那儿，不该告诉用户「没有发布任何 Release」。
 ///
 /// 处理四种情况：
 /// * 200 → 解析资产；
@@ -226,9 +273,10 @@ String _humanCount(int count) {
 ///   只能下仓库快照）；
 /// * 403 + `X-RateLimit-Remaining: 0` → 限流，告诉用户多久后恢复；
 /// * 其他（网络失败/5xx）→ 通用失败信息。
-Future<GitHubReleaseResult> fetchLatestGitHubRelease({
+Future<GitHubReleaseResult> fetchGitHubRelease({
   required String owner,
   required String repo,
+  String? tag,
   String apiOrigin = kGitHubApiOrigin,
   Duration timeout = const Duration(seconds: 12),
   HttpClient? client,
@@ -240,92 +288,100 @@ Future<GitHubReleaseResult> fetchLatestGitHubRelease({
         ..userAgent = 'InkFetch/2.0.0'
         ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri)));
   try {
-    final uri = Uri.parse('$apiOrigin/repos/$owner/$repo/releases/latest');
-    final request = await http.getUrl(uri).timeout(timeout);
-    request.headers.set(
-      HttpHeaders.acceptHeader,
-      'application/vnd.github+json',
-    );
-    final response = await request.close().timeout(timeout);
-    final status = response.statusCode;
-
-    // 限流信息无论成功失败都可能有，先读出来。
-    final remainingRaw = response.headers.value('x-ratelimit-remaining');
-    final resetRaw = response.headers.value('x-ratelimit-reset');
-    final remaining = int.tryParse(remainingRaw ?? '');
-    DateTime? resetAt;
-    final resetEpoch = int.tryParse(resetRaw ?? '');
-    if (resetEpoch != null) {
-      resetAt = DateTime.fromMillisecondsSinceEpoch(
-        resetEpoch * 1000,
-        isUtc: true,
-      ).toLocal();
-    }
-
-    if (status == HttpStatus.ok) {
-      final body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(timeout);
-      final decoded = jsonDecode(body);
-      if (decoded is! Map<String, dynamic>) {
-        return const GitHubReleaseResult(
-          statusCode: 200,
-          error: 'GitHub 返回了无法解析的数据',
+    if (tag != null && tag.isNotEmpty) {
+      final page = await _getJson(
+        http,
+        '$apiOrigin/repos/$owner/$repo/releases/tags/${Uri.encodeComponent(tag)}',
+        timeout,
+      );
+      final failure = _failureFor(page, requestedTag: tag);
+      if (failure != null) return failure;
+      final json = page.json;
+      if (json is! Map<String, dynamic>) {
+        return _unparseable(page);
+      }
+      final release = GitHubRelease.fromJson(json);
+      if (release.tag.isEmpty) {
+        return GitHubReleaseResult(
+          statusCode: page.status,
+          noRelease: true,
+          error: '找不到 Release $tag',
         );
       }
-      final release = GitHubRelease.fromJson(decoded);
+      return GitHubReleaseResult(
+        release: release,
+        statusCode: page.status,
+        rateLimitRemaining: page.rateLimitRemaining,
+      );
+    }
+
+    final latest = await _getJson(
+      http,
+      '$apiOrigin/repos/$owner/$repo/releases/latest',
+      timeout,
+    );
+    if (latest.ok) {
+      final json = latest.json;
+      if (json is! Map<String, dynamic>) return _unparseable(latest);
+      final release = GitHubRelease.fromJson(json);
       if (release.assets.isEmpty && release.tag.isEmpty) {
         return GitHubReleaseResult(
-          statusCode: 200,
+          statusCode: latest.status,
           noRelease: true,
           error: '该仓库没有发布任何 Release',
         );
       }
-      return GitHubReleaseResult(release: release, statusCode: 200);
+      return GitHubReleaseResult(
+        release: release,
+        statusCode: latest.status,
+        rateLimitRemaining: latest.rateLimitRemaining,
+      );
     }
 
-    await response.drain<void>().catchError((_) {});
+    // 限流 / 鉴权 / 5xx：重试列表也没有意义，直接按原错误返回。
+    if (latest.status != HttpStatus.notFound) {
+      return _failureFor(latest) ?? _unparseable(latest);
+    }
 
-    if (status == HttpStatus.notFound) {
-      return GitHubReleaseResult(
-        statusCode: 404,
-        noRelease: true,
-        error: '该仓库没有发布 Release，或者仓库不存在',
-        rateLimitRemaining: remaining,
-      );
+    // `/latest` 404：可能是真的没有 release，也可能只是「最新的是预发布」。
+    // 拉一次列表来区分这两种情况。
+    final list = await _getJson(
+      http,
+      '$apiOrigin/repos/$owner/$repo/releases?per_page=$_releaseListPageSize',
+      timeout,
+    );
+    if (list.ok) {
+      final decoded = list.json;
+      if (decoded is List) {
+        final releases = [
+          for (final item in decoded)
+            if (item is Map<String, dynamic>) GitHubRelease.fromJson(item),
+        ].where((r) => !r.draft && r.tag.isNotEmpty).toList();
+        if (releases.isNotEmpty) {
+          // 列表按发布时间从新到旧，取第一个即可。
+          return GitHubReleaseResult(
+            release: releases.first,
+            statusCode: list.status,
+            rateLimitRemaining: list.rateLimitRemaining,
+          );
+        }
+        return GitHubReleaseResult(
+          statusCode: list.status,
+          noRelease: true,
+          error: '该仓库没有发布任何 Release',
+          rateLimitRemaining: list.rateLimitRemaining,
+        );
+      }
     }
-    if (status == HttpStatus.forbidden) {
-      final limited = remaining == 0;
-      return GitHubReleaseResult(
-        statusCode: 403,
-        rateLimited: limited,
-        rateLimitRemaining: remaining,
-        rateLimitResetAt: resetAt,
-        error: limited
-            ? _rateLimitMessage(resetAt)
-            : 'GitHub 拒绝访问（403），可能是仓库已关闭或需要授权',
-      );
-    }
-    if (status == HttpStatus.unauthorized) {
-      return const GitHubReleaseResult(
-        statusCode: 401,
-        error: 'GitHub 需要授权（401），私有仓库暂不支持',
-      );
-    }
-    if (status == 429) {
-      return GitHubReleaseResult(
-        statusCode: 429,
-        rateLimited: true,
-        rateLimitRemaining: remaining,
-        rateLimitResetAt: resetAt,
-        error: _rateLimitMessage(resetAt),
-      );
+    // 列表也拿不到（例如限流）：用它的错误，比「404 没有 Release」准确。
+    if (!list.ok && list.status != HttpStatus.notFound) {
+      return _failureFor(list) ?? _unparseable(list);
     }
     return GitHubReleaseResult(
-      statusCode: status,
-      error: 'GitHub API 返回 HTTP $status',
-      rateLimitRemaining: remaining,
+      statusCode: HttpStatus.notFound,
+      noRelease: true,
+      error: '该仓库没有发布 Release，或者仓库不存在',
+      rateLimitRemaining: latest.rateLimitRemaining,
     );
   } on TimeoutException {
     return const GitHubReleaseResult(error: '拉取 Release 超时，请检查网络');
@@ -337,6 +393,118 @@ Future<GitHubReleaseResult> fetchLatestGitHubRelease({
     if (ownClient) http.close(force: true);
   }
 }
+
+/// 拉最新 Release（[fetchGitHubRelease] 的简写，保留给既有调用方与测试）。
+Future<GitHubReleaseResult> fetchLatestGitHubRelease({
+  required String owner,
+  required String repo,
+  String apiOrigin = kGitHubApiOrigin,
+  Duration timeout = const Duration(seconds: 12),
+  HttpClient? client,
+}) => fetchGitHubRelease(
+  owner: owner,
+  repo: repo,
+  apiOrigin: apiOrigin,
+  timeout: timeout,
+  client: client,
+);
+
+/// 发一次 GET，读全响应体。
+Future<_ApiPage> _getJson(HttpClient http, String url, Duration timeout) async {
+  final request = await http.getUrl(Uri.parse(url)).timeout(timeout);
+  request.headers.set(
+    HttpHeaders.acceptHeader,
+    'application/vnd.github+json',
+  );
+  final response = await request.close().timeout(timeout);
+  final remaining = int.tryParse(
+    response.headers.value('x-ratelimit-remaining') ?? '',
+  );
+  DateTime? resetAt;
+  final resetEpoch = int.tryParse(
+    response.headers.value('x-ratelimit-reset') ?? '',
+  );
+  if (resetEpoch != null) {
+    resetAt = DateTime.fromMillisecondsSinceEpoch(
+      resetEpoch * 1000,
+      isUtc: true,
+    ).toLocal();
+  }
+  final status = response.statusCode;
+  if (status != HttpStatus.ok) {
+    await response.drain<void>().catchError((_) {});
+    return _ApiPage(
+      status: status,
+      body: '',
+      rateLimitRemaining: remaining,
+      rateLimitResetAt: resetAt,
+    );
+  }
+  final body = await response
+      .transform(utf8.decoder)
+      .join()
+      .timeout(timeout);
+  return _ApiPage(
+    status: status,
+    body: body,
+    rateLimitRemaining: remaining,
+    rateLimitResetAt: resetAt,
+  );
+}
+
+/// 把非 200 的响应翻译成用户能读的失败原因；200 返回 null。
+GitHubReleaseResult? _failureFor(_ApiPage page, {String? requestedTag}) {
+  if (page.ok) return null;
+  final remaining = page.rateLimitRemaining;
+  final resetAt = page.rateLimitResetAt;
+  switch (page.status) {
+    case HttpStatus.notFound:
+      return GitHubReleaseResult(
+        statusCode: 404,
+        noRelease: true,
+        error: requestedTag == null
+            ? '该仓库没有发布 Release，或者仓库不存在'
+            : '找不到 Release $requestedTag',
+        rateLimitRemaining: remaining,
+      );
+    case HttpStatus.forbidden:
+      final limited = remaining == 0;
+      return GitHubReleaseResult(
+        statusCode: 403,
+        rateLimited: limited,
+        rateLimitRemaining: remaining,
+        rateLimitResetAt: resetAt,
+        error: limited
+            ? _rateLimitMessage(resetAt)
+            : 'GitHub 拒绝访问（403），可能是仓库已关闭或需要授权',
+      );
+    case HttpStatus.unauthorized:
+      return const GitHubReleaseResult(
+        statusCode: 401,
+        error: 'GitHub 需要授权（401），私有仓库暂不支持',
+      );
+    case 429:
+      return GitHubReleaseResult(
+        statusCode: 429,
+        rateLimited: true,
+        rateLimitRemaining: remaining,
+        rateLimitResetAt: resetAt,
+        error: _rateLimitMessage(resetAt),
+      );
+    default:
+      return GitHubReleaseResult(
+        statusCode: page.status,
+        error: 'GitHub API 返回 HTTP ${page.status}',
+        rateLimitRemaining: remaining,
+      );
+  }
+}
+
+GitHubReleaseResult _unparseable(_ApiPage page) => GitHubReleaseResult(
+  statusCode: page.status,
+  error: 'GitHub 返回了无法解析的数据',
+  rateLimitRemaining: page.rateLimitRemaining,
+);
 
 String _rateLimitMessage(DateTime? resetAt) {
   if (resetAt == null) {
@@ -351,19 +519,21 @@ String _rateLimitMessage(DateTime? resetAt) {
   return 'GitHub API 调用次数已用完（未登录每小时 60 次），$when后恢复';
 }
 
-/// 从仓库链接拿到「最新 Release」的候选（可直接喂给 UI 面板）。
+/// 从仓库链接拿到 Release 的候选（可直接喂给 UI 面板）。
 ///
-/// 这是 UI 该调的唯一入口：传进仓库 owner/repo，拿回一组 [ParseChoice]。
+/// [tag] 为空时取最新一版；给了就只列那一版。
 Future<List<ParseChoice>> fetchReleaseChoices({
   required String owner,
   required String repo,
+  String? tag,
   String apiOrigin = kGitHubApiOrigin,
   Duration timeout = const Duration(seconds: 12),
   HttpClient? client,
 }) async {
-  final result = await fetchLatestGitHubRelease(
+  final result = await fetchGitHubRelease(
     owner: owner,
     repo: repo,
+    tag: tag,
     apiOrigin: apiOrigin,
     timeout: timeout,
     client: client,
@@ -371,10 +541,10 @@ Future<List<ParseChoice>> fetchReleaseChoices({
   return result.toChoices();
 }
 
-/// 把仓库解析结果 + 最新 release 合并成一个完整的选择面板数据。
+/// 把仓库解析结果 + Release 资产合并成一个完整的选择面板数据。
 ///
 /// 传进 `parseSiteUrl` 的结果（kind == archive 且带 choice 的那种），
-/// 返回「仓库快照 + 全部 release 资产」的合并列表。UI 一步到位。
+/// 返回「仓库快照 + Release 资产」的合并列表。UI 一步到位。
 Future<List<ParseChoice>> buildRepoChoicePanel({
   required ParsedUrl parsed,
   String apiOrigin = kGitHubApiOrigin,
@@ -383,15 +553,16 @@ Future<List<ParseChoice>> buildRepoChoicePanel({
 }) async {
   final owner = parsed.owner;
   final repo = parsed.repo;
-  final snapshotChoices = parsed.downloadableChoices
-      .where((c) => c.resourceKind == UrlKind.archive)
-      .toList();
   if (owner == null || repo == null) {
     throw UrlParseException('缺少仓库信息，无法列出可下载内容');
   }
+  final snapshotChoices = parsed.downloadableChoices
+      .where((c) => c.resourceKind == UrlKind.archive)
+      .toList();
   final releaseChoices = await fetchReleaseChoices(
     owner: owner,
     repo: repo,
+    tag: parsed.releaseTag,
     apiOrigin: apiOrigin,
     timeout: timeout,
     client: client,

@@ -2,8 +2,12 @@ import 'dart:math' as math;
 
 import 'models.dart';
 
-const int kMinChunk = 256 * 1024;
-const int kMaxChunk = 1024 * 1024;
+// 每个分片请求都要先付一次 RTT 拿响应头，这段时间连接不传数据。
+// 按 2MB/s、GitHub 约 50ms 头部延迟算：256KB 片损失 28.6%，1MB 片损失 9.1%，
+// 8MB 片只剩 1.2%。所以下限抬到 1MB、上限放到 8MB，靠 chunkSizeFor 的
+// connections * 6 片数目标在大文件上自然落到 8MB。
+const int kMinChunk = 1024 * 1024;
+const int kMaxChunk = 8 * 1024 * 1024;
 const int kMaxSites = 8;
 const int kMaxTotalConnections = 48;
 const int kMaxChunkCount = 8192;
@@ -29,6 +33,78 @@ int chunkSizeFor(int size, int connections) {
     chunk = (size + kMaxChunkCount - 1) ~/ kMaxChunkCount;
   }
   return math.max(1, chunk);
+}
+
+/// 把旧分片布局下的已完成分片集合迁移到新布局。
+///
+/// 续传状态只记录「某一片是否下完」这一个布尔量，不记录片内进度。
+/// 所以判定新分片可复用时，必须要求它覆盖的**整个**字节区间都落在
+/// 旧已完成分片拼出的覆盖段里；只要有一截没被覆盖，就不能算完成——
+/// 否则下载器会跳过它，最终文件那一段仍是占位时的零字节，SHA 校验失败。
+/// 这是比「从头重下」更糟的结果，因此这里一律保守：宁可多下几片。
+///
+/// 返回空集等价于从头下载，是合法结果（例如新旧布局完全没有可对齐的边界）。
+///
+/// [oldChunkCount] 是旧状态里记录的分片数，用来校验旧布局是否自洽：
+/// 旧状态必须刚好覆盖 [total]（`(count-1)*size < total <= count*size`），
+/// 否则说明这份状态不可信，整体丢弃。
+Set<int> migrateCompletedChunks({
+  required int total,
+  required int oldChunkSize,
+  required int oldChunkCount,
+  required int newChunkSize,
+  required Iterable<int> oldCompleted,
+}) {
+  if (total <= 0 || oldChunkSize <= 0 || newChunkSize <= 0) return <int>{};
+  if (oldChunkCount <= 0) return <int>{};
+  if (oldChunkCount * oldChunkSize < total) return <int>{};
+  if ((oldChunkCount - 1) * oldChunkSize >= total) return <int>{};
+
+  // 1. 旧索引 → 字节区间（闭区间）。越界索引直接忽略，不影响其余索引。
+  final spans = <(int, int)>[];
+  for (final index in oldCompleted) {
+    if (index < 0 || index >= oldChunkCount) continue;
+    final start = index * oldChunkSize;
+    if (start >= total) continue;
+    final end = math.min((index + 1) * oldChunkSize, total) - 1;
+    spans.add((start, end));
+  }
+  if (spans.isEmpty) return <int>{};
+  spans.sort((a, b) => a.$1.compareTo(b.$1));
+
+  // 2. 合并相邻 / 重叠的区间，得到有序且不相交的覆盖段。
+  final merged = <(int, int)>[];
+  var start = spans.first.$1;
+  var end = spans.first.$2;
+  for (var i = 1; i < spans.length; i++) {
+    final nextStart = spans[i].$1;
+    final nextEnd = spans[i].$2;
+    if (nextStart <= end + 1) {
+      if (nextEnd > end) end = nextEnd;
+    } else {
+      merged.add((start, end));
+      start = nextStart;
+      end = nextEnd;
+    }
+  }
+  merged.add((start, end));
+
+  // 3. 新分片整段被某一段覆盖才算完成。新分片与覆盖段都递增，用游标线性扫。
+  final newChunkCount = (total + newChunkSize - 1) ~/ newChunkSize;
+  final result = <int>{};
+  var cursor = 0;
+  for (var j = 0; j < newChunkCount; j++) {
+    final newStart = j * newChunkSize;
+    final newEnd = math.min((j + 1) * newChunkSize, total) - 1;
+    while (cursor < merged.length && merged[cursor].$2 < newStart) {
+      cursor++;
+    }
+    if (cursor == merged.length) break;
+    if (merged[cursor].$1 <= newStart && merged[cursor].$2 >= newEnd) {
+      result.add(j);
+    }
+  }
+  return result;
 }
 
 List<int> allocate(int total, List<double> weights, List<int> caps) {

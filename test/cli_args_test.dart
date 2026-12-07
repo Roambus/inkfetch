@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkfetch/core/cli.dart';
+import 'package:inkfetch/core/models.dart';
+import 'package:inkfetch/core/site_parser.dart';
 
 /// 收集输出的假 IO，用来断言「stdout 只有一行 JSON」这类约定。
 class _Recorder {
@@ -459,17 +461,33 @@ void main() {
     });
 
     test('非法链接报参数错误而不是崩栈', () async {
+      // 注意：这里**必须**用「压根无法解析」的输入，不能用未知域名。
+      // 未知域名现在走通用直链（任意 http(s) 都支持），CLI 会真的去
+      // 联网探测，既慢又不稳，语义也不再是「参数错误」。
       final recorder = _Recorder();
       final code = await runCli([
         '--url',
-        'https://example.com/not-github.zip',
+        'https://',
         '--json',
       ], io: recorder.io());
 
       expect(code, CliExit.badArgs);
       final json = jsonDecode(recorder.outLines.single) as Map<String, dynamic>;
       expect(json['ok'], isFalse);
-      expect(json['error'], contains('暂不支持'));
+      expect(json['error'], contains('链接'));
+    });
+
+    test('未知域名的直链不再是参数错误（通用直链）', () async {
+      // 行为变更的边界说明：未知域名能过解析这一关。
+      // 这里只断言「解析不抛 UrlParseException」这一层，不去跑真正的
+      // 联网下载 —— 否则测试会变成一次真实的互联网请求。
+      expect(
+        () => parseSiteUrl('https://example.com/not-github.zip'),
+        returnsNormally,
+      );
+      final parsed = parseSiteUrl('https://example.com/not-github.zip');
+      expect(parsed.kind, UrlKind.generic);
+      expect(parsed.site, SiteKind.other);
     });
   });
 

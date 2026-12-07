@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkfetch/core/format.dart';
 import 'package:inkfetch/core/github_release.dart';
 import 'package:inkfetch/core/huggingface.dart';
 import 'package:inkfetch/core/mirror_strip.dart';
 import 'package:inkfetch/core/models.dart';
 import 'package:inkfetch/core/mirrors.dart';
+import 'package:inkfetch/core/scheduler.dart';
 import 'package:inkfetch/core/site_parser.dart';
 
 /// 功能 A：仓库识别。
@@ -56,6 +58,47 @@ void _githubRepoIntrospection() {
       final parsed = parseSiteUrl('https://github.com/owner/repo/releases');
       expect(parsed.needsUserChoice, isTrue);
       expect(parsed.kind, UrlKind.archive);
+      // 没指定版本，按最新 Release 处理。
+      expect(parsed.releaseTag, isNull);
+    });
+
+    test('/releases/tag/{tag} 记住是哪一版', () {
+      final parsed = parseSiteUrl(
+        'https://github.com/owner/repo/releases/tag/v1.2.3',
+      );
+      expect(parsed.kind, UrlKind.archive);
+      expect(parsed.needsUserChoice, isTrue);
+      expect(parsed.releaseTag, 'v1.2.3');
+      // 说明文字里也要提到这一版，否则用户不知道看的是哪一版。
+      expect(parsed.choiceReason, contains('v1.2.3'));
+    });
+
+    test('/releases/latest 不是具体版本', () {
+      final parsed = parseSiteUrl(
+        'https://github.com/owner/repo/releases/latest',
+      );
+      expect(parsed.releaseTag, isNull);
+    });
+
+    test('仓库与 Release 页面都标记为需要联网拉候选', () {
+      for (final url in [
+        'https://github.com/owner/repo',
+        'https://github.com/owner/repo/releases',
+        'https://github.com/owner/repo/releases/tag/v1',
+      ]) {
+        expect(
+          parseSiteUrl(url).remoteChoicesPending,
+          isTrue,
+          reason: url,
+        );
+      }
+      // 单文件直链不需要联网拉列表。
+      expect(
+        parseSiteUrl(
+          'https://github.com/o/r/releases/download/v1/a.zip',
+        ).remoteChoicesPending,
+        isFalse,
+      );
     });
 
     test('具体的 release 资产链接不需要选择', () {
@@ -278,19 +321,19 @@ void _mirrorStripping() {
       }
     });
 
-    test('剥离后是不认识的域名时给出明确错误', () {
-      expect(
-        () => parseSiteUrl(
-          'https://ghproxy.net/https://example.com/file.zip',
-        ),
-        throwsA(
-          isA<UrlParseException>().having(
-            (e) => e.message,
-            'message',
-            contains('无法识别剥离镜像后的链接'),
-          ),
-        ),
+    test('剥离后是不认识的域名时兜底为通用直链', () {
+      // 行为变更：以前这里报「无法识别剥离镜像后的链接」。
+      // 现在任意 http(s) 直链都该能下，所以剥完不认识也照样解析成功，
+      // 但必须保住两件事：确实剥了 1 层、确实没被误认成 GitHub / HF。
+      final parsed = parseSiteUrl(
+        'https://ghproxy.net/https://example.com/file.zip',
       );
+      expect(parsed.kind, UrlKind.generic);
+      expect(parsed.site, SiteKind.other);
+      expect(parsed.strippedMirrors, 1);
+      expect(parsed.normalized, 'https://example.com/file.zip');
+      expect(parsed.filename, 'file.zip');
+      expect(parsed.note, contains('已自动剥离 1 层镜像前缀'));
     });
 
     test('hasMirrorPrefix 便捷判断', () {
@@ -305,6 +348,359 @@ void _mirrorStripping() {
 
     test('内置前缀数量合理（覆盖 mirrors.dart 里的代理）', () {
       expect(builtinMirrorPrefixes.length, greaterThan(40));
+    });
+  });
+}
+
+/// 功能 D：通用直链（任意 HTTP(S) 链接）。
+void _genericUrls() {
+  group('D. 通用直链', () {
+    group('解析', () {
+      test('普通 HTTPS 直链解析成 generic', () {
+        final parsed = parseSiteUrl(
+          'https://cdn.example.com/releases/tool-1.2.3.zip',
+        );
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.site, SiteKind.other);
+        expect(parsed.filename, 'tool-1.2.3.zip');
+        expect(
+          parsed.normalized,
+          'https://cdn.example.com/releases/tool-1.2.3.zip',
+        );
+        expect(parsed.strippedMirrors, 0);
+        // 通用直链没有 GitHub 语义的字段，不能瞎填。
+        expect(parsed.owner, isNull);
+        expect(parsed.repo, isNull);
+        expect(parsed.gitRef, isNull);
+        expect(parsed.path, isNull);
+        expect(parsed.choice, isNull);
+        expect(parsed.needsUserChoice, isFalse);
+      });
+
+      test('http 也支持（不只是 https）', () {
+        final parsed = parseSiteUrl('http://mirror.lan:8080/pkg/app.deb');
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.filename, 'app.deb');
+      });
+
+      test('带查询参数时 filename 不含 ? 和参数', () {
+        final parsed = parseSiteUrl(
+          'https://example.com/download?id=123&token=abc',
+        );
+        expect(parsed.filename, 'download');
+        expect(parsed.filename.contains('?'), isFalse);
+        expect(parsed.filename.contains('='), isFalse);
+        // 签名参数必须整条保留，否则下载会 403。
+        expect(
+          parsed.normalized,
+          'https://example.com/download?id=123&token=abc',
+        );
+      });
+
+      test('有文件名时查询参数同样不污染 filename', () {
+        final parsed = parseSiteUrl(
+          'https://example.com/a/b/data.csv?version=2&sig=deadbeef',
+        );
+        expect(parsed.filename, 'data.csv');
+        expect(parsed.normalized, contains('sig=deadbeef'));
+      });
+
+      test('路径以 / 结尾时用回退名', () {
+        final parsed = parseSiteUrl('https://example.com/dir/');
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.filename, 'download.bin');
+        expect(parsed.normalized, 'https://example.com/dir/');
+      });
+
+      test('根路径同样用回退名', () {
+        expect(parseSiteUrl('https://example.com').filename, 'download.bin');
+        expect(parseSiteUrl('https://example.com/').filename, 'download.bin');
+      });
+
+      test('无扩展名的链接也能解析', () {
+        final parsed = parseSiteUrl('https://example.com/api/export');
+        expect(parsed.kind, UrlKind.generic);
+        // 没有扩展名不是错误：最后一段就是能拿到的最好线索。
+        expect(parsed.filename, 'export');
+      });
+
+      test('中文 / 编码文件名被正确解码', () {
+        final parsed = parseSiteUrl(
+          'https://example.com/files/%E8%AF%B4%E6%98%8E%E6%96%87%E6%A1%A3.pdf',
+        );
+        expect(parsed.filename, '说明文档.pdf');
+      });
+
+      test('URL 编码的空格被解码', () {
+        final parsed = parseSiteUrl(
+          'https://example.com/files/%E6%88%91%20%E7%9A%84%20file.zip',
+        );
+        expect(parsed.filename, '我 的 file.zip');
+      });
+
+      test('百分号编码的斜杠不会变成路径分隔符', () {
+        // %2F 解码后是 `/`，sanitizeFilename 会保留最后一段而不是拆开。
+        final parsed = parseSiteUrl('https://example.com/file%2Fname.bin');
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.filename, isNot(contains('/')));
+      });
+
+      test('note 说明这是通用直链', () {
+        final parsed = parseSiteUrl('https://example.com/file.zip');
+        expect(parsed.note, contains('通用直链'));
+      });
+
+      test('非 http(s) 协议仍然拒绝（下游 HTTP 客户端下不了）', () {
+        expect(
+          () => parseSiteUrl('ftp://example.com/file.zip'),
+          throwsA(
+            isA<UrlParseException>().having(
+              (e) => e.message,
+              'message',
+              contains('只支持 http:// 或 https://'),
+            ),
+          ),
+        );
+        // file:// 有 path 但没有 host，会在更前面就被拦下。
+        expect(
+          () => parseSiteUrl('file:///C:/x.bin'),
+          throwsA(isA<UrlParseException>()),
+        );
+      });
+    });
+
+    group('镜像前缀', () {
+      test('套了镜像前缀的通用链接：剥离后是 generic 且层数正确', () {
+        final parsed = parseSiteUrl(
+          'https://ghproxy.net/https://files.example.com/tool.zip',
+        );
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.site, SiteKind.other);
+        expect(parsed.strippedMirrors, 1);
+        expect(parsed.normalized, 'https://files.example.com/tool.zip');
+        expect(parsed.filename, 'tool.zip');
+        // original 保留用户的原始输入，UI 才能回显「你粘的是什么」。
+        expect(
+          parsed.original,
+          'https://ghproxy.net/https://files.example.com/tool.zip',
+        );
+      });
+
+      test('多层前缀也全部剥掉', () {
+        final parsed = parseSiteUrl(
+          'https://ghproxy.net/https://gh-proxy.com/https://x.example.com/a.bin',
+        );
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.strippedMirrors, 2);
+        expect(parsed.normalized, 'https://x.example.com/a.bin');
+        expect(parsed.filename, 'a.bin');
+      });
+
+      test('剥离提示只出现一次，不重复拼接', () {
+        final parsed = parseSiteUrl(
+          'https://ghproxy.net/https://files.example.com/tool.zip',
+        );
+        final note = parsed.note!;
+        expect(note, contains('已自动剥离 1 层镜像前缀'));
+        // 曾经有两条 note 路径各加一遍导致文案重复，钉住它。
+        expect(
+          '已自动剥离'.allMatches(note).length,
+          1,
+          reason: 'note 被重复追加了：$note',
+        );
+      });
+
+      test('没剥前缀时 note 不提剥离，避免误导', () {
+        final parsed = parseSiteUrl('https://example.com/file.zip');
+        expect(parsed.note, isNot(contains('剥离')));
+      });
+    });
+
+    group('与站点的互不干扰', () {
+      test('GitHub / HF 链接不会被兜底成 generic', () {
+        expect(
+          parseSiteUrl('https://github.com/o/r/archive/main.zip').kind,
+          UrlKind.archive,
+        );
+        expect(
+          parseSiteUrl(
+            'https://huggingface.co/o/r/resolve/main/config.json',
+          ).kind,
+          UrlKind.hfFile,
+        );
+        expect(
+          parseSiteUrl('https://raw.githubusercontent.com/o/r/main/a.bin').kind,
+          UrlKind.raw,
+        );
+      });
+
+      test('相似域名不会被误认成 GitHub', () {
+        // 主机名比对必须整段相等，不能是后缀匹配。
+        final parsed = parseSiteUrl('https://github.com.evil.example/a/b.zip');
+        expect(parsed.kind, UrlKind.generic);
+        expect(parsed.site, SiteKind.other);
+      });
+    });
+
+    group('候选源', () {
+      test('通用直链只有一个直连源', () {
+        final parsed = parseSiteUrl('https://example.com/file.zip');
+        final candidates = buildCandidates(parsed, const []);
+        expect(candidates.length, 1);
+        final direct = candidates.single;
+        expect(direct.id, 'direct');
+        expect(direct.name, '直连');
+        expect(direct.url, 'https://example.com/file.zip');
+        expect(direct.lane, 'official');
+        expect(direct.priority, 0);
+        expect(direct.experimental, isFalse);
+        // 这条源要独自承载全部分片，maxConns 卡小了就没有多线程。
+        expect(direct.maxConns, greaterThanOrEqualTo(32));
+      });
+
+      test('GitHub 镜像不会去拼通用链接', () {
+        // 内置镜像的 supports 都不含 generic，这是站点隔离的关键：
+        // ghproxy 之类会把通用链接拼成必然 404 的地址。
+        final parsed = parseSiteUrl('https://example.com/file.zip');
+        final candidates = buildCandidates(parsed, const []);
+        expect(candidates.any((c) => c.id == 'official'), isFalse);
+        expect(candidates.any((c) => c.id == 'ghproxy'), isFalse);
+        expect(candidates.any((c) => c.url != parsed.normalized), isFalse);
+      });
+
+      test('禁用列表不影响直连源（它不是可开关的镜像）', () {
+        final parsed = parseSiteUrl('https://example.com/file.zip');
+        final candidates = buildCandidates(parsed, const [
+          'official',
+          'direct',
+        ]);
+        expect(candidates.length, 1);
+        expect(candidates.single.url, 'https://example.com/file.zip');
+      });
+
+      test('GitHub 链接的候选里没有 direct', () {
+        final parsed = parseSiteUrl('https://github.com/o/r/archive/main.zip');
+        final candidates = buildCandidates(parsed, const []);
+        expect(candidates, isNotEmpty);
+        expect(candidates.any((c) => c.id == 'direct'), isFalse);
+      });
+
+      test('直连源的 maxConns 能一路传到 planThreads（不是白给 32）', () {
+        // 这是本层对下游唯一的硬要求：maxConns 是 SiteAllocation 的上限，
+        // 卡小了分片数量就被卡小。用一个「探测完了，Range 可用」的源
+        // 走一遍真实的 planThreads，确认 32 真的落到了 connections 上。
+        final parsed = parseSiteUrl('https://example.com/big.bin');
+        final candidate = buildCandidates(parsed, const []).single;
+        final probe = SourceProbe(
+          id: candidate.id,
+          name: candidate.name,
+          url: candidate.url,
+          lane: candidate.lane,
+          status: ProbeStatus.healthy,
+          httpStatus: 206,
+          supportsRange: true,
+          totalSize: 200 * 1024 * 1024,
+          latencyMs: 40,
+          speedBps: 4000000,
+          score: 4000000,
+          maxConns: candidate.maxConns,
+          experimental: candidate.experimental,
+        );
+        final plan = planThreads([probe], 200 * 1024 * 1024, 32);
+        expect(plan.singleStream, isFalse);
+        expect(plan.sites.length, 1);
+        expect(plan.totalConnections, 32, reason: '单源时全部连接都应给它');
+        expect(plan.sites.single.maxConns, candidate.maxConns);
+      });
+
+      test('放到 4 条会卡住多线程（反向验证 32 的必要性）', () {
+        // 把同一个源人为改成 maxConns: 4，planThreads 就只能给 4 条。
+        // 这条用例的作用是把「为什么必须 32」从注释变成可执行事实。
+        final parsed = parseSiteUrl('https://example.com/big.bin');
+        final candidate = buildCandidates(parsed, const []).single;
+        final cramped = SourceProbe(
+          id: candidate.id,
+          name: candidate.name,
+          url: candidate.url,
+          lane: candidate.lane,
+          status: ProbeStatus.healthy,
+          httpStatus: 206,
+          supportsRange: true,
+          totalSize: 200 * 1024 * 1024,
+          latencyMs: 40,
+          speedBps: 4000000,
+          score: 4000000,
+          maxConns: 4,
+          experimental: candidate.experimental,
+        );
+        final plan = planThreads([cramped], 200 * 1024 * 1024, 32);
+        expect(plan.totalConnections, 4);
+      });
+    });
+
+    group('选择项', () {
+      test('selectChoice 对 generic 候选抛异常', () {
+        final base = parseSiteUrl('https://example.com/file.zip');
+        final choice = ParseChoice(
+          resourceKind: UrlKind.generic,
+          label: 'file.zip',
+          subtitle: '',
+          url: 'https://example.com/file.zip',
+        );
+        expect(
+          () => selectChoice(base, choice),
+          throwsA(
+            isA<UrlParseException>().having(
+              (e) => e.message,
+              'message',
+              contains('不是可下载的资源'),
+            ),
+          ),
+        );
+      });
+    });
+
+    group('标签与序列化', () {
+      test('generic 有中文标签', () {
+        expect(kindLabel(UrlKind.generic), contains('直链'));
+      });
+
+      test('other 站点有中文标签', () {
+        expect(siteLabel(SiteKind.other), isNotEmpty);
+      });
+
+      test('每一个 kind / site 都有非空标签（防止将来加值忘补）', () {
+        for (final kind in UrlKind.values) {
+          expect(kindLabel(kind), isNotEmpty, reason: 'kind $kind 缺标签');
+        }
+        for (final site in SiteKind.values) {
+          expect(siteLabel(site), isNotEmpty, reason: 'site $site 缺标签');
+        }
+      });
+
+      test('generic 结果可以 JSON 往返', () {
+        final original = parseSiteUrl(
+          'https://ghproxy.net/https://files.example.com/'
+          '%E6%96%87%E6%A1%A3.pdf?x=1',
+        );
+        final restored = ParsedUrl.fromJson(original.toJson());
+        expect(restored.kind, UrlKind.generic);
+        expect(restored.site, SiteKind.other);
+        expect(restored.filename, '文档.pdf');
+        expect(restored.normalized, original.normalized);
+        expect(restored.strippedMirrors, 1);
+      });
+
+      test('老数据里的未知 kind 仍兜底为 raw（新枚举值不破坏兜底）', () {
+        final restored = ParsedUrl.fromJson({
+          'original': 'https://x/a',
+          'normalized': 'https://x/a',
+          'kind': 'kindFromTheFuture',
+          'filename': 'a',
+        });
+        expect(restored.kind, UrlKind.raw);
+        expect(restored.site, SiteKind.github);
+      });
     });
   });
 }
@@ -936,11 +1332,17 @@ void _regressions() {
       expect(parsed.filename, '说明.md');
     });
 
-    test('拒绝非支持域名', () {
-      expect(
-        () => parseSiteUrl('https://example.com/file.zip'),
-        throwsA(isA<UrlParseException>()),
-      );
+    test('不再拒绝非支持域名：未知域名解析为通用直链', () {
+      // 行为变更：以前这里抛 UrlParseException（「暂不支持该域名」）。
+      // 现在任意域名都走通用单文件直链；但**不能**因此把它误认成
+      // GitHub / HF —— 那会让它套上无效的镜像规则。
+      final parsed = parseSiteUrl('https://example.com/file.zip');
+      expect(parsed.kind, UrlKind.generic);
+      expect(parsed.site, SiteKind.other);
+      expect(parsed.owner, isNull);
+      expect(parsed.repo, isNull);
+      expect(parsed.strippedMirrors, 0);
+      expect(parsed.normalized, 'https://example.com/file.zip');
     });
 
     test('空输入报错', () {
@@ -1222,6 +1624,120 @@ void _releaseFetching() {
       expect(chosen.filename, 'lib.so');
       expect(chosen.expectedSha256, 'deadbeef');
     });
+
+    test('全部 release 都是预发布时 /latest 404，退到列表而不是说「没有 release」', () async {
+      final paths = <String>[];
+      final server = await _serve((request) {
+        final path = request.uri.path;
+        paths.add(path);
+        if (path.endsWith('/releases/latest')) {
+          request.response.statusCode = 404;
+          request.response.write('{"message":"Not Found"}');
+          return;
+        }
+        if (path.endsWith('/releases')) {
+          request.response.write('''
+[
+ {"tag_name":"v2.0.0-rc1","prerelease":true,"assets":[
+   {"name":"beta.zip","size":10,
+    "browser_download_url":"https://x/beta.zip"}
+ ]}
+]
+''');
+          return;
+        }
+        request.response.statusCode = 404;
+      });
+      addTearDown(() => server.close(force: true));
+
+      final result = await fetchLatestGitHubRelease(
+        owner: 'o',
+        repo: 'r',
+        apiOrigin: 'http://127.0.0.1:${server.port}',
+      );
+      expect(result.ok, isTrue);
+      expect(result.release!.tag, 'v2.0.0-rc1');
+      expect(result.toChoices().single.label, 'beta.zip');
+      // 真的去拉了列表，而不是直接信 404。
+      expect(paths.any((p) => p.endsWith('/releases')), isTrue);
+    });
+
+    test('两个接口都没 release 时才报「没有发布 Release」', () async {
+      final server = await _serve((request) {
+        request.response.statusCode = 404;
+        request.response.write('{"message":"Not Found"}');
+      });
+      addTearDown(() => server.close(force: true));
+      final result = await fetchLatestGitHubRelease(
+        owner: 'o',
+        repo: 'r',
+        apiOrigin: 'http://127.0.0.1:${server.port}',
+      );
+      expect(result.noRelease, isTrue);
+      expect(result.error, contains('没有发布 Release'));
+    });
+
+    test('指定 tag 时拉那一版，而不是 latest', () async {
+      final paths = <String>[];
+      final server = await _serve((request) {
+        paths.add(request.uri.path);
+        request.response.write('''
+{"tag_name":"v1.4.0","assets":[
+ {"name":"old.zip","size":10,
+  "browser_download_url":"https://x/old.zip"}
+]}
+''');
+      });
+      addTearDown(() => server.close(force: true));
+
+      final result = await fetchGitHubRelease(
+        owner: 'o',
+        repo: 'r',
+        tag: 'v1.4.0',
+        apiOrigin: 'http://127.0.0.1:${server.port}',
+      );
+      expect(result.ok, isTrue);
+      expect(result.release!.tag, 'v1.4.0');
+      expect(paths.single, endsWith('/releases/tags/v1.4.0'));
+    });
+
+    test('指定 tag 不存在时说清是哪个 tag', () async {
+      final server = await _serve((request) {
+        request.response.statusCode = 404;
+        request.response.write('{"message":"Not Found"}');
+      });
+      addTearDown(() => server.close(force: true));
+      final result = await fetchGitHubRelease(
+        owner: 'o',
+        repo: 'r',
+        tag: 'v9.9.9',
+        apiOrigin: 'http://127.0.0.1:${server.port}',
+      );
+      expect(result.ok, isFalse);
+      expect(result.error, contains('v9.9.9'));
+    });
+
+    test('空名字 / 空链接的脏资产不会进面板', () async {
+      final server = await _serve((request) {
+        request.response.write('''
+{"tag_name":"v1","assets":[
+ {"name":"","size":0,"browser_download_url":""},
+ {"name":"ok.zip","size":10,"browser_download_url":"https://x/ok.zip"},
+ {"name":"no-url.zip","size":10,"browser_download_url":""}
+]}
+''');
+      });
+      addTearDown(() => server.close(force: true));
+      final result = await fetchLatestGitHubRelease(
+        owner: 'o',
+        repo: 'r',
+        apiOrigin: 'http://127.0.0.1:${server.port}',
+      );
+      final choices = result.toChoices();
+      expect(choices.length, 1);
+      expect(choices.single.label, 'ok.zip');
+      expect(choices.single.selectable, isTrue);
+    });
   });
 }
 
@@ -1247,6 +1763,7 @@ void main() {
     _githubRepoIntrospection();
     _releaseFetching();
     _mirrorStripping();
+    _genericUrls();
     _huggingFace();
     _siteIsolation();
     _regressions();

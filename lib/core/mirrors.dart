@@ -927,6 +927,35 @@ final List<MirrorSpec> builtinMirrors = [
     experimental: false,
     lane: 'official',
   ),
+  // 实测（2026-12）质量最好的反代：小文件与 LFS 都原生返回 206 +
+  // Content-Range，且 LFS **不跳转**到另一个 CDN 域名（hf-mirror.com
+  // 会 302 到 cas-bridge.xethub.hf.co）。不跳转意味着续传时目标地址
+  // 不会变，重试与分片都更稳。priority 排在 hf-mirror.com 之前。
+  MirrorSpec(
+    id: 'hf-mirror-net',
+    name: 'HF Mirror (net)',
+    kind: MirrorKind.domainReplace,
+    base: 'hf-mirror.net',
+    supports: _hfOnly,
+    maxConns: 6,
+    priority: 180,
+    experimental: false,
+    lane: 'proxy',
+  ),
+  // 延迟最低的一个（实测 ~0.8s）。LFS 会 302 到 us.aws.cdn.hf.co，
+  // 那条链路在本网络实测可达，所以它能拿到与 hf-mirror.com 不同的
+  // CDN 路径——这是它值得单独占一个源的理由，而不只是「多一个域名」。
+  MirrorSpec(
+    id: 'hf-aifasthub',
+    name: 'AIFastHub',
+    kind: MirrorKind.domainReplace,
+    base: 'aifasthub.com',
+    supports: _hfOnly,
+    maxConns: 6,
+    priority: 190,
+    experimental: true,
+    lane: 'proxy',
+  ),
   MirrorSpec(
     id: 'hf-mirror',
     name: 'HF Mirror',
@@ -1039,6 +1068,26 @@ List<SourceCandidate> buildCandidates(
   ParsedUrl parsed,
   List<String> disabledIds,
 ) {
+  // 通用直链：没有任何镜像能加速它（内置镜像的 supports 集合都不含
+  // UrlKind.generic，这个分支是唯一出口），所以只有一个直连源。
+  //
+  // maxConns 给 32 而不是镜像常见的 4/6：下游 planThreads 是「按源分配
+  // 连接」，只有这一条源时全部连接都会压在它身上，SiteAllocation.maxConns
+  // 就是硬上限。给 4 会把多线程下载卡成 4 条，等于白瞎了分片。
+  if (parsed.kind == UrlKind.generic) {
+    return [
+      SourceCandidate(
+        id: 'direct',
+        name: '直连',
+        url: parsed.normalized,
+        lane: 'official',
+        maxConns: 32,
+        priority: 0,
+        experimental: false,
+      ),
+    ];
+  }
+
   final seen = <String>{};
   final output = <SourceCandidate>[];
   for (final spec in builtinMirrors) {

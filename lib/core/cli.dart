@@ -16,11 +16,13 @@ import 'package:path_provider/path_provider.dart';
 
 import 'downloader.dart';
 import 'format.dart';
+import 'github_api.dart' show kGitHubApiOrigin;
+import 'github_user.dart';
 import 'mirrors.dart';
 import 'models.dart';
 import 'probe.dart';
+import 'remote_choices.dart';
 import 'resume_store.dart';
-import 'github_release.dart';
 import 'site_parser.dart';
 
 /// 显示名与版本号。
@@ -28,7 +30,7 @@ import 'site_parser.dart';
 /// 这里手写版本而不是读 `PackageInfo`：那条路要 MethodChannel，而 CLI
 /// 分支在引擎启动之前就退出了，拿不到。改版本时与 `pubspec.yaml` 同步。
 const String kCliAppName = 'InkFetch';
-const String kCliAppVersion = '2.8.0';
+const String kCliAppVersion = '2.9.2';
 
 /// CLI 用的最大连接数，与 `AppSettings.maxConnections` 的默认值保持一致。
 ///
@@ -44,19 +46,24 @@ abstract final class CliExit {
   static const int verifyFailed = 3;
 }
 
-const String kCliUsage = '''
+const String kCliUsage =
+    '''
 墨取 InkFetch $kCliAppVersion — 命令行
 
 用法
   InkFetch.exe --url <链接> [--out <目录>] [--no-verify] [--json]
   InkFetch.exe --probe <链接> [--json]
+  InkFetch.exe --list <链接> [--json] [--all-repos]
   InkFetch.exe --list-mirrors [--json]
   InkFetch.exe --version [--json]
   InkFetch.exe --help [--json]
 
 参数
   --url <链接>      下载 GitHub 文件 / Release 资产 / 仓库压缩包 / Gist
-  --list <链接>     列出这个链接下可以下载的内容（仓库快照 / Release 资产）
+  --list <链接>     列出这个链接下可以下载的内容（仓库快照 / Release 资产）；
+                    给用户页链接（https://github.com/<账号>）时列出该账号的仓库
+                    与每个仓库的最新稳定版 / 预览版
+  --all-repos       --list 用户页时连归档 / fork 仓库一起列出（默认隐藏）
   --probe <链接>    只探测可用镜像与线程分配，不下载
   --out <目录>      保存目录；相对路径按当前工作目录解析，默认系统下载目录
   --no-verify       跳过 SHA-256 校验（默认开启；跳过时 sha256 字段为 null）
@@ -105,18 +112,25 @@ class CliArgs {
   /// 是否校验 SHA-256。默认 true，`--no-verify` 置 false。
   final bool verifySha;
 
+  /// `--list` 用户页时是否连归档 / fork 仓库一起列出。
+  ///
+  /// 默认 false：归档仓库不会再发新版，fork 是别人的代码复制，
+  /// 把它们列出来既占屏幕也白花每个仓库一次 API 请求。
+  final bool allRepos;
+
   const CliArgs({
     required this.command,
     this.url,
     this.out,
     this.json = false,
     this.verifySha = true,
+    this.allRepos = false,
   });
 
   @override
   String toString() =>
       'CliArgs(${command.name}, url: $url, out: $out, json: $json, '
-      'verifySha: $verifySha)';
+      'verifySha: $verifySha, allRepos: $allRepos)';
 }
 
 /// 桌面端才有命令行。
@@ -144,6 +158,7 @@ CliArgs? parseCliArgs(List<String> argv) {
   var help = false;
   var version = false;
   var listMirrors = false;
+  var allRepos = false;
 
   var index = 0;
   while (index < argv.length) {
@@ -173,6 +188,9 @@ CliArgs? parseCliArgs(List<String> argv) {
       case '--list-mirrors':
         listMirrors = true;
         index++;
+      case '--all-repos':
+        allRepos = true;
+        index++;
       case '--list':
         if (listUrl != null) {
           throw CliUsageException('--list 重复指定，只能给一个链接');
@@ -201,6 +219,7 @@ CliArgs? parseCliArgs(List<String> argv) {
       out: out,
       json: json,
       verifySha: !noVerify,
+      allRepos: allRepos,
     );
   }
 
@@ -212,7 +231,9 @@ CliArgs? parseCliArgs(List<String> argv) {
     if (version) CliCommand.version,
   ];
   if (commands.isEmpty) {
-    throw CliUsageException('缺少操作：需要 --url / --probe / --list-mirrors / --version / --help 之一');
+    throw CliUsageException(
+      '缺少操作：需要 --url / --probe / --list / --list-mirrors / --version / --help 之一',
+    );
   }
   if (commands.length > 1) {
     final flags = commands.map((c) => _commandFlags[c]).join(' 与 ');
@@ -220,6 +241,11 @@ CliArgs? parseCliArgs(List<String> argv) {
   }
 
   final command = commands.single;
+  // --all-repos 只在「列用户页仓库」时有意义。静默忽略会让用户以为
+  // 过滤器生效了，实际没有——参数错误比无声行为差异好。
+  if (allRepos && command != CliCommand.list) {
+    throw CliUsageException('--all-repos 只能和 --list 一起用');
+  }
   final target = switch (command) {
     CliCommand.download => url,
     CliCommand.probe => probeUrl,
@@ -238,6 +264,7 @@ CliArgs? parseCliArgs(List<String> argv) {
     out: out,
     json: json,
     verifySha: !noVerify,
+    allRepos: allRepos,
   );
 }
 
@@ -292,7 +319,8 @@ String resolveCliPath(
       // UNC 路径：\\server\share\sub。注意先去掉前导空串——
       // `\\server\share`.split(RegExp(r'[\\/]+')) 会产出 ['', 'server', 'share']，
       // 直接按下标取会把 server 当成 share。
-      final parts = value.split(splitter)
+      final parts = value
+          .split(splitter)
           .where((part) => part.isNotEmpty)
           .toList();
       if (parts.length < 2) {
@@ -348,17 +376,38 @@ class CliIo {
   /// 默认下载目录（测试可注入）；null 表示运行时自己找。
   final String? downloadDir;
 
+  /// GitHub API 起点（测试指向本地假服务器用）；null 表示官方地址。
+  ///
+  /// 只有 `--list` 会用到。命令行在启动时连 Flutter 引擎都没有，
+  /// 读不到用户设置，所以这个口子纯粹是为了让「列 Release / 列用户仓库」
+  /// 这条链路能在 `flutter test` 里离线跑通，不引入新的行为分支。
+  final String? gitHubApiOrigin;
+
+  /// HF 站点起点，同上。
+  final String? hfOrigin;
+
   const CliIo({
     required this.writeOut,
     required this.writeErr,
     required this.cwd,
     this.downloadDir,
+    this.gitHubApiOrigin,
+    this.hfOrigin,
   });
 
   factory CliIo.system() => CliIo(
     writeOut: (text) => stdout.write(text),
     writeErr: (text) => stderr.write(text),
     cwd: Directory.current.path,
+  );
+
+  /// 把注入的站点起点包装成 [RemoteChoiceOptions]；没注入就用默认值。
+  ///
+  /// `hfOrigin` 只在测试注入时才给：给 null 才能落到内置的镜像回退链，
+  /// 硬写成 `kHfOrigin` 会把「官方挂了换镜像」这条路径关掉。
+  RemoteChoiceOptions get remoteChoiceOptions => RemoteChoiceOptions(
+    gitHubApiOrigin: gitHubApiOrigin ?? kGitHubApiOrigin,
+    hfOrigin: hfOrigin,
   );
 }
 
@@ -604,14 +653,29 @@ Future<int> _runList(CliArgs args, CliIo io) async {
     );
   }
 
+  // 用户 / 组织主页走另一条路：它的清单不是「这一个仓库有哪些文件」，
+  // 而是「这个账号有哪些仓库、各自最新稳定版/预览版是什么」。
+  if (parsed.kind == UrlKind.githubUser) {
+    return _runListUser(parsed, args, io, note);
+  }
+
   List<ParseChoice> choices;
   try {
-    // 仓库链接：快照 + 最新 release 资产合并
-    // 其它链接：解析层已经给出的可选项（HF 单文件、已带 choice 的归档）
-    if (parsed.kind == UrlKind.archive && parsed.owner != null) {
-      note('正在读取仓库与最新 release…');
-      final fetched = await buildRepoChoicePanel(parsed: parsed);
-      choices = [...parsed.downloadableChoices, ...fetched];
+    // 仓库 / Release 页面 / HF 仓库：解析层只给了「意图」，
+    // 真正的文件清单要联网拉（Release 资产、HF 文件树）。
+    // 其它链接：解析层已经给出的可选项（HF 单文件、已带 choice 的归档）。
+    if (parsed.remoteChoicesPending) {
+      note(
+        parsed.site == SiteKind.huggingFace
+            ? '正在读取仓库文件树…'
+            : '正在读取仓库与最新 release…',
+      );
+      final remote = await loadRemoteChoices(
+        parsed,
+        options: io.remoteChoiceOptions,
+      );
+      if (remote.error != null) note(remote.error!);
+      choices = _mergeListChoices(parsed, remote);
     } else {
       choices = parsed.downloadableChoices;
     }
@@ -643,18 +707,7 @@ Future<int> _runList(CliArgs args, CliIo io) async {
       'url': parsed.normalized,
       'kind': parsed.kind.name,
       'count': selectableCount,
-      'choices': [
-        for (final choice in unique)
-          {
-            'label': choice.label,
-            'subtitle': choice.subtitle,
-            'url': choice.url,
-            'kind': choice.resourceKind.name,
-            'size': choice.size,
-            'detail': choice.detail,
-            'selectable': choice.selectable,
-          },
-      ],
+      'choices': [for (final choice in unique) _choiceJson(choice)],
     });
     return CliExit.ok;
   }
@@ -665,12 +718,208 @@ Future<int> _runList(CliArgs args, CliIo io) async {
   }
   io.writeOut('共 $selectableCount 项可下载：\n');
   for (final choice in unique) {
-    io.writeOut(choice.selectable ? '  ${choice.label}' : '  （${choice.label}）');
+    if (choice.isGroupHeader) {
+      // 分组标题不是「选项」，用缩进与不同前缀区分开，
+      // 免得脚本作者把它当成一个可下的条目。
+      io.writeOut('  ${choice.label}\n');
+      continue;
+    }
+    io.writeOut(
+      choice.selectable ? '  ${choice.label}' : '  （${choice.label}）',
+    );
     if (choice.subtitle.isNotEmpty) io.writeOut('  —  ${choice.subtitle}');
     io.writeOut('\n');
     if (choice.url.isNotEmpty) io.writeOut('    ${choice.url}\n');
   }
   return CliExit.ok;
+}
+
+/// 一行候选的 JSON 形态（`--list` 的两种场景共用）。
+Map<String, Object?> _choiceJson(ParseChoice choice) => {
+  'label': choice.label,
+  'subtitle': choice.subtitle,
+  'url': choice.url,
+  'kind': choice.resourceKind.name,
+  'size': choice.size,
+  'detail': choice.detail,
+  'selectable': choice.selectable,
+  if (choice.group != null) 'group': choice.group,
+  if (choice.channel != null) 'channel': choice.channel!.name,
+  if (choice.isGroupHeader) 'groupHeader': true,
+};
+
+/// 把本地候选与联网候选拼成一份 CLI 清单。
+///
+/// 与 `remote_choices.dart` 的 `withRemoteChoices` 的区别只有一条：
+/// **分组标题行要留着**。那边按「非可选项且 url 为空」清理占位提示，
+/// 而分组标题（`isGroupHeader`）恰好也满足这个条件，于是会被一并删掉，
+/// 剩下的子项就成了一堆看不出属于哪一版的散行。CLI 不负责改那个
+/// 函数（它同时被 UI 与别处使用），在这里做一份等价的本地合并。
+List<ParseChoice> _mergeListChoices(ParsedUrl parsed, RemoteChoices remote) {
+  final merged = <ParseChoice>[];
+  final seen = <String>{};
+  final local = (parsed.choice ?? const <ParseChoice>[]).where(
+    (c) => c.selectable || c.url.isNotEmpty || c.isGroupHeader,
+  );
+  for (final choice in [...local, ...remote.choices]) {
+    final key = choice.url.isNotEmpty ? choice.url : choice.label;
+    if (seen.add(key)) merged.add(choice);
+  }
+  return merged;
+}
+
+/// `--list` 的用户页分支：仓库清单 + 每个仓库的最新稳定版 / 预览版。
+///
+/// 额度约束决定了输出形态：只列「仓库 + 版本 tag」，**不**拉每个仓库的
+/// 完整资产清单。N 个仓库就是 N 次 `/releases?per_page=30` 请求，
+/// 未认证额度每小时只有 60 次；再展开资产就是 2N~3N 次，几个用户页
+/// 就能把额度打光。要具体资产，拿仓库链接再跑一次 `--list` 即可。
+Future<int> _runListUser(
+  ParsedUrl parsed,
+  CliArgs args,
+  CliIo io,
+  void Function(String message) note,
+) async {
+  final owner = parsed.owner;
+  if (owner == null || owner.isEmpty) {
+    return _fail(
+      io,
+      json: args.json,
+      code: CliExit.badArgs,
+      message: '用户页链接缺少账号名',
+      extra: {'url': parsed.normalized},
+    );
+  }
+
+  note('正在读取 $owner 的仓库列表…');
+  final apiOrigin = io.gitHubApiOrigin ?? kGitHubApiOrigin;
+  GitHubUserRepos repos;
+  try {
+    repos = await fetchUserRepos(owner: owner, apiOrigin: apiOrigin);
+  } catch (error) {
+    return _fail(
+      io,
+      json: args.json,
+      code: CliExit.downloadFailed,
+      message: '读取用户仓库列表失败：$error',
+      extra: {'url': parsed.normalized},
+    );
+  }
+  if (!repos.ok) {
+    return _fail(
+      io,
+      json: args.json,
+      code: CliExit.downloadFailed,
+      message: repos.error ?? '读取用户仓库列表失败',
+      extra: {'url': parsed.normalized},
+    );
+  }
+
+  // --all-repos：不过滤 archived / fork。默认过滤的理由是那些仓库
+  // 基本没在维护，查它们的 Release 只会白花额度。
+  final selected = args.allRepos ? repos.repos : repos.candidates;
+  final hidden = repos.repos.length - selected.length;
+
+  note('共 ${repos.repos.length} 个仓库，正在查各自的最新版本…');
+  final entries = <_UserRepoEntry>[];
+  for (var i = 0; i < selected.length; i++) {
+    final repo = selected[i];
+    note('[${i + 1}/${selected.length}] ${repo.fullName}');
+    ReleaseChannels channels;
+    try {
+      channels = await fetchReleaseChannels(
+        owner: owner,
+        repo: repo.name,
+        apiOrigin: apiOrigin,
+      );
+    } catch (error) {
+      channels = ReleaseChannels(error: '$error');
+    }
+    entries.add(_UserRepoEntry(repo: repo, channels: channels));
+  }
+
+  final okEntries = entries.where((e) => e.channels.hasAny).length;
+
+  if (args.json) {
+    _emitJson(io, {
+      'ok': true,
+      'url': parsed.normalized,
+      'kind': parsed.kind.name,
+      'owner': owner,
+      'count': entries.length,
+      'withReleases': okEntries,
+      'hidden': hidden,
+      'hasMore': repos.hasMore,
+      'repos': [for (final entry in entries) entry.toJson()],
+    });
+    return CliExit.ok;
+  }
+
+  final builder = StringBuffer()
+    ..writeln(
+      '$owner 的仓库（${entries.length} 个'
+      '${hidden > 0 ? '，已隐藏 $hidden 个归档 / fork 仓库' : ''}）',
+    );
+  builder.writeln();
+  for (final entry in entries) {
+    final repo = entry.repo;
+    final flags = [if (repo.archived) '归档', if (repo.fork) 'fork'];
+    builder.writeln(
+      '${repo.name}${flags.isEmpty ? '' : '  [${flags.join(' · ')}]'}',
+    );
+    final stable = entry.channels.stable;
+    final preview = entry.channels.preview;
+    if (entry.channels.error != null) {
+      builder.writeln('  ！${entry.channels.error}');
+    } else if (stable == null && preview == null) {
+      builder.writeln('  没有 Release（可下仓库快照）');
+    }
+    if (stable != null) {
+      builder.writeln(
+        '  ${ReleaseChannel.stable.label.padRight(4)} ${stable.tag}'
+        '${stable.assets.isEmpty ? '' : ' · ${stable.assets.length} 个资产'}'
+        '  https://github.com/${repo.fullName}/releases/tag/${stable.tag}',
+      );
+    }
+    if (preview != null) {
+      builder.writeln(
+        '  ${ReleaseChannel.preview.label.padRight(4)} ${preview.tag}'
+        '${preview.assets.isEmpty ? '' : ' · ${preview.assets.length} 个资产'}'
+        '  https://github.com/${repo.fullName}/releases/tag/${preview.tag}',
+      );
+    }
+    builder.writeln(
+      '  快照  https://github.com/${repo.fullName}/archive/HEAD.zip',
+    );
+    builder.writeln();
+  }
+  if (repos.hasMore) {
+    builder.writeln('（还有更多仓库，GitHub 单页最多返回 100 个）');
+  }
+  if (hidden > 0) {
+    builder.writeln('加 --all-repos 可连归档 / fork 仓库一起列出。');
+  }
+  io.writeOut(builder.toString());
+  return CliExit.ok;
+}
+
+/// 用户页清单里的一行。
+class _UserRepoEntry {
+  final GitHubUserRepo repo;
+  final ReleaseChannels channels;
+
+  const _UserRepoEntry({required this.repo, required this.channels});
+
+  Map<String, Object?> toJson() => {
+    'name': repo.name,
+    'fullName': repo.fullName,
+    'archived': repo.archived,
+    'fork': repo.fork,
+    'defaultBranch': repo.defaultBranch,
+    'stable': channels.stable?.tag,
+    'preview': channels.preview?.tag,
+    'error': channels.error,
+  };
 }
 
 Future<int> _runDownload(CliArgs args, CliIo io) async {
@@ -772,11 +1021,7 @@ Future<int> _runDownload(CliArgs args, CliIo io) async {
   // 上的默认实现走注册表，而注册表要靠 Flutter 引擎的 MethodChannel，
   // CLI 分支根本没启动引擎。两者的 payload 格式完全一致，只是落点不同。
   const resumeStore = FileResumeStore();
-  final destPath = await _reservePath(
-    rootPath,
-    parsed.filename,
-    resumeStore,
-  );
+  final destPath = await _reservePath(rootPath, parsed.filename, resumeStore);
   note('保存到：$destPath');
 
   // 4) 下载。进度只写 stderr，按 10% 一档节流，避免刷成几千行。
@@ -921,12 +1166,7 @@ int _emitJsonFail(
   required String message,
   Map<String, Object?> extra = const {},
 }) {
-  _emitJson(io, {
-    'ok': false,
-    'error': message,
-    'code': code,
-    ...extra,
-  });
+  _emitJson(io, {'ok': false, 'error': message, 'code': code, ...extra});
   return code;
 }
 
@@ -956,7 +1196,8 @@ Future<String> _reservePath(
   ResumeStore store,
 ) async {
   final sep = Platform.pathSeparator;
-  final base = '${root.endsWith(sep) ? root.substring(0, root.length - 1) : root}'
+  final base =
+      '${root.endsWith(sep) ? root.substring(0, root.length - 1) : root}'
       '$sep$filename';
   if (await store.load(base) != null) return base;
   var candidate = base;
@@ -966,7 +1207,8 @@ Future<String> _reservePath(
     final name = dot > 0
         ? '${filename.substring(0, dot)} ($counter)${filename.substring(dot)}'
         : '$filename ($counter)';
-    candidate = '${root.endsWith(sep) ? root.substring(0, root.length - 1) : root}'
+    candidate =
+        '${root.endsWith(sep) ? root.substring(0, root.length - 1) : root}'
         '$sep$name';
     counter++;
   }

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 
+import 'github_api.dart';
 import 'mirrors.dart';
 import 'models.dart';
 import 'scheduler.dart';
@@ -339,49 +340,30 @@ Future<String?> _releaseDigest(ParsedUrl parsed) async {
   final repo = parsed.repo;
   final tag = parsed.gitRef;
   if (owner == null || repo == null || tag == null) return null;
-  final client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 3)
-    ..autoUncompress = true
-    ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
-  try {
-    final url = Uri.parse(
-      'https://api.github.com/repos/$owner/$repo/releases/tags/$tag',
-    );
-    final request = await client
-        .getUrl(url)
-        .timeout(const Duration(seconds: 3));
-    request.headers.set(
-      HttpHeaders.acceptHeader,
-      'application/vnd.github+json',
-    );
-    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch');
-    final response = await request.close().timeout(const Duration(seconds: 3));
-    if (response.statusCode != HttpStatus.ok) {
-      await response.drain<void>();
-      return null;
+  // 走统一的 API 层而不是自己建 client：直连不通时它会自动改走公开
+  // 转发节点。校验哈希是「下载完能不能自证」的关键，不该因为某个
+  // 网络屏蔽 api.github.com 就静默失效。
+  //
+  // 这里用较短的超时：digest 只是锦上添花（多一个官方摘要可比对），
+  // 不能为了它把整个探测拖慢十几秒。
+  final response = await gitHubApiGet(
+    '/repos/$owner/$repo/releases/tags/${Uri.encodeComponent(tag)}',
+    options: const GitHubApiOptions(timeout: Duration(seconds: 4)),
+  );
+  if (!response.ok) return null;
+  final json = response.json;
+  if (json is! Map<String, dynamic>) return null;
+  final assets = json['assets'];
+  if (assets is! List) return null;
+  for (final asset in assets) {
+    if (asset is! Map<String, dynamic>) continue;
+    if (asset['name'] != parsed.filename) continue;
+    final digest = asset['digest'];
+    if (digest is String && digest.startsWith('sha256:')) {
+      return digest.substring(7);
     }
-    final body = await utf8.decoder
-        .bind(response)
-        .join()
-        .timeout(const Duration(seconds: 3));
-    final json = jsonDecode(body);
-    if (json is! Map<String, dynamic>) return null;
-    final assets = json['assets'];
-    if (assets is! List) return null;
-    for (final asset in assets) {
-      if (asset is! Map<String, dynamic>) continue;
-      if (asset['name'] != parsed.filename) continue;
-      final digest = asset['digest'];
-      if (digest is String && digest.startsWith('sha256:')) {
-        return digest.substring(7);
-      }
-    }
-    return null;
-  } catch (_) {
-    return null;
-  } finally {
-    client.close(force: true);
   }
+  return null;
 }
 
 /// 分层探测：先测常用镜像，可用分片源不足时才扩展到长尾与实验源，
