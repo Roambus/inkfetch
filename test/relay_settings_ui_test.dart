@@ -112,7 +112,10 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('未配置服务器'),
       240,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find.descendant(
+        of: find.byType(GithubAccelPage),
+        matching: find.byType(Scrollable),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('未配置服务器'), findsOneWidget);
