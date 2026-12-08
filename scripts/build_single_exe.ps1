@@ -138,7 +138,7 @@ try {
     Start-Sleep -Seconds 2
 
     # 运行期间 exe 旁边除了自己不该多出任何文件（不允许解压到原位）。
-    $extras = @(Get-ChildItem $sandbox -Force | Where-Object { $_.FullName -ne $exeInSandbox })
+    $extras = @(Get-ChildItem $sandbox -Force | Where-Object { $_.Name -ne (Split-Path $exeInSandbox -Leaf) })
     if ($extras.Count -gt 0) {
         throw "运行时在 exe 同目录留下了文件：$($extras.Name -join ', ')"
     }
