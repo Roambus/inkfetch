@@ -7,6 +7,7 @@ class AppStore {
   static const _settingsKey = 'inkfetch.settings.v1';
   static const _historyKey = 'inkfetch.history.v1';
   static const _queueKey = 'inkfetch.queue.v1';
+  static const _recentReposKey = 'inkfetch.recentRepos.v1';
   static const int historyLimit = 80;
 
   final KeyValueStore _kv;
@@ -64,6 +65,25 @@ class AppStore {
 
   Future<void> saveQueue(List<String> queue) async {
     await _write(_queueKey, jsonEncode(queue));
+  }
+
+  Future<List<Map<String, dynamic>>> loadRecentRepos() async {
+    try {
+      final raw = await _kv.read(_recentReposKey);
+      if (raw == null) return const [];
+      final list = jsonDecode(raw);
+      if (list is! List) return const [];
+      return [
+        for (final item in list)
+          if (item is Map<String, dynamic>) item,
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveRecentRepos(List<Map<String, dynamic>> repos) async {
+    await _write(_recentReposKey, jsonEncode(repos.take(12).toList()));
   }
 
   /// 存储失败（例如原生通道不可用）只丢这一份数据，不影响界面。

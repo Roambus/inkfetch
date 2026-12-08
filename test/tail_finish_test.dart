@@ -61,7 +61,8 @@ void main() {
       // 结尾那一段（请求落在最后 64KB 内）故意几乎不发数据，
       // 模拟「守着尾巴的连接已经半死不活」。每秒只吐一点点，
       // 旧实现会一直等这条连接，新实现应当由空闲连接接管。
-      final isTail = start >= payload.length - 64 * 1024 && body.length < 64 * 1024;
+      final isTail =
+          start >= payload.length - 64 * 1024 && body.length < 64 * 1024;
       if (isTail) {
         slowTailRequests++;
         for (var i = 0; i < body.length; i += 4096) {
@@ -183,15 +184,15 @@ void main() {
     // 25KB 不满足，抢尾对它失效。这里把「阈值必须小到能覆盖几十 KB」
     // 钉成断言，防止以后有人把它调回去。
     final source = File('lib/core/downloader.dart').readAsStringSync();
-    final match = RegExp(
-      r'const int _minTailPart = (\d+) \* 1024;',
-    ).firstMatch(source);
+    final match = RegExp(r'const int _minTailPart = (\d+) \* 1024;')
+        .firstMatch(source);
     expect(match, isNotNull, reason: '找不到 _minTailPart 定义');
     final kb = int.parse(match!.group(1)!);
     expect(
       kb,
       lessThanOrEqualTo(8),
-      reason: '结尾阈值 ${kb}KB 太大：剩余 2 倍阈值以下的分片无法被抢占，'
+      reason:
+          '结尾阈值 ${kb}KB 太大：剩余 2 倍阈值以下的分片无法被抢占，'
           '最后那点数据会由一条连接独吞，表现为卡住',
     );
 

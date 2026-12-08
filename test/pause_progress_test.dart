@@ -71,7 +71,11 @@ void main() {
     await server.close(force: true);
   });
 
-  ProbeReport reportFor(ParsedUrl parsed, List<SourceProbe> sources, ThreadPlan plan) {
+  ProbeReport reportFor(
+    ParsedUrl parsed,
+    List<SourceProbe> sources,
+    ThreadPlan plan,
+  ) {
     return ProbeReport(
       parsed: parsed,
       sources: sources,
@@ -180,6 +184,3 @@ void main() {
     await dir.delete(recursive: true);
   });
 }
-
-
-

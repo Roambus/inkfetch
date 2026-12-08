@@ -52,7 +52,10 @@ void main() {
     log.maxConcurrent = 0;
     // 特意让最后一片明显小于一个完整分片但足够长（约 160KB）：
     // 这正是「结尾剩一点、却只有一个连接在磨」的场景。
-    payload = List<int>.generate(4 * 1024 * 1024 + 3 - 100 * 1024, (i) => i % 251);
+    payload = List<int>.generate(
+      4 * 1024 * 1024 + 3 - 100 * 1024,
+      (i) => i % 251,
+    );
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://127.0.0.1:${server.port}';
     server.listen((request) async {
@@ -142,11 +145,7 @@ void main() {
     expect(await File(dest).readAsBytes(), orderedEquals(payload));
 
     // 整个过程中出现过多条连接同时工作。
-    expect(
-      log.maxConcurrent,
-      greaterThan(1),
-      reason: '全程都没有并行连接，明显不对',
-    );
+    expect(log.maxConcurrent, greaterThan(1), reason: '全程都没有并行连接，明显不对');
 
     // 最后一片必须被切成多段并行拉取。
     // 只发一次请求 = 一个连接从头啃到尾 = 结尾卡住。
@@ -163,7 +162,8 @@ void main() {
     expect(
       tailRequests.length,
       greaterThan(1),
-      reason: '最后一片只发了 ${tailRequests.length} 次请求，'
+      reason:
+          '最后一片只发了 ${tailRequests.length} 次请求，'
           '说明结尾没有拆分，只剩单连接在磨',
     );
 
@@ -173,13 +173,8 @@ void main() {
         .map((r) => (r.$1, r.$2))
         .where((r) => r.$2 - r.$1 + 1 <= 2 * 32 * 1024)
         .toList();
-    expect(
-      tailSegments.length,
-      greaterThan(1),
-      reason: '最后一片没有被切成小段并行拉取',
-    );
+    expect(tailSegments.length, greaterThan(1), reason: '最后一片没有被切成小段并行拉取');
 
     await dir.delete(recursive: true);
   });
 }
-

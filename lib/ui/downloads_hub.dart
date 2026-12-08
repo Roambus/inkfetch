@@ -57,10 +57,7 @@ class _DownloadsHubState extends State<DownloadsHub> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SectionTabs(
-          controller: c,
-          palette: palette,
-        ),
+        _SectionTabs(controller: c, palette: palette),
         Expanded(
           child: IndexedStack(
             index: c.downloadSection.clamp(0, 2),

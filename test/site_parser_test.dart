@@ -27,10 +27,7 @@ void _githubRepoIntrospection() {
       );
       final choices = parsed.downloadableChoices;
       expect(choices, isNotEmpty);
-      expect(
-        choices.any((c) => c.resourceKind == UrlKind.archive),
-        isTrue,
-      );
+      expect(choices.any((c) => c.resourceKind == UrlKind.archive), isTrue);
     });
 
     test('仓库根链接的候选里有快照，且带正确 URL', () {
@@ -48,10 +45,7 @@ void _githubRepoIntrospection() {
       expect(notices, isNotEmpty);
       expect(notices.first.isNotice, isTrue);
       // 提示项不该出现在可下载列表里。
-      expect(
-        parsed.downloadableChoices.any((c) => c.isNotice),
-        isFalse,
-      );
+      expect(parsed.downloadableChoices.any((c) => c.isNotice), isFalse);
     });
 
     test('releases 页面同样产出选择', () {
@@ -86,17 +80,12 @@ void _githubRepoIntrospection() {
         'https://github.com/owner/repo/releases',
         'https://github.com/owner/repo/releases/tag/v1',
       ]) {
-        expect(
-          parseSiteUrl(url).remoteChoicesPending,
-          isTrue,
-          reason: url,
-        );
+        expect(parseSiteUrl(url).remoteChoicesPending, isTrue, reason: url);
       }
       // 单文件直链不需要联网拉列表。
       expect(
-        parseSiteUrl(
-          'https://github.com/o/r/releases/download/v1/a.zip',
-        ).remoteChoicesPending,
+        parseSiteUrl('https://github.com/o/r/releases/download/v1/a.zip')
+            .remoteChoicesPending,
         isFalse,
       );
     });
@@ -112,9 +101,7 @@ void _githubRepoIntrospection() {
 
     test('blob / tree 不需要选择', () {
       expect(
-        parseSiteUrl(
-          'https://github.com/o/r/blob/main/a.txt',
-        ).needsUserChoice,
+        parseSiteUrl('https://github.com/o/r/blob/main/a.txt').needsUserChoice,
         isFalse,
       );
       expect(
@@ -179,10 +166,7 @@ void _mirrorStripping() {
         'https://ghproxy.net/https://github.com/a/b/archive/main.zip',
       );
       expect(parsed.strippedMirrors, 1);
-      expect(
-        parsed.normalized,
-        'https://github.com/a/b/archive/main.zip',
-      );
+      expect(parsed.normalized, 'https://github.com/a/b/archive/main.zip');
       expect(parsed.owner, 'a');
       expect(parsed.kind, UrlKind.archive);
     });
@@ -206,10 +190,7 @@ void _mirrorStripping() {
         'https://github.com/a/b/archive/main.zip',
       );
       expect(parsed.strippedMirrors, 2);
-      expect(
-        parsed.normalized,
-        'https://github.com/a/b/archive/main.zip',
-      );
+      expect(parsed.normalized, 'https://github.com/a/b/archive/main.zip');
     });
 
     test('未知代理域名的套娃也能剥离（URL-in-path 通用规则）', () {
@@ -309,13 +290,14 @@ void _mirrorStripping() {
         );
       }
       // 非 prefix 类不应混进来。
-      expect(builtinMirrorPrefixes.contains('https://cdn.jsdelivr.net'), isFalse);
+      expect(
+        builtinMirrorPrefixes.contains('https://cdn.jsdelivr.net'),
+        isFalse,
+      );
     });
 
     test('前缀表按长度降序，长的优先匹配', () {
-      final lengths = builtinMirrorPrefixes
-          .map((p) => p.length)
-          .toList();
+      final lengths = builtinMirrorPrefixes.map((p) => p.length).toList();
       for (var i = 1; i < lengths.length; i++) {
         expect(lengths[i - 1], greaterThanOrEqualTo(lengths[i]));
       }
@@ -503,11 +485,7 @@ void _genericUrls() {
         final note = parsed.note!;
         expect(note, contains('已自动剥离 1 层镜像前缀'));
         // 曾经有两条 note 路径各加一遍导致文案重复，钉住它。
-        expect(
-          '已自动剥离'.allMatches(note).length,
-          1,
-          reason: 'note 被重复追加了：$note',
-        );
+        expect('已自动剥离'.allMatches(note).length, 1, reason: 'note 被重复追加了：$note');
       });
 
       test('没剥前缀时 note 不提剥离，避免误导', () {
@@ -523,9 +501,8 @@ void _genericUrls() {
           UrlKind.archive,
         );
         expect(
-          parseSiteUrl(
-            'https://huggingface.co/o/r/resolve/main/config.json',
-          ).kind,
+          parseSiteUrl('https://huggingface.co/o/r/resolve/main/config.json')
+              .kind,
           UrlKind.hfFile,
         );
         expect(
@@ -799,9 +776,7 @@ void _huggingFace() {
       });
 
       test('spaces 也能识别', () {
-        final parsed = parseSiteUrl(
-          'https://huggingface.co/spaces/user/demo',
-        );
+        final parsed = parseSiteUrl('https://huggingface.co/spaces/user/demo');
         expect(parsed.kind, UrlKind.hfRepo);
         expect(parsed.hfRepoType, HfRepoType.space);
       });
@@ -990,15 +965,9 @@ void _huggingFace() {
             '"lfs":{"oid":"deadbeef","size":100}}';
         const plainBody =
             '{"type":"file","oid":"sha1blob","size":100,"path":"b.txt"}';
-        expect(
-          parseHfTreeResponse(lfsBody).single.expectedSha256,
-          'deadbeef',
-        );
+        expect(parseHfTreeResponse(lfsBody).single.expectedSha256, 'deadbeef');
         // 普通文件的 git blob oid 不是文件内容 sha256，不能拿来校验。
-        expect(
-          parseHfTreeResponse(plainBody).single.expectedSha256,
-          isNull,
-        );
+        expect(parseHfTreeResponse(plainBody).single.expectedSha256, isNull);
       });
     });
 
@@ -1167,9 +1136,7 @@ void _huggingFace() {
           revision: 'main',
         );
         // 排序是「大的在前」，所以第一条是 onnx/model.onnx（sha=bb）。
-        final lfsChoice = choices.firstWhere(
-          (c) => c.sha256 != null,
-        );
+        final lfsChoice = choices.firstWhere((c) => c.sha256 != null);
         expect(lfsChoice.sha256, isNotNull);
         final chosen = selectChoice(base, lfsChoice);
         expect(chosen.expectedSha256, lfsChoice.sha256);
@@ -1346,10 +1313,7 @@ void _regressions() {
     });
 
     test('空输入报错', () {
-      expect(
-        () => parseSiteUrl('   '),
-        throwsA(isA<UrlParseException>()),
-      );
+      expect(() => parseSiteUrl('   '), throwsA(isA<UrlParseException>()));
     });
 
     test('parseGitHubUrl 仍可用（向后兼容外壳）', () {
@@ -1468,8 +1432,10 @@ void _releaseFetching() {
 
     test('403 + 配额用尽 → 识别为限流并给出恢复时间', () async {
       final resetEpoch =
-          DateTime.now().add(const Duration(minutes: 12)).millisecondsSinceEpoch ~/
-              1000;
+          DateTime.now()
+              .add(const Duration(minutes: 12))
+              .millisecondsSinceEpoch ~/
+          1000;
       final server = await _serve((request) {
         request.response.statusCode = 403;
         request.response.headers.set('x-ratelimit-remaining', '0');
@@ -1742,9 +1708,7 @@ void _releaseFetching() {
 }
 
 /// 起一个本地 HTTP 服务，用真实 HttpClient 测各种响应码。
-Future<HttpServer> _serve(
-  void Function(HttpRequest request) handler,
-) async {
+Future<HttpServer> _serve(void Function(HttpRequest request) handler) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) {
     try {

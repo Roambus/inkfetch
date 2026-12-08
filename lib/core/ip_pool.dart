@@ -244,7 +244,10 @@ class IpPool {
   }) {
     final normalizedHost = host.toLowerCase();
     final bare = normalizedIp(ip);
-    final entries = _byHost.putIfAbsent(normalizedHost, () => <String, _Entry>{});
+    final entries = _byHost.putIfAbsent(
+      normalizedHost,
+      () => <String, _Entry>{},
+    );
     final existing = entries[bare];
     if (existing != null) {
       // 同一 IP 重复入池：只更新测速结论，不新增条目。
@@ -356,7 +359,12 @@ class IpPool {
         if (latency == null) {
           dead.add(ips[i]);
         } else {
-          add(host, ips[i], latencyMs: latency, origin: entries[ips[i]]!.origin);
+          add(
+            host,
+            ips[i],
+            latencyMs: latency,
+            origin: entries[ips[i]]!.origin,
+          );
         }
       }
     }

@@ -49,24 +49,23 @@ const List<String> kMonoFallback = [
 ];
 
 /// 朱砂：只用于失败与危险，不做装饰。
-const Color kCinnabar = Color(0xFFB23A2C);
+const Color kCinnabar = Color(0xFFE25C67);
 
-/// 松烟：主要动作与「正在下载」。
-const Color kPine = Color(0xFF1C5B4A);
+/// 霓虹靛蓝是新品牌主色，旧松烟绿仅保留常量名兼容少量图表调用。
+const Color kPine = Color(0xFF635BFF);
 
-/// 分片热力图配色：像不同成色的墨，低饱和、彼此可辨。
+/// 任务源配色：在蓝紫主调上加入青、橙和玫红，保证状态可区分。
 const List<Color> kSitePalette = [
-  Color(0xFF1C5B4A),
-  Color(0xFF3F6E62),
-  Color(0xFF6E7F5A),
-  Color(0xFF8A6A46),
-  Color(0xFF5B6280),
-  Color(0xFF7C5560),
+  Color(0xFF635BFF),
+  Color(0xFF00A6A6),
+  Color(0xFFFF9F43),
+  Color(0xFFE25C9B),
+  Color(0xFF4C8DFF),
+  Color(0xFF8B7CF6),
 ];
 
 Color siteColor(int siteIndex) =>
     kSitePalette[siteIndex.clamp(0, kSitePalette.length - 1).toInt()];
-
 
 /// 数字统一走等宽 + 等宽数字，避免速度跳动时整行抖动。
 TextStyle dataStyle({
@@ -113,35 +112,29 @@ class AppPalette {
   static AppPalette of(BuildContext context) =>
       AppPalette(dark: Theme.of(context).brightness == Brightness.dark);
 
-  /// 纸：浅色是带一点青灰的宣纸，深色是墨池。
+  /// 浅色是冷雾灰，深色是近黑的靛蓝；表面采用清晰的分层卡片。
   Color get background =>
-      dark ? const Color(0xFF0C0E10) : const Color(0xFFF0F1EC);
-  /// 承墨的案面。
-  Color get surface =>
-      dark ? const Color(0xFF14171A) : const Color(0xFFFBFBF8);
-  /// 凹下去的浅槽。
+      dark ? const Color(0xFF0B0D14) : const Color(0xFFF4F6FC);
+  Color get surface => dark ? const Color(0xFF141824) : Colors.white;
   Color get surfaceAlt =>
-      dark ? const Color(0xFF1C2024) : const Color(0xFFE9EBE4);
-  /// 发丝线。
-  Color get border =>
-      dark ? const Color(0xFF262B30) : const Color(0xFFD9DCD2);
+      dark ? const Color(0xFF1D2231) : const Color(0xFFEEF1F9);
+  Color get border => dark ? const Color(0xFF282F42) : const Color(0xFFE2E7F2);
   Color get borderStrong =>
-      dark ? const Color(0xFF3A4046) : const Color(0xFFC2C7BB);
-  /// 正文墨色。
-  Color get ink => dark ? const Color(0xFFE9E6DE) : const Color(0xFF14171A);
-  Color get muted =>
-      dark ? const Color(0xFF9AA098) : const Color(0xFF5C6159);
-  Color get faint =>
-      dark ? const Color(0xFF6B7169) : const Color(0xFF92978C);
-  /// 松烟绿：正在发生。
-  Color get accent => dark ? const Color(0xFF74AF9B) : kPine;
-  Color get positive => dark ? const Color(0xFF74AF9B) : const Color(0xFF236653);
-  Color get danger => dark ? const Color(0xFFD2695A) : kCinnabar;
-  Color get warning => dark ? const Color(0xFFC7A063) : const Color(0xFF8E6425);
+      dark ? const Color(0xFF3A435C) : const Color(0xFFC9D1E3);
+  Color get ink => dark ? const Color(0xFFF1F3FB) : const Color(0xFF151A2D);
+  Color get muted => dark ? const Color(0xFFA0A9C0) : const Color(0xFF5E6880);
+  Color get faint => dark ? const Color(0xFF6F7891) : const Color(0xFF929BB1);
 
-  /// 主要按钮填充色。
-  Color get primaryFill => accent;
-  Color get onPrimaryFill => dark ? const Color(0xFF07120E) : const Color(0xFFF7FAF6);
+  Color get accent => dark ? const Color(0xFF9A94FF) : const Color(0xFF5549F5);
+  Color get positive =>
+      dark ? const Color(0xFF54D6B5) : const Color(0xFF087F6B);
+  Color get danger => dark ? const Color(0xFFFF8D96) : const Color(0xFFC73E4B);
+  Color get warning => dark ? const Color(0xFFFFC56E) : const Color(0xFF9A6100);
+  Color get cyan => dark ? const Color(0xFF65D9E8) : const Color(0xFF087E8B);
+
+  Color get primaryFill =>
+      dark ? const Color(0xFF746BFF) : const Color(0xFF5B50F6);
+  Color get onPrimaryFill => Colors.white;
 }
 
 ThemeData buildAppTheme(Brightness brightness) {
@@ -260,9 +253,9 @@ ThemeData buildAppTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         backgroundColor: palette.primaryFill,
         foregroundColor: palette.onPrimaryFill,
-        minimumSize: const Size(0, 40),
+        minimumSize: const Size(0, 48),
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w600,
@@ -272,11 +265,11 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 40),
+        minimumSize: const Size(0, 48),
         padding: const EdgeInsets.symmetric(horizontal: 18),
         foregroundColor: palette.ink,
         backgroundColor: palette.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: BorderSide(color: palette.borderStrong),
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
       ),
@@ -329,8 +322,8 @@ ThemeData buildAppTheme(Brightness brightness) {
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      height: 58,
-      indicatorColor: Colors.transparent,
+      height: 64,
+      indicatorColor: palette.accent.withValues(alpha: 0.12),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(

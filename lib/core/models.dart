@@ -221,7 +221,9 @@ class ParseChoice {
   /// 是否是一个分组的标题行（不可下载，只负责把子项归拢起来）。
   bool get isGroupHeader => isNotice && group != null && url.isEmpty;
 }
+
 enum DownloadPhase {
+  preparing,
   downloading,
   paused,
   verifying,
@@ -304,9 +306,8 @@ class ParsedUrl {
   bool get needsUserChoice => choice != null && choice!.isNotEmpty;
 
   /// 可以真正下载的候选；纯提示项不算。
-  List<ParseChoice> get downloadableChoices => (choice ?? const [])
-      .where((c) => c.selectable)
-      .toList();
+  List<ParseChoice> get downloadableChoices =>
+      (choice ?? const []).where((c) => c.selectable).toList();
 
   /// 这个链接是否根本没有直接可下的内容（例如 HF 仓库根链接）。
   ///
@@ -726,6 +727,19 @@ class ProbeReport {
     'expectedSha256': expectedSha256,
     'probedMs': probedMs,
   };
+
+  ProbeReport copyWith({String? expectedSha256}) => ProbeReport(
+    parsed: parsed,
+    sources: sources,
+    testedCount: testedCount,
+    usableCount: usableCount,
+    rangeCount: rangeCount,
+    totalSize: totalSize,
+    baselineHash: baselineHash,
+    plan: plan,
+    expectedSha256: expectedSha256 ?? this.expectedSha256,
+    probedMs: probedMs,
+  );
 
   factory ProbeReport.fromJson(Map<String, dynamic> json) => ProbeReport(
     parsed: ParsedUrl.fromJson(json['parsed'] as Map<String, dynamic>),

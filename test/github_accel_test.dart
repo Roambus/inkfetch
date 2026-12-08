@@ -41,7 +41,8 @@ void main() {
     });
 
     test('容忍制表符、多余空白与 CRLF', () {
-      const text = '140.82.114.6\tapi.github.com\r\n  140.82.112.3   github.com  \r\n';
+      const text =
+          '140.82.114.6\tapi.github.com\r\n  140.82.112.3   github.com  \r\n';
       final entries = parseHosts(text);
       expect(entries.length, 2);
       expect(entries[1].host, 'github.com');

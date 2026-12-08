@@ -564,4 +564,3 @@ bool _reasonExplainsCut(TuneReason? reason) => switch (reason) {
 // （不加也不减）。但要注意，冷却内的源根本走不到这一步，所以相邻两个
 // 窗口不会出现「先 grew 再 plateaued 退回去」的抖动；真正的抖动防线是
 // 冷却 + 锁定这两层，缺一个都会看到配额在两个值之间来回跳。
-

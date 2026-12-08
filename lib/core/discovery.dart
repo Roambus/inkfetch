@@ -1,0 +1,707 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import 'github_api.dart';
+import 'github_release.dart';
+import 'kv_store.dart';
+import 'models.dart';
+import 'site_parser.dart';
+
+/// 统一搜索结果的形态。UI 只负责按这些状态渲染，不再自行猜测输入类型。
+enum DiscoveryKind { idle, file, repositories, userRepositories, repository }
+
+class GitHubRepository {
+  final String owner;
+  final String name;
+  final String fullName;
+  final String description;
+  final String? language;
+  final String defaultBranch;
+  final String htmlUrl;
+  final int stars;
+  final int forks;
+  final bool archived;
+  final bool fork;
+  final DateTime? updatedAt;
+
+  const GitHubRepository({
+    required this.owner,
+    required this.name,
+    required this.fullName,
+    required this.description,
+    required this.defaultBranch,
+    required this.htmlUrl,
+    this.language,
+    this.stars = 0,
+    this.forks = 0,
+    this.archived = false,
+    this.fork = false,
+    this.updatedAt,
+  });
+
+  factory GitHubRepository.fromJson(Map<String, dynamic> json) {
+    final fullName = json['full_name'] as String? ?? '';
+    final ownerJson = json['owner'];
+    final owner = ownerJson is Map<String, dynamic>
+        ? ownerJson['login'] as String? ?? ''
+        : (fullName.contains('/') ? fullName.split('/').first : '');
+    final name =
+        json['name'] as String? ??
+        (fullName.contains('/') ? fullName.split('/').last : fullName);
+    return GitHubRepository(
+      owner: owner,
+      name: name,
+      fullName: fullName.isEmpty ? '$owner/$name' : fullName,
+      description: (json['description'] as String? ?? '').trim(),
+      language: json['language'] as String?,
+      defaultBranch: json['default_branch'] as String? ?? 'HEAD',
+      htmlUrl:
+          json['html_url'] as String? ??
+          (owner.isNotEmpty && name.isNotEmpty
+              ? 'https://github.com/$owner/$name'
+              : ''),
+      stars: (json['stargazers_count'] as num?)?.toInt() ?? 0,
+      forks: (json['forks_count'] as num?)?.toInt() ?? 0,
+      archived: json['archived'] as bool? ?? false,
+      fork: json['fork'] as bool? ?? false,
+      updatedAt: DateTime.tryParse(
+        json['pushed_at'] as String? ?? json['updated_at'] as String? ?? '',
+      ),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'full_name': fullName,
+    'name': name,
+    'owner': {'login': owner},
+    'description': description,
+    'language': language,
+    'default_branch': defaultBranch,
+    'html_url': htmlUrl,
+    'stargazers_count': stars,
+    'forks_count': forks,
+    'archived': archived,
+    'fork': fork,
+    'pushed_at': updatedAt?.toIso8601String(),
+  };
+}
+
+class RepositoryDiscovery {
+  final GitHubRepository repository;
+  final String? readme;
+  final String? readmePath;
+  final GitHubRelease? stable;
+  final GitHubRelease? preview;
+  final String? warning;
+  final bool fromCache;
+
+  const RepositoryDiscovery({
+    required this.repository,
+    this.readme,
+    this.readmePath,
+    this.stable,
+    this.preview,
+    this.warning,
+    this.fromCache = false,
+  });
+
+  String get archiveUrl =>
+      'https://github.com/${repository.fullName}/archive/HEAD.zip';
+
+  String get archiveFilename => '${repository.name}-HEAD.zip';
+
+  List<GitHubReleaseAsset> assetsOf(GitHubRelease? release) {
+    final assets = [...?release?.assets]
+        .where((a) => a.name.isNotEmpty && a.downloadUrl.isNotEmpty)
+        .toList();
+    assets.sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
+    return assets;
+  }
+}
+
+class DiscoveryResult {
+  final DiscoveryKind kind;
+  final String query;
+  final ParsedUrl? file;
+  final List<GitHubRepository> repositories;
+  final String? owner;
+  final String? warning;
+  final bool fromCache;
+  final int page;
+  final bool hasMore;
+  final String? searchTerm;
+
+  const DiscoveryResult({
+    required this.kind,
+    required this.query,
+    this.file,
+    this.repositories = const [],
+    this.owner,
+    this.warning,
+    this.fromCache = false,
+    this.page = 1,
+    this.hasMore = false,
+    this.searchTerm,
+  });
+}
+
+class DiscoveryException implements Exception {
+  final String message;
+  const DiscoveryException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 搜索响应缓存。键经过哈希，避免把用户查询或长 URL 直接写进注册表键名。
+class DiscoveryCache {
+  static const _prefix = 'inkfetch.discovery.cache.v1.';
+  final KeyValueStore _store;
+  final Duration maxAge;
+
+  DiscoveryCache({KeyValueStore? store, this.maxAge = const Duration(days: 7)})
+    : _store = store ?? defaultKeyValueStore();
+
+  Future<String?> readRaw(String key) async {
+    try {
+      return await _store.read(_storageKey(key));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> writeRaw(String key, String value) async {
+    try {
+      await _store.write(_storageKey(key), value);
+    } catch (_) {
+      // 缓存只是加速能力，存储不可用不应影响搜索。
+    }
+  }
+
+  String _storageKey(String key) =>
+      _prefix + sha256.convert(utf8.encode(key)).toString().substring(0, 32);
+}
+
+class _CachedJson {
+  final dynamic value;
+  final bool stale;
+  final bool fromCache;
+
+  const _CachedJson(this.value, {this.stale = false, this.fromCache = false});
+}
+
+/// GitHub 元数据统一入口：识别输入、搜索、用户仓库、仓库详情和 README。
+/// 所有第三方转发都只接触公开 API；下载字节仍走原有多源下载器。
+class GitHubDiscovery {
+  final String apiOrigin;
+  final Duration timeout;
+  final bool allowProxyFallback;
+  final HttpClient? client;
+  final DiscoveryCache cache;
+
+  /// 可替换的 JSON 通道，测试与离线网页适配使用。
+  final Future<GitHubApiResponse> Function(
+    String url,
+    GitHubApiOptions options,
+  )?
+  apiGet;
+
+  GitHubDiscovery({
+    this.apiOrigin = kGitHubApiOrigin,
+    this.timeout = const Duration(seconds: 8),
+    this.allowProxyFallback = true,
+    this.client,
+    this.apiGet,
+    DiscoveryCache? cache,
+  }) : cache = cache ?? DiscoveryCache();
+
+  Future<DiscoveryResult> search(String rawQuery) async {
+    final query = rawQuery.trim();
+    if (query.isEmpty) {
+      throw const DiscoveryException('输入项目名、仓库地址或文件链接');
+    }
+
+    final special = _parseGitHubSearch(query);
+    if (special != null) return _searchRepositories(special, query);
+
+    ParsedUrl parsed;
+    try {
+      parsed = parseSiteUrl(_normalizeBareRepository(query));
+    } on UrlParseException {
+      // 非 URL 的普通文本按项目名搜索；明显是一条写坏的 URL 时保留具体错误。
+      if (_looksLikeUrl(query)) rethrow;
+      return _searchRepositories(query, query);
+    }
+
+    if (parsed.kind == UrlKind.githubUser) {
+      return _userRepositories(parsed.owner!, query);
+    }
+    final githubUri = Uri.tryParse(cleanInput(query));
+    final segments = githubUri?.pathSegments ?? const <String>[];
+    final section = segments.length >= 3 ? segments[2].toLowerCase() : '';
+    final isGithubRepository =
+        parsed.site == SiteKind.github &&
+        parsed.owner != null &&
+        parsed.repo != null &&
+        parsed.owner!.isNotEmpty &&
+        parsed.repo!.isNotEmpty &&
+        segments.length >= 2;
+    final isRepositoryPage =
+        isGithubRepository &&
+        (section.isEmpty ||
+            const {
+              'tree',
+              'tags',
+              'actions',
+              'issues',
+              'pull',
+              'wiki',
+            }.contains(section) ||
+            (section == 'releases' &&
+                !(segments.length >= 4 && segments[3] == 'download')) ||
+            // blob/raw 是明确的文件路由，不能再被候选状态提升为仓库页。
+            ((section != 'blob' && section != 'raw') &&
+                (parsed.needsUserChoice || parsed.remoteChoicesPending)));
+    if (isRepositoryPage) {
+      final repo = GitHubRepository(
+        owner: parsed.owner!,
+        name: parsed.repo!,
+        fullName: '${parsed.owner}/${parsed.repo}',
+        description: '',
+        defaultBranch: parsed.gitRef?.isNotEmpty == true
+            ? parsed.gitRef!
+            : 'HEAD',
+        htmlUrl: 'https://github.com/${parsed.owner}/${parsed.repo}',
+      );
+      final result = DiscoveryResult(
+        kind: DiscoveryKind.repository,
+        query: query,
+        repositories: [repo],
+      );
+      return result;
+    }
+
+    // 其余能解析的地址都先作为文件/文件树处理；HF 仓库仍由旧文件树面板接手。
+    return DiscoveryResult(
+      kind: DiscoveryKind.file,
+      query: query,
+      file: parsed,
+    );
+  }
+
+  String? _parseGitHubSearch(String input) {
+    final uri = Uri.tryParse(cleanInput(input));
+    if (uri != null &&
+        uri.host.toLowerCase().endsWith('github.com') &&
+        uri.pathSegments.isNotEmpty &&
+        uri.pathSegments.first.toLowerCase() == 'search') {
+      final q = uri.queryParameters['q']?.trim() ?? '';
+      return q.isEmpty ? null : q;
+    }
+    return null;
+  }
+
+  String _normalizeBareRepository(String input) {
+    if (input.contains('://') || input.startsWith('github.com/')) return input;
+    // owner/repo、owner/repo/releases 等残缺链接直接补全。
+    final parts = input.split('/').where((p) => p.isNotEmpty).toList();
+    if (parts.length >= 2 &&
+        !input.contains(RegExp(r'\s')) &&
+        !parts.first.contains('.')) {
+      return 'https://github.com/${parts.join('/')}';
+    }
+    return input;
+  }
+
+  bool _looksLikeUrl(String input) {
+    final lower = input.toLowerCase();
+    return lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('www.') ||
+        lower.startsWith('github.com/') ||
+        lower.startsWith('huggingface.co/');
+  }
+
+  Future<DiscoveryResult> searchMore(DiscoveryResult current) async {
+    if (current.kind != DiscoveryKind.repositories || !current.hasMore) {
+      return current;
+    }
+    final nextPage = current.page + 1;
+    final next = await _searchRepositories(
+      current.searchTerm ?? current.query,
+      current.query,
+      page: nextPage,
+    );
+    return DiscoveryResult(
+      kind: current.kind,
+      query: current.query,
+      repositories: [...current.repositories, ...next.repositories],
+      warning: next.warning ?? current.warning,
+      fromCache: current.fromCache || next.fromCache,
+      page: nextPage,
+      hasMore: next.hasMore,
+      searchTerm: current.searchTerm,
+    );
+  }
+
+  Future<DiscoveryResult> _searchRepositories(
+    String term,
+    String original, {
+    int page = 1,
+  }) async {
+    final path =
+        '/search/repositories?q=${Uri.encodeQueryComponent(term)}'
+        '&sort=stars&order=desc&per_page=30&page=$page';
+    final data = await _getJson(path, ttl: const Duration(hours: 1));
+    final decoded = data.value;
+    if (decoded is! Map || decoded['items'] is! List) {
+      throw const DiscoveryException('搜索结果格式不正确，请换个关键词');
+    }
+    final repos = [
+      for (final item in decoded['items'] as List)
+        if (item is Map<String, dynamic>) GitHubRepository.fromJson(item),
+    ]..sort((a, b) => b.stars.compareTo(a.stars));
+    return DiscoveryResult(
+      kind: DiscoveryKind.repositories,
+      query: original,
+      repositories: repos,
+      warning: data.fromCache
+          ? (data.stale ? '网络不可用，当前显示缓存搜索结果' : '当前显示最近一次缓存的搜索结果')
+          : null,
+      fromCache: data.fromCache,
+      page: page,
+      hasMore: repos.length >= 30,
+      searchTerm: term,
+    );
+  }
+
+  Future<DiscoveryResult> _userRepositories(
+    String owner,
+    String original,
+  ) async {
+    final path =
+        '/users/${Uri.encodeComponent(owner)}'
+        '/repos?per_page=100&sort=pushed&type=all';
+    final data = await _getJson(path, ttl: const Duration(hours: 3));
+    final decoded = data.value;
+    if (decoded is! List) {
+      throw DiscoveryException('无法读取 $owner 的公开仓库');
+    }
+    final repos = [
+      for (final item in decoded)
+        if (item is Map<String, dynamic>) GitHubRepository.fromJson(item),
+    ]..sort((a, b) => b.stars.compareTo(a.stars));
+    return DiscoveryResult(
+      kind: DiscoveryKind.userRepositories,
+      query: original,
+      owner: owner,
+      repositories: repos,
+      warning: data.stale ? '当前显示缓存的仓库列表' : null,
+      fromCache: data.fromCache,
+    );
+  }
+
+  GitHubRepository? repositoryFromQuery(String query) {
+    final normalized = _normalizeBareRepository(query.trim());
+    final parsed = parseSiteUrl(normalized);
+    if (parsed.site != SiteKind.github ||
+        parsed.owner == null ||
+        parsed.repo == null) {
+      return null;
+    }
+    return GitHubRepository(
+      owner: parsed.owner!,
+      name: parsed.repo!,
+      fullName: '${parsed.owner}/${parsed.repo}',
+      description: '',
+      defaultBranch: parsed.gitRef?.isNotEmpty == true
+          ? parsed.gitRef!
+          : 'HEAD',
+      htmlUrl: 'https://github.com/${parsed.owner}/${parsed.repo}',
+    );
+  }
+
+  Future<RepositoryDiscovery> openRepository(
+    GitHubRepository fallback, {
+    bool refresh = false,
+  }) async {
+    final owner = fallback.owner;
+    final repo = fallback.name;
+    final basePath =
+        '/repos/${Uri.encodeComponent(owner)}/${Uri.encodeComponent(repo)}';
+    final warnings = <String>[];
+    var fromCache = false;
+    GitHubRepository repository = fallback;
+    GitHubRelease? stable;
+    GitHubRelease? preview;
+    String? readme;
+    String? readmePath;
+
+    final results = await Future.wait([
+      _optionalJson(basePath, const Duration(hours: 6), refresh),
+      _optionalJson(
+        '$basePath/releases?per_page=30',
+        const Duration(minutes: 30),
+        refresh,
+      ),
+      _loadReadme(owner, repo, fallback.defaultBranch, refresh),
+    ]);
+
+    final info = results[0] as _CachedJson?;
+    if (info?.value is Map<String, dynamic>) {
+      repository = GitHubRepository.fromJson(
+        info!.value as Map<String, dynamic>,
+      );
+    } else if (info == null) {
+      warnings.add('仓库信息暂时不可用，已保留 ZIP 下载入口');
+    }
+    fromCache |= info?.fromCache ?? false;
+    if (info?.stale == true) {
+      warnings.add('仓库信息来自缓存');
+    }
+
+    final releases = results[1] as _CachedJson?;
+    final releaseJson = releases?.value;
+    final items = <dynamic>[
+      if (releaseJson is List) ...releaseJson,
+      if (releaseJson is Map<String, dynamic>) releaseJson,
+    ];
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) continue;
+      final release = GitHubRelease.fromJson(item);
+      if (release.draft || release.tag.isEmpty) continue;
+      if (release.prerelease) {
+        preview ??= release;
+      } else {
+        stable ??= release;
+      }
+      if (stable != null && preview != null) break;
+    }
+    if (releases == null) {
+      warnings.add('Release 列表暂不可用，仍可下载源码 ZIP 或从网页查看');
+    } else if (releases.stale) {
+      warnings.add('Release 信息来自缓存');
+    }
+    fromCache |= releases?.fromCache ?? false;
+
+    final readmeResult = results[2] as _ReadmeResult?;
+    readme = readmeResult?.content;
+    readmePath = readmeResult?.path;
+    if (readmeResult == null) {
+      warnings.add('README 暂时未能读取');
+    } else {
+      fromCache |= readmeResult.fromCache;
+    }
+
+    return RepositoryDiscovery(
+      repository: repository,
+      readme: readme,
+      readmePath: readmePath,
+      stable: stable,
+      preview: preview,
+      warning: warnings.isEmpty ? null : warnings.join('；'),
+      fromCache: fromCache,
+    );
+  }
+
+  Future<_CachedJson?> _optionalJson(
+    String path,
+    Duration ttl,
+    bool refresh,
+  ) async {
+    try {
+      return await _getJson(path, ttl: ttl, refresh: refresh);
+    } on DiscoveryException {
+      return null;
+    }
+  }
+
+  Future<_ReadmeResult?> _loadReadme(
+    String owner,
+    String repo,
+    String branch,
+    bool refresh,
+  ) async {
+    try {
+      final ref = branch.isEmpty || branch == 'HEAD'
+          ? ''
+          : '?ref=${Uri.encodeQueryComponent(branch)}';
+      final listing = await _getJson(
+        '/repos/$owner/$repo/contents/$ref',
+        ttl: const Duration(hours: 6),
+        refresh: refresh,
+      );
+      final files = listing.value;
+      if (files is! List) return null;
+      final candidates = <Map<String, dynamic>>[];
+      for (final item in files) {
+        if (item is Map<String, dynamic> &&
+            item['type'] == 'file' &&
+            (item['name'] as String? ?? '').toLowerCase().startsWith(
+              'readme',
+            )) {
+          candidates.add(item);
+        }
+      }
+      if (candidates.isEmpty) return null;
+      candidates.sort(
+        (a, b) =>
+            _readmeScore(b['name'] as String? ?? '')
+                .compareTo(_readmeScore(a['name'] as String? ?? '')),
+      );
+      final chosen = candidates.first;
+      final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
+      final encodedPath = path.split('/').map(Uri.encodeComponent).join('/');
+      final contentResult = await _getJson(
+        '/repos/$owner/$repo/contents/$encodedPath$ref',
+        ttl: const Duration(hours: 6),
+        refresh: refresh,
+      );
+      final json = contentResult.value;
+      if (json is! Map<String, dynamic>) return null;
+      var content = '';
+      final encoded = json['content'] as String?;
+      if (encoded != null && encoded.isNotEmpty) {
+        try {
+          content = utf8.decode(
+            base64Decode(encoded.replaceAll(RegExp(r'\s'), '')),
+          );
+        } catch (_) {}
+      }
+      if (content.isEmpty) {
+        final downloadUrl = json['download_url'] as String?;
+        if (downloadUrl != null) content = await _fetchRawText(downloadUrl);
+      }
+      if (content.trim().isEmpty) return null;
+      return _ReadmeResult(content, path, contentResult.fromCache);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  int _readmeScore(String name) {
+    final lower = name.toLowerCase();
+    if (!lower.endsWith('.md') && !lower.endsWith('.markdown')) return 0;
+    var score = 1;
+    if (lower.contains('zh-cn') ||
+        lower.contains('zh_cn') ||
+        lower.contains('zh-hans') ||
+        lower.contains('chinese')) {
+      score += 100;
+    } else if (lower.contains('zh') || lower.contains('cn')) {
+      score += 80;
+    }
+    if (lower == 'readme.md') score += 10;
+    return score;
+  }
+
+  Future<String> _fetchRawText(String url) async {
+    final http = client ?? HttpClient()
+      ..connectionTimeout = timeout
+      ..userAgent = 'InkFetch/3.0';
+    final ownClient = client == null;
+    try {
+      final request = await http.getUrl(Uri.parse(url)).timeout(timeout);
+      final response = await request.close().timeout(timeout);
+      if (response.statusCode != 200) return '';
+      return await response.transform(utf8.decoder).join().timeout(timeout);
+    } catch (_) {
+      return '';
+    } finally {
+      if (ownClient) http.close(force: true);
+    }
+  }
+
+  String _urlFor(String pathOrUrl) {
+    if (pathOrUrl.startsWith('http')) return pathOrUrl;
+    final origin = apiOrigin == kGitHubApiOrigin ? '' : apiOrigin;
+    return '$origin$pathOrUrl';
+  }
+
+  Future<_CachedJson> _getJson(
+    String path, {
+    required Duration ttl,
+    bool refresh = false,
+  }) async {
+    final cacheKey = '${apiOrigin.toLowerCase()}|$path';
+    final cachedRaw = await cache.readRaw(cacheKey);
+    DateTime? cachedAt;
+    String? cachedBody;
+    if (cachedRaw != null) {
+      try {
+        final envelope = jsonDecode(cachedRaw) as Map<String, dynamic>;
+        cachedAt = DateTime.tryParse(envelope['at'] as String? ?? '');
+        cachedBody = envelope['body'] as String?;
+      } catch (_) {}
+    }
+    final fresh =
+        cachedAt != null &&
+        cachedBody != null &&
+        !refresh &&
+        DateTime.now().difference(cachedAt) <= ttl;
+    if (fresh) {
+      final value = _decode(cachedBody);
+      if (value != null) {
+        return _CachedJson(value, fromCache: true);
+      }
+    }
+
+    final url = _urlFor(path);
+    final options = GitHubApiOptions(
+      timeout: timeout,
+      allowProxyFallback: allowProxyFallback,
+      client: client,
+    );
+    final response = await (apiGet != null
+        ? apiGet!(url, options)
+        : gitHubApiGet(url, options: options));
+    if (response.ok) {
+      final value = response.json;
+      if (value != null) {
+        await cache.writeRaw(
+          cacheKey,
+          jsonEncode({
+            'at': DateTime.now().toIso8601String(),
+            'body': response.body,
+          }),
+        );
+        return _CachedJson(value);
+      }
+    }
+    if (cachedBody != null) {
+      final value = _decode(cachedBody);
+      if (value != null) {
+        return _CachedJson(value, stale: true, fromCache: true);
+      }
+    }
+    if (response.statusCode == 403 || response.statusCode == 429) {
+      throw const DiscoveryException('GitHub API 限流，已尝试代理；请稍后重试');
+    }
+    if (response.statusCode == 404) {
+      throw const DiscoveryException('没有找到对应的用户、仓库或公开内容');
+    }
+    throw DiscoveryException(
+      response.networkError ??
+          'GitHub 请求失败（HTTP ${response.statusCode ?? '网络错误'}）',
+    );
+  }
+
+  dynamic _decode(String? body) {
+    if (body == null || body.isEmpty) return null;
+    try {
+      return jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class _ReadmeResult {
+  final String content;
+  final String path;
+  final bool fromCache;
+
+  const _ReadmeResult(this.content, this.path, this.fromCache);
+}

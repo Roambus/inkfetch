@@ -1,0 +1,215 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkfetch/core/discovery.dart';
+import 'package:inkfetch/core/github_api.dart';
+import 'package:inkfetch/core/kv_store.dart';
+import 'package:inkfetch/core/models.dart';
+
+class MemoryStore implements KeyValueStore {
+  final Map<String, String> data = {};
+
+  @override
+  Future<void> clear() async => data.clear();
+
+  @override
+  Future<String?> read(String key) async => data[key];
+
+  @override
+  Future<Map<String, String>> readAll({String? prefix}) async => {
+    for (final entry in data.entries)
+      if (prefix == null || entry.key.startsWith(prefix))
+        entry.key: entry.value,
+  };
+
+  @override
+  Future<void> remove(String key) async => data.remove(key);
+
+  @override
+  Future<void> write(String key, String value) async => data[key] = value;
+}
+
+void main() {
+  late MemoryStore store;
+  late Map<String, Object?> routes;
+  late List<String> requested;
+
+  setUp(() {
+    store = MemoryStore();
+    requested = [];
+    routes = {};
+  });
+
+  GitHubDiscovery createDiscovery({bool fail = false}) {
+    return GitHubDiscovery(
+      cache: DiscoveryCache(store: store),
+      apiGet: (url, options) async {
+        requested.add(url);
+        if (fail) {
+          return const GitHubApiResponse(networkError: 'offline');
+        }
+        final path = Uri.parse(url).path;
+        final body = routes[path];
+        if (body == null) {
+          return const GitHubApiResponse(statusCode: 404);
+        }
+        return GitHubApiResponse(statusCode: 200, body: jsonEncode(body));
+      },
+    );
+  }
+
+  GitHubRepository repo({String owner = 'flutter', String name = 'flutter'}) {
+    return GitHubRepository(
+      owner: owner,
+      name: name,
+      fullName: '$owner/$name',
+      description: 'demo',
+      defaultBranch: 'master',
+      htmlUrl: 'https://github.com/$owner/$name',
+    );
+  }
+
+  test('项目名搜索按 star 降序，owner/repo 与用户页识别正确', () async {
+    routes['/search/repositories'] = {
+      'items': [
+        {'full_name': 'a/low', 'stargazers_count': 2},
+        {'full_name': 'a/high', 'stargazers_count': 900},
+      ],
+    };
+    final discovery = createDiscovery();
+    final result = await discovery.search('flutter');
+    expect(result.kind, DiscoveryKind.repositories);
+    expect(result.repositories.map((r) => r.fullName), ['a/high', 'a/low']);
+
+    await expectLater(
+      discovery.search('https://github.com/flutter'),
+      throwsA(isA<DiscoveryException>()),
+    );
+  });
+
+  test('用户页请求公开仓库并按 star 排序', () async {
+    routes['/users/alice/repos'] = [
+      {'full_name': 'alice/b', 'stargazers_count': 3},
+      {
+        'full_name': 'alice/a',
+        'stargazers_count': 20,
+        'description': '简介',
+        'language': 'Dart',
+      },
+    ];
+    final result = await createDiscovery().search(
+      'https://github.com/alice?tab=repositories',
+    );
+    expect(result.kind, DiscoveryKind.userRepositories);
+    expect(result.owner, 'alice');
+    expect(result.repositories.first.fullName, 'alice/a');
+    expect(result.repositories.first.description, '简介');
+  });
+
+  test('残缺 GitHub 链接与 owner/repo 能补全并识别', () async {
+    final discovery = createDiscovery();
+    for (final input in [
+      'flutter/flutter',
+      'github.com/flutter/flutter',
+      'https://github.com/flutter/flutter/releases',
+      'https://github.com/flutter/flutter/tree/master/packages',
+    ]) {
+      final result = await discovery.search(input);
+      expect(result.kind, DiscoveryKind.repository, reason: input);
+    }
+    final user = discovery.repositoryFromQuery('github.com/flutter');
+    expect(user, isNull);
+  });
+
+  test('仓库根链接进入详情，具体 ZIP 与 Release 资产仍是文件', () async {
+    final discovery = createDiscovery();
+    final repository = await discovery.search(
+      'https://github.com/flutter/flutter',
+    );
+    expect(repository.kind, DiscoveryKind.repository);
+
+    final zip = await discovery.search(
+      'https://github.com/flutter/flutter/archive/refs/heads/master.zip',
+    );
+    expect(zip.kind, DiscoveryKind.file);
+    expect(zip.file!.filename.endsWith('.zip'), isTrue);
+
+    final asset = await discovery.search(
+      'https://github.com/flutter/flutter/releases/download/3.0.0/app.zip',
+    );
+    expect(asset.kind, DiscoveryKind.file);
+    expect(asset.file!.filename, 'app.zip');
+
+    // blob 一定指向具体文件；LICENSE、Makefile 等没有扩展名也不能
+    // 被扩展名启发式误判成仓库页。
+    for (final path in ['LICENSE', 'Makefile', 'src/main']) {
+      final blob = await discovery.search(
+        'https://github.com/flutter/flutter/blob/master/$path',
+      );
+      expect(blob.kind, DiscoveryKind.file, reason: path);
+      expect(blob.file!.kind, UrlKind.raw, reason: path);
+    }
+  });
+
+  test('README 中文优先，稳定版与预览版分别取最新', () async {
+    routes['/repos/flutter/flutter'] = {
+      'full_name': 'flutter/flutter',
+      'description': 'SDK',
+      'default_branch': 'master',
+      'stargazers_count': 123,
+    };
+    routes['/repos/flutter/flutter/releases'] = [
+      {
+        'tag_name': 'v4-beta',
+        'prerelease': true,
+        'assets': [
+          {'name': 'beta.zip', 'size': 20},
+        ],
+      },
+      {
+        'tag_name': 'v3-stable',
+        'prerelease': false,
+        'assets': [
+          {'name': 'stable.zip', 'size': 10},
+        ],
+      },
+    ];
+    routes['/repos/flutter/flutter/contents/'] = [
+      {'name': 'README.md', 'type': 'file', 'path': 'README.md'},
+      {'name': 'README.zh-CN.md', 'type': 'file', 'path': 'README.zh-CN.md'},
+    ];
+    routes['/repos/flutter/flutter/contents/README.zh-CN.md'] = {
+      'content': base64Encode(utf8.encode('# 中文说明')),
+    };
+
+    final detail = await createDiscovery().openRepository(repo());
+    expect(detail.readme, contains('中文说明'));
+    expect(detail.readmePath, 'README.zh-CN.md');
+    expect(detail.stable!.tag, 'v3-stable');
+    expect(detail.preview!.tag, 'v4-beta');
+    expect(detail.archiveUrl, endsWith('/archive/HEAD.zip'));
+  });
+
+  test('API 全部失败时仓库详情仍保留 ZIP 和网页入口', () async {
+    final detail = await createDiscovery(fail: true).openRepository(repo());
+    expect(detail.repository.fullName, 'flutter/flutter');
+    expect(detail.archiveUrl, contains('flutter/flutter'));
+    expect(detail.warning, contains('Release'));
+    expect(detail.stable, isNull);
+  });
+
+  test('成功响应写缓存，断网时回退到陈旧缓存', () async {
+    routes['/search/repositories'] = {
+      'items': [
+        {'full_name': 'a/cached', 'stargazers_count': 10},
+      ],
+    };
+    final first = await createDiscovery().search('cached');
+    expect(first.repositories, hasLength(1));
+
+    final offline = await createDiscovery(fail: true).search('cached');
+    expect(offline.fromCache, isTrue);
+    expect(offline.warning, contains('缓存'));
+    expect(offline.repositories.single.fullName, 'a/cached');
+  });
+}

@@ -202,9 +202,7 @@ void main() {
 }
 
 /// 起一个本地 HTTP 服务，用真实 HttpClient 测解析。
-Future<HttpServer> _serve(
-  void Function(HttpRequest request) handler,
-) async {
+Future<HttpServer> _serve(void Function(HttpRequest request) handler) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) {
     try {

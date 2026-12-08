@@ -26,7 +26,7 @@ class DownloadPage extends StatelessWidget {
               PageHead(
                 title: '任务',
                 subtitle: snapshot == null
-                    ? '当前没有下载。在「下载」页粘贴链接即可开始。'
+                    ? '当前没有下载。在「发现」页粘贴链接即可开始。'
                     : '进度、来源分配与分片状态。',
                 trailing: snapshot == null
                     ? null
@@ -70,7 +70,7 @@ class DownloadPage extends StatelessWidget {
       child: EmptyState(
         icon: Icons.south_rounded,
         title: '还没有正在进行的下载',
-        description: '在「下载」页粘贴一个 GitHub 链接开始。断掉的下载会留在这里，随时可以接着下。',
+        description: '在「发现」页粘贴一个 GitHub 链接开始。断掉的下载会留在这里，随时可以接着下。',
         action: OutlinedButton(
           onPressed: () => c.setTab(0),
           child: const Text('去粘贴链接'),
@@ -87,10 +87,12 @@ class DownloadPage extends StatelessWidget {
         ? 1.0
         : snapshot.progress;
     final verifying = snapshot.phase == DownloadPhase.verifying;
-    final running = c.downloading;
+    final preparing = snapshot.phase == DownloadPhase.preparing;
+    final running = c.downloading || c.preparing;
     final done = snapshot.phase == DownloadPhase.completed;
     final failed = snapshot.phase == DownloadPhase.failed;
-    final activeSpeed = snapshot.phase == DownloadPhase.downloading ||
+    final activeSpeed =
+        snapshot.phase == DownloadPhase.downloading ||
         snapshot.phase == DownloadPhase.paused;
 
     return AppCard(
@@ -106,7 +108,9 @@ class DownloadPage extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            snapshot.destPath.isEmpty ? '准备下载…' : snapshot.destPath,
+            snapshot.destPath.isEmpty
+                ? c.preparationMessage
+                : snapshot.destPath,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -121,34 +125,59 @@ class DownloadPage extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 430;
-              final percentBlock = Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    (percent * 100).toStringAsFixed(1),
-                    style: TextStyle(
-                      fontSize: compact ? 44 : 52,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -1.8,
-                      height: 0.95,
-                      color: failed ? palette.danger : palette.ink,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6, left: 4),
-                    child: Text(
-                      '%',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w400,
-                        color: palette.faint,
-                      ),
-                    ),
-                  ),
-                ],
-              );
+              final percentBlock = preparing
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: palette.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          '正在准备',
+                          style: TextStyle(
+                            fontSize: compact ? 25 : 30,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.6,
+                            color: palette.ink,
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          (percent * 100).toStringAsFixed(1),
+                          style: TextStyle(
+                            fontSize: compact ? 44 : 52,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -1.8,
+                            height: 0.95,
+                            color: failed ? palette.danger : palette.ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6, left: 4),
+                          child: Text(
+                            '%',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w400,
+                              color: palette.faint,
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
               final speedBlock = activeSpeed
                   ? Column(
                       crossAxisAlignment: compact
@@ -168,7 +197,10 @@ class DownloadPage extends StatelessWidget {
                           snapshot.phase == DownloadPhase.paused
                               ? '已暂停'
                               : '实时速度',
-                          style: TextStyle(fontSize: 10.5, color: palette.faint),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: palette.faint,
+                          ),
                         ),
                       ],
                     )
@@ -196,18 +228,25 @@ class DownloadPage extends StatelessWidget {
               }
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  percentBlock,
-                  const Spacer(),
-                  speedBlock,
-                ],
+                children: [percentBlock, const Spacer(), speedBlock],
               );
             },
           ),
           const SizedBox(height: 18),
           // 分片带：这个应用真正的样子。多镜像供给一个文件，
           // 颜色就是供给它的源，所以图例紧贴在下面。
-          if (!verifying) ...[
+          if (preparing) ...[
+            const SizedBox(height: 22),
+            Meter(value: null, height: 10),
+            const SizedBox(height: 14),
+            Text(
+              c.probing && c.probeMessage.isNotEmpty
+                  ? c.probeMessage
+                  : '正在解析链接、检查文件大小和可用下载通道。通常只需几秒。',
+              style: TextStyle(fontSize: 12, color: palette.muted, height: 1.6),
+            ),
+            const SizedBox(height: 18),
+          ] else if (!verifying) ...[
             ShardBand(chunkMap: snapshot.chunkMap, height: 52),
             if (snapshot.sites.isNotEmpty) ...[
               const SizedBox(height: 14),
@@ -245,7 +284,9 @@ class DownloadPage extends StatelessWidget {
                 ),
               ),
               Text(
-                verifying
+                preparing
+                    ? '准备阶段不会写入文件'
+                    : verifying
                     ? '正在校验 SHA-256…'
                     : '${snapshot.chunkMap.length} 分片 · ${snapshot.sites.length} 个源',
                 style: TextStyle(
@@ -310,6 +351,12 @@ class DownloadPage extends StatelessWidget {
       runSpacing: 9,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (snapshot.phase == DownloadPhase.preparing)
+          OutlinedButton.icon(
+            onPressed: c.cancelDownload,
+            icon: const Icon(Icons.close_rounded, size: 16),
+            label: const Text('取消准备'),
+          ),
         if (running && snapshot.phase == DownloadPhase.downloading)
           OutlinedButton.icon(
             onPressed: c.pauseDownload,
@@ -322,7 +369,7 @@ class DownloadPage extends StatelessWidget {
             icon: const Icon(Icons.play_arrow_rounded, size: 15),
             label: const Text('继续'),
           ),
-        if (running)
+        if (running && snapshot.phase != DownloadPhase.preparing)
           OutlinedButton.icon(
             onPressed: c.cancelDownload,
             icon: const Icon(Icons.close_rounded, size: 15),
@@ -339,34 +386,19 @@ class DownloadPage extends StatelessWidget {
             icon: const Icon(Icons.folder_outlined, size: 15),
             label: const Text('打开文件夹'),
           ),
-          TextButton(
-            onPressed: c.clearTask,
-            child: const Text('新的下载'),
-          ),
+          TextButton(onPressed: c.clearTask, child: const Text('新的下载')),
         ],
         if (!running && failed) ...[
-          FilledButton(
-            onPressed: c.startDownload,
-            child: const Text('重新下载'),
-          ),
-          OutlinedButton(
-            onPressed: c.clearTask,
-            child: const Text('新的下载'),
-          ),
+          FilledButton(onPressed: c.startDownload, child: const Text('重新下载')),
+          OutlinedButton(onPressed: c.clearTask, child: const Text('新的下载')),
           TextButton(
             onPressed: c.deleteCurrentPartial,
             child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
           ),
         ],
         if (!running && snapshot.phase == DownloadPhase.cancelled) ...[
-          FilledButton(
-            onPressed: c.startDownload,
-            child: const Text('继续下载'),
-          ),
-          OutlinedButton(
-            onPressed: c.clearTask,
-            child: const Text('新的下载'),
-          ),
+          FilledButton(onPressed: c.startDownload, child: const Text('继续下载')),
+          OutlinedButton(onPressed: c.clearTask, child: const Text('新的下载')),
           TextButton(
             onPressed: c.deleteCurrentPartial,
             child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
@@ -450,10 +482,7 @@ class DownloadPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           if (snapshot.sites.isEmpty)
-            Text(
-              '暂无来源信息',
-              style: TextStyle(fontSize: 12, color: palette.muted),
-            )
+            Text('暂无来源信息', style: TextStyle(fontSize: 12, color: palette.muted))
           else
             for (var i = 0; i < snapshot.sites.length; i++) ...[
               if (i > 0) Divider(height: 1),
@@ -532,10 +561,7 @@ class DownloadPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SectionHeader(
-            title: '未完成的下载',
-            subtitle: '已完成的分片不会重复下载',
-          ),
+          const SectionHeader(title: '未完成的下载', subtitle: '已完成的分片不会重复下载'),
           const SizedBox(height: 12),
           for (final task in c.incompleteTasks) ...[
             Padding(
@@ -604,4 +630,3 @@ class DownloadPage extends StatelessWidget {
     );
   }
 }
-

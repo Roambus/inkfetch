@@ -46,12 +46,16 @@ const int _maxPasses = 64;
 class _Part {
   final int chunk;
   final int start;
+
   /// 本片可写到哪个字节（含）。结尾时会被别的线程「抢尾」往下压。
   int end;
+
   /// 已写入的字节数，从 start 起算；只有持有者会改。
   int written = 0;
+
   /// 当前正在下载它的源下标（用于判断该连接是否停滞）。
   int ownerSite = -1;
+
   /// 这个分片最后一次收到新字节的时间，用于判断它是否已经停滞。
   DateTime lastProgressAt = DateTime.now();
 
@@ -59,6 +63,7 @@ class _Part {
 
   int get length => end - start + 1;
   int get remaining => end - start + 1 - written;
+
   /// 还没写的那段是否够长，值得再对半切给空闲线程。
   bool get canSplit => remaining > 2 * _minTailPart;
 
@@ -394,6 +399,7 @@ class DownloadJob {
   int get migratedChunks => _migratedChunks;
 
   final List<_Part> _queue = [];
+
   /// 正在被某个线程下载的分片，结尾时供空闲线程「抢尾」。
   final Set<_Part> _inFlight = {};
   final List<int> _attempts = [];
@@ -809,8 +815,7 @@ class DownloadJob {
     }
     if (!_cancelled && _total > 0 && _completedBytes < _total) {
       throw _ChunkFailure(
-        _fatalError ??
-            '下载不完整（$_completedBytes/$_total 字节），可能是镜像限流，请稍后重试',
+        _fatalError ?? '下载不完整（$_completedBytes/$_total 字节），可能是镜像限流，请稍后重试',
       );
     }
   }
@@ -1037,10 +1042,7 @@ class DownloadJob {
   ///
   /// **三、允许失败。** 原持有者还在下，重复下载失败不影响最终结果，
   /// 所以这里任何异常都静默放弃，不抛给上层。
-  Future<void> _runDuplicate(
-    _WorkerState worker,
-    _DuplicateRun run,
-  ) async {
+  Future<void> _runDuplicate(_WorkerState worker, _DuplicateRun run) async {
     final target = run.target;
     final start = target.start + target.written;
     final end = target.end;
@@ -1333,14 +1335,16 @@ class DownloadJob {
           _total = response.contentLength;
         }
         // 按响应头挑解压流；未知编码只能放弃这个源。
-        Stream<List<int>> body = response.timeout(
-          const Duration(seconds: 35),
-        );
+        Stream<List<int>> body = response.timeout(const Duration(seconds: 35));
         if (compressed) {
           if (encodingName == 'gzip' || encodingName == 'x-gzip') {
-            body = response.timeout(const Duration(seconds: 35)).transform(gzip.decoder);
+            body = response
+                .timeout(const Duration(seconds: 35))
+                .transform(gzip.decoder);
           } else if (encodingName == 'deflate') {
-            body = response.timeout(const Duration(seconds: 35)).transform(zlib.decoder);
+            body = response
+                .timeout(const Duration(seconds: 35))
+                .transform(zlib.decoder);
           } else {
             await response.drain<void>().catchError((_) {});
             continue;
@@ -1756,9 +1760,10 @@ class DownloadJob {
           DownloadPhase.downloading => _downloadPhaseProgress(),
           // 其余阶段（校验中/已完成/失败/取消）用真实字节占比，
           // 这里的 100% 是有依据的——字节确实都到齐了。
-          _ => _total > 0
-              ? (downloaded / _total).clamp(0.0, 1.0).toDouble()
-              : (phase == DownloadPhase.completed ? 1.0 : 0.0),
+          _ =>
+            _total > 0
+                ? (downloaded / _total).clamp(0.0, 1.0).toDouble()
+                : (phase == DownloadPhase.completed ? 1.0 : 0.0),
         },
         shaVerified: _shaVerified,
       ),

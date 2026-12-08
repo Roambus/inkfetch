@@ -29,7 +29,11 @@ void main() {
 
     test('空列表返回空，不抛异常', () {
       expect(
-        buildIpSources(host: 'github.com', url: 'https://github.com/a', ips: []),
+        buildIpSources(
+          host: 'github.com',
+          url: 'https://github.com/a',
+          ips: [],
+        ),
         isEmpty,
       );
     });

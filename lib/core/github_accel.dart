@@ -173,15 +173,8 @@ Future<int?> verifyHostEntry(
   SecureSocket? tls;
   final stopwatch = Stopwatch()..start();
   try {
-    raw = await Socket.connect(
-      entry.ip,
-      443,
-      timeout: timeout,
-    );
-    tls = await SecureSocket.secure(
-      raw,
-      host: entry.host,
-    ).timeout(timeout);
+    raw = await Socket.connect(entry.ip, 443, timeout: timeout);
+    tls = await SecureSocket.secure(raw, host: entry.host).timeout(timeout);
     stopwatch.stop();
     return stopwatch.elapsedMilliseconds;
   } catch (_) {
@@ -319,11 +312,8 @@ Future<HostsResolveResult> resolveHosts({
       parsed,
       timeout: verifyTimeout,
       maxConcurrency: maxConcurrency,
-      onProgress: (done) => onProgress?.call(
-        '正在验证 IP…',
-        done: done,
-        total: parsed.length,
-      ),
+      onProgress: (done) =>
+          onProgress?.call('正在验证 IP…', done: done, total: parsed.length),
     );
     verifyWatch.stop();
     verifyMs += verifyWatch.elapsedMilliseconds;

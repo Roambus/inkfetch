@@ -26,12 +26,11 @@ import 'ip_pool.dart';
 /// 建一个到 [ip] 的 TCP [Socket]（TLS/SNI 与证书校验在 raceTls 里另做）。
 ///
 /// 这是唯一需要真实网络的一层，抽成 typedef 是为了测试能注入假实现。
-typedef IpConnector =
-    Future<ConnectionTask<Socket>> Function(
-      String ip,
-      int port,
-      Duration timeout,
-    );
+typedef IpConnector = Future<ConnectionTask<Socket>> Function(
+  String ip,
+  int port,
+  Duration timeout,
+);
 
 /// 通过 [Socket.startConnect] 触达某个 IP，返回可取消的 [ConnectionTask]。
 ///
@@ -209,11 +208,7 @@ class IpRacer {
   ///
   /// 全部失败抛 [IpRaceException]；[ips] 为空或 [maxConcurrent] < 1 也是异常
   /// （后者是编程错误，用 [IpRaceArgumentException] 区分开）。
-  Future<RaceWinner> race(
-    String host,
-    List<String> ips, {
-    Duration? timeout,
-  }) {
+  Future<RaceWinner> race(String host, List<String> ips, {Duration? timeout}) {
     if (maxConcurrent < 1) {
       return Future.error(
         const IpRaceArgumentException('maxConcurrent 必须 ≥ 1'),
@@ -643,14 +638,11 @@ class _RaceRun {
       // 已完成或已取消，忽略。
     }
     unawaited(
-      task.socket.then(
-        (socket) {
-          try {
-            socket.destroy();
-          } catch (_) {}
-        },
-        onError: (Object _) {},
-      ),
+      task.socket.then((socket) {
+        try {
+          socket.destroy();
+        } catch (_) {}
+      }, onError: (Object _) {}),
     );
   }
 }

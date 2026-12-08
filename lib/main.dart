@@ -47,11 +47,7 @@ class InkFetchApp extends StatefulWidget {
   final AppController controller;
   final AccelController accel;
 
-  const InkFetchApp({
-    super.key,
-    required this.controller,
-    required this.accel,
-  });
+  const InkFetchApp({super.key, required this.controller, required this.accel});
 
   @override
   State<InkFetchApp> createState() => _InkFetchAppState();

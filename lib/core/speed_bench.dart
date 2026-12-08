@@ -168,8 +168,7 @@ class SpeedComparison {
 /// 注意：因为体积小，这里比的不是「带宽」而是**完成同一次真实下载
 /// 所需的时间**——对用户来说，这正是「点下载到拿到文件」的体感。
 const String kSpeedTestHost = 'codeload.github.com';
-const String kSpeedTestPath =
-    '/octocat/Spoon-Knife/legacy.zip/refs/heads/main';
+const String kSpeedTestPath = '/octocat/Spoon-Knife/legacy.zip/refs/heads/main';
 
 /// 对一个目标发起真实的 HTTPS 请求并计时。
 ///
@@ -274,14 +273,21 @@ Future<SpeedComparison> compareDirectVsAccelerated({
   onProgress?.call('正在测试直连速度…');
   final directRuns = <SpeedSample>[];
   for (var i = 0; i < count; i++) {
-    directRuns.add(await measureRealRequest(host: host, path: path, timeout: timeout));
+    directRuns.add(
+      await measureRealRequest(host: host, path: path, timeout: timeout),
+    );
   }
 
   onProgress?.call('正在测试加速速度…');
   final accelRuns = <SpeedSample>[];
   for (var i = 0; i < count; i++) {
     accelRuns.add(
-      await measureRealRequest(host: host, path: path, viaIp: ip, timeout: timeout),
+      await measureRealRequest(
+        host: host,
+        path: path,
+        viaIp: ip,
+        timeout: timeout,
+      ),
     );
   }
 
@@ -380,7 +386,9 @@ Future<BestIpResult> pickFastestIp({
     onProgress?.call('正在测量直连基准…', 0, candidates.length + 1);
     final runs = <SpeedSample>[];
     for (var i = 0; i < samplesPerCandidate; i++) {
-      runs.add(await measureRealRequest(host: host, path: path, timeout: timeout));
+      runs.add(
+        await measureRealRequest(host: host, path: path, timeout: timeout),
+      );
     }
     baseline = _best(runs);
   }
@@ -415,9 +423,7 @@ Future<BestIpResult> pickFastestIp({
   for (var i = 0; i < candidates.length; i++) {
     if (firstPass[i]?.ok ?? false) alive.add(i);
   }
-  alive.sort(
-    (a, b) => firstPass[a]!.totalMs.compareTo(firstPass[b]!.totalMs),
-  );
+  alive.sort((a, b) => firstPass[a]!.totalMs.compareTo(firstPass[b]!.totalMs));
   final shortlist = alive.take(finalists < 1 ? 1 : finalists).toList();
 
   // ── 第二轮：对决赛选手多测几次，取中位数 ──
@@ -465,12 +471,7 @@ Future<BestIpResult> pickFastestIp({
   final usable = all.where((m) => m.ok).toList()
     ..sort((a, b) => a.totalMs.compareTo(b.totalMs));
 
-  return BestIpResult(
-    host: host,
-    baseline: baseline,
-    all: all,
-    ranked: usable,
-  );
+  return BestIpResult(host: host, baseline: baseline, all: all, ranked: usable);
 }
 
 /// 择优结果。

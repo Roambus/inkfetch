@@ -89,10 +89,7 @@ void main() {
         final spec = header.substring('bytes='.length);
         final dash = spec.indexOf('-');
         final start = int.parse(spec.substring(0, dash));
-        final end = min(
-          int.parse(spec.substring(dash + 1)),
-          body.length - 1,
-        );
+        final end = min(int.parse(spec.substring(dash + 1)), body.length - 1);
         response.statusCode = 206;
         response.headers.set(
           HttpHeaders.contentRangeHeader,
@@ -154,7 +151,10 @@ void main() {
     test('只取前 maxSources 个', () async {
       final bridge = IpSourceBridge();
       final url = 'http://127.0.0.1:${server.port}/file.bin';
-      final ips = List.generate(6, (i) => record('127.0.0.$i', latency: 10 + i));
+      final ips = List.generate(
+        6,
+        (i) => record('127.0.0.$i', latency: 10 + i),
+      );
       final results = await probeIpSources(
         host: '127.0.0.1',
         url: url,

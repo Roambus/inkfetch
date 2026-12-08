@@ -131,7 +131,10 @@ jobs:
   release:
     name: 发布 Release
     needs: [android, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # 正式发布由维护者使用与已安装用户一致的 keystore 在本地签名并上传，
+    # 避免无 secrets 的 debug APK、缺少安装版的产物覆盖同名 Release。
+    # 需要恢复纯 CI 发布时，显式设置仓库变量 ENABLE_CI_RELEASE=true。
+    if: startsWith(github.ref, 'refs/tags/v') && vars.ENABLE_CI_RELEASE == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -61,7 +61,10 @@ void main() {
     final controller = AppController();
     await pumpSettings(tester, controller);
 
-    await tester.enterText(find.byType(TextField), 'https://relay.example.com/');
+    await tester.enterText(
+      find.byType(TextField),
+      'https://relay.example.com/',
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();

@@ -29,23 +29,22 @@ void main() {
     expect(match, isNotNull, reason: '找不到 kMonoFallback 定义');
     final body = match!.group(1)!;
     // 至少要有一个能在 Windows / macOS / Linux 上兜住中文的字体。
-    final hasCjk = ['YaHei', 'Noto Sans SC', 'PingFang SC', 'sans-serif']
-        .any(body.contains);
-    expect(
-      hasCjk,
-      isTrue,
-      reason: 'kMonoFallback 缺少中文字体，中文会渲染成方块：$body',
-    );
+    final hasCjk = [
+      'YaHei',
+      'Noto Sans SC',
+      'PingFang SC',
+      'sans-serif',
+    ].any(body.contains);
+    expect(hasCjk, isTrue, reason: 'kMonoFallback 缺少中文字体，中文会渲染成方块：$body');
   });
 
   test('UI 代码不把含中文的字面量交给等宽样式', () {
     final cjk = RegExp(r'[\u4e00-\u9fff]');
     final offenders = <String>[];
 
-    for (final file in Directory('lib/ui')
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'))) {
+    for (final file in Directory(
+      'lib/ui',
+    ).listSync().whereType<File>().where((f) => f.path.endsWith('.dart'))) {
       final lines = file.readAsLinesSync();
       for (var i = 0; i < lines.length; i++) {
         final line = lines[i];
@@ -55,9 +54,17 @@ void main() {
           continue;
         }
         var start = i;
+        var markdownStyleBlock = false;
         while (start > 0 && !lines[start].contains('Text(')) {
           start--;
+          if (lines[start].contains('MarkdownStyleSheet(')) {
+            // 当前 dataStyle 属于 Markdown 代码样式，而不是某个 Text。
+            // 只跳过这个配置块，不扩大到整个文件或其他 UI 文案。
+            markdownStyleBlock = true;
+            break;
+          }
         }
+        if (markdownStyleBlock) continue;
         final block = lines.sublist(start, i + 1).join('\n');
 
         // 条件分支是安全的写法：
@@ -66,10 +73,13 @@ void main() {
         // 判断依据是 style: 之后出现了三元运算符。
         final styleLine = _styleExpression(block);
         final isConditional =
-            styleLine != null && styleLine.contains('?') &&
+            styleLine != null &&
+            styleLine.contains('?') &&
             styleLine.indexOf('?') < styleLine.indexOf('dataStyle');
 
-        for (final m in RegExp(r"'([^'\\]*(?:\\.[^'\\]*)*)'").allMatches(block)) {
+        for (final m in RegExp(
+          r"'([^'\\]*(?:\\.[^'\\]*)*)'",
+        ).allMatches(block)) {
           final literal = m.group(1)!;
           if (!cjk.hasMatch(literal)) continue;
           if (isConditional) {

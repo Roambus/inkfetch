@@ -23,6 +23,18 @@
   #define MyAppVersion "0.0.0"
 #endif
 
+; 某些由低完整性进程创建的工作区（例如浏览器/沙箱工具的目录）会带
+; Mandatory Label\Low。新产生的 Setup EXE 会继承该标签，从那里启动时
+; 也以 Low 完整性运行，进而无法写普通用户的 Temp、桌面、开始菜单和 HKCU。
+; 编译前让 dist 目录恢复普通用户的 Medium 可继承标签。
+#define InkFetchDistDir AddBackslash(SourcePath) + "..\..\dist"
+#define InkFetchIcacls AddBackslash(SysPath) + "icacls.exe"
+#if FileExists(InkFetchIcacls)
+  #if Exec(InkFetchIcacls, AddQuotes(InkFetchDistDir) + " /setintegritylevel (OI)(CI)medium /C /Q", AddBackslash(SourcePath), 1, 0) != 0
+    #error "无法将 dist 目录的完整性级别规范为 Medium（icacls 失败）"
+  #endif
+#endif
+
 [Setup]
 ; AppId 是「同一个应用」的唯一凭据，**一旦发布就不要再改**。
 ; 覆盖安装（升级）靠的就是它：同 AppId 再跑一次安装器会原地升级，
@@ -118,3 +130,61 @@ Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; \
 ; 只清理安装目录里由我们生成的残留；**不要**删 HKCU\Software\InkFetch
 ; （用户的设置、下载历史、续传状态都在那儿，卸载再装回来应该还在）。
 Type: filesandordirs; Name: "{app}\data"
+
+[Code]
+procedure NormalizeInstalledExecutable(const FileName: String);
+var
+  ResultCode: Integer;
+  IcaclsPath: String;
+begin
+  IcaclsPath := ExpandConstant('{sys}\icacls.exe');
+  if not FileExists(IcaclsPath) then
+  begin
+    Log('icacls.exe not found; skipping integrity label normalization.');
+    Exit;
+  end;
+  if not FileExists(FileName) then
+  begin
+    Log('Installed executable not found for label normalization: ' + FileName);
+    Exit;
+  end;
+
+  // 只处理明确的文件，不递归遍历用户选择的已有目录。DACL 不变。
+  if Exec(IcaclsPath,
+      '"' + FileName + '" /setintegritylevel medium /C /Q',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+     (ResultCode = 0) then
+    Log('Normalized executable integrity label to Medium: ' + FileName)
+  else
+    Log(Format('Failed to normalize executable integrity label: %s (exit %d)', [FileName, ResultCode]));
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+  IcaclsPath: String;
+  AppDir: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+
+  // 即使 Setup 自身以 Medium 运行，安装到带 Low 继承标签的目录时，
+  // 新文件仍会继承 Low。Low 主程序无法写 %APPDATA%，Low 卸载器无法删除
+  // HKCU 卸载项，而且后者可能只在日志记录 “Deletion failed (5)” 却返回成功。
+  // 仅修改 {app} 目录本身的可继承标签（不 /T），让以后升级生成的文件也
+  // 恢复 Medium；再修正本次两个关键 EXE，避免遍历目录中的其他文件。
+  IcaclsPath := ExpandConstant('{sys}\icacls.exe');
+  AppDir := ExpandConstant('{app}');
+  if FileExists(IcaclsPath) then
+  begin
+    if Exec(IcaclsPath,
+        '"' + AppDir + '" /setintegritylevel (OI)(CI)medium /C /Q',
+        '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
+       (ResultCode = 0) then
+      Log('Normalized app directory inheritable integrity label to Medium: ' + AppDir)
+    else
+      Log(Format('Failed to normalize app directory integrity label (exit %d)', [ResultCode]));
+  end;
+  NormalizeInstalledExecutable(AppDir + '\InkFetch.exe');
+  NormalizeInstalledExecutable(AppDir + '\unins000.exe');
+end;

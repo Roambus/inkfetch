@@ -160,7 +160,13 @@ void main() {
     test('吞吐跌破自身峰值 30% 时减半', () {
       final d = reallocateByMarginalGain(
         observations: [
-          obs(0, quota: 6, previous: 2000000, observed: 2000000, peak: 10000000),
+          obs(
+            0,
+            quota: 6,
+            previous: 2000000,
+            observed: 2000000,
+            peak: 10000000,
+          ),
         ],
         totalBudget: 16,
         now: now,
@@ -172,7 +178,13 @@ void main() {
     test('减半后不低于 1 条', () {
       final d = reallocateByMarginalGain(
         observations: [
-          obs(0, quota: 1, previous: 2000000, observed: 2000000, peak: 10000000),
+          obs(
+            0,
+            quota: 1,
+            previous: 2000000,
+            observed: 2000000,
+            peak: 10000000,
+          ),
         ],
         totalBudget: 16,
         now: now,
@@ -299,11 +311,7 @@ void main() {
   group('预算收缩', () {
     test('超预算时收缩到预算以内', () {
       final d = reallocateByMarginalGain(
-        observations: [
-          obs(0, quota: 6),
-          obs(1, quota: 6),
-          obs(2, quota: 6),
-        ],
+        observations: [obs(0, quota: 6), obs(1, quota: 6), obs(2, quota: 6)],
         totalBudget: 9,
         now: now,
       );
@@ -392,11 +400,7 @@ void main() {
 
     test('收缩不会把非停用源留成 0 条', () {
       final d = reallocateByMarginalGain(
-        observations: [
-          obs(0, quota: 6),
-          obs(1, quota: 6),
-          obs(2, quota: 6),
-        ],
+        observations: [obs(0, quota: 6), obs(1, quota: 6), obs(2, quota: 6)],
         totalBudget: 2,
         now: now,
       );
@@ -414,10 +418,7 @@ void main() {
   group('全局劣化检测', () {
     test('连续两个窗口缺口 ≥40% 才触发', () {
       expect(
-        detectGlobalDegradation(
-          predictedBps: 1000,
-          recentWindows: [500, 500],
-        ),
+        detectGlobalDegradation(predictedBps: 1000, recentWindows: [500, 500]),
         isTrue,
       );
     });
@@ -429,20 +430,14 @@ void main() {
       );
       // 只有最新的那个达标，前一个没达标
       expect(
-        detectGlobalDegradation(
-          predictedBps: 1000,
-          recentWindows: [900, 500],
-        ),
+        detectGlobalDegradation(predictedBps: 1000, recentWindows: [900, 500]),
         isFalse,
       );
     });
 
     test('缺口不到 40% 不触发', () {
       expect(
-        detectGlobalDegradation(
-          predictedBps: 1000,
-          recentWindows: [700, 700],
-        ),
+        detectGlobalDegradation(predictedBps: 1000, recentWindows: [700, 700]),
         isFalse,
       );
     });
@@ -450,10 +445,7 @@ void main() {
     test('刚好 40% 缺口触发', () {
       // 600 相对 1000 正好缺 40%，边界应当算「已劣化」
       expect(
-        detectGlobalDegradation(
-          predictedBps: 1000,
-          recentWindows: [600, 600],
-        ),
+        detectGlobalDegradation(predictedBps: 1000, recentWindows: [600, 600]),
         isTrue,
       );
     });

@@ -80,10 +80,9 @@ Future<RoundTrip> measureRoundTrip(
         error: 'HTTP ${response.statusCode}',
       );
     }
-    final bytes = await response.fold<int>(
-      0,
-      (sum, chunk) => sum + chunk.length,
-    ).timeout(timeout);
+    final bytes = await response
+        .fold<int>(0, (sum, chunk) => sum + chunk.length)
+        .timeout(timeout);
     stopwatch.stop();
     return RoundTrip(totalMs: stopwatch.elapsedMilliseconds, bytes: bytes);
   } catch (error) {
@@ -102,10 +101,7 @@ class RelayAssessment {
   /// 本机 → GitHub 直连的往返。
   final RoundTrip toGithubDirect;
 
-  const RelayAssessment({
-    required this.toRelay,
-    required this.toGithubDirect,
-  });
+  const RelayAssessment({required this.toRelay, required this.toGithubDirect});
 
   /// 「没有配置服务器」这一种情形。
   ///
@@ -175,6 +171,7 @@ class RelayAssessment {
 Future<RelayAssessment> assessRelay({
   Duration timeout = const Duration(seconds: 8),
   String directUrl = 'https://api.github.com/meta',
+
   /// 用户手填的服务器地址；给了就用它，没给才用编译期注入的那个。
   String? baseUrl,
 }) async {
@@ -280,6 +277,7 @@ String? normalizeRelayBaseUrl(String? value) {
 Future<Map<String, dynamic>?> fetchViaRelay(
   String path, {
   Duration timeout = const Duration(seconds: 10),
+
   /// 用户手填的服务器地址；给了就用它，没给才用编译期注入的那个。
   String? baseUrl,
 }) async {
@@ -311,6 +309,7 @@ Future<Map<String, dynamic>?> fetchViaRelay(
 Future<String?> fetchTextViaRelay(
   String path, {
   Duration timeout = const Duration(seconds: 15),
+
   /// 用户手填的服务器地址；给了就用它，没给才用编译期注入的那个。
   String? baseUrl,
 }) async {
@@ -320,8 +319,7 @@ Future<String?> fetchTextViaRelay(
     ..connectionTimeout = timeout
     ..userAgent = 'InkFetch/1.0';
   try {
-    final url =
-        '$base/gh/raw/${path.replaceFirst(RegExp(r'^/'), '')}';
+    final url = '$base/gh/raw/${path.replaceFirst(RegExp(r'^/'), '')}';
     final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
     request.headers.set('X-InkFetch-Relay', kRelayToken);
     final response = await request.close().timeout(timeout);

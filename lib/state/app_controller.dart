@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/discovery.dart';
 import '../core/downloader.dart';
 import '../core/format.dart';
 import '../core/mirrors.dart';
@@ -13,12 +15,15 @@ import '../core/platform.dart';
 import '../core/probe.dart';
 import '../core/relay.dart';
 import '../core/resume_store.dart';
+import '../core/site_parser.dart';
 import '../core/storage.dart';
 import '../core/update_check.dart';
 import '../core/url_parser.dart';
 
 class AppController extends ChangeNotifier {
-  final AppStore _store = AppStore();
+  final AppStore _store;
+
+  AppController({AppStore? store}) : _store = store ?? AppStore();
 
   /// Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
   final ResumeStore _resume = defaultResumeStore();
@@ -35,13 +40,56 @@ class AppController extends ChangeNotifier {
   /// 现在收进同一个页面用标签切换，这个字段记住当前看的是哪一段。
   int downloadSection = 0;
 
-
   String urlInput = '';
+
+  GitHubDiscovery? _discovery;
+
+  /// 测试可注入；正常运行时为空，按设置创建真实多通道服务。
+  GitHubDiscovery? discoveryOverride;
+
+  /// 测试可拦截探测入参，验证链接元数据在进入下载内核前没有丢失。
+  Future<ProbeReport> Function(ParsedUrl parsed)? probeSourcesOverride;
+
+  /// 更新包探测可单独注入；未设置时复用 [probeSourcesOverride] 或真实探测。
+  Future<ProbeReport> Function(ParsedUrl parsed)? updateProbeOverride;
+
+  /// 测试可覆盖更新包临时目录，避免依赖平台 path_provider。
+  Future<Directory> Function()? updateTemporaryDirectoryOverride;
+
+  /// Android 平台能力可在主机测试中替换；默认走 MethodChannel。
+  Future<PickedDirectory?> Function()? directoryPickerOverride;
+  Future<bool> Function(String path)? apkInstallerOverride;
+
+  GitHubDiscovery get discovery => _discovery ??=
+      discoveryOverride ??
+      GitHubDiscovery(allowProxyFallback: settings.allowGitHubApiProxy);
+
+  void _refreshDiscoveryOptions() {
+    _discovery =
+        discoveryOverride ??
+        GitHubDiscovery(allowProxyFallback: settings.allowGitHubApiProxy);
+  }
+
+  DiscoveryResult? discoveryResult;
+  RepositoryDiscovery? repositoryDetail;
+  List<GitHubRepository> recentRepositories = const [];
+  bool searching = false;
+  bool openingRepository = false;
+  bool loadingMoreRepositories = false;
+  String? discoveryError;
+  String searchQuery = '';
+  int _searchSeq = 0;
+  int _repositorySeq = 0;
+
   ParsedUrl? parsed;
   ProbeReport? report;
   String? reportUrl;
   bool probing = false;
   String probeMessage = '';
+  bool preparing = false;
+  String preparationMessage = '正在准备下载…';
+  int _preparationSeq = 0;
+  int _probeSeq = 0;
   String? probeError;
   DateTime? _probedAt;
 
@@ -81,10 +129,7 @@ class AppController extends ChangeNotifier {
     final error = relayBaseUrlError(rawUrl);
     final normalized = normalizeRelayBaseUrl(rawUrl);
     if (error != null || normalized == null) {
-      relayTestResult = RelayTestResult(
-        ok: false,
-        error: error ?? '未配置服务器',
-      );
+      relayTestResult = RelayTestResult(ok: false, error: error ?? '未配置服务器');
       _safeNotify();
       return;
     }
@@ -122,6 +167,44 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
+  String currentAppVersion = '3.1.0';
+
+  /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
+  DownloadSnapshot? updateSnapshot;
+  bool updateDownloading = false;
+  String? updateError;
+  String? updateFilePath;
+  DownloadJob? _updateJob;
+  int _updateSeq = 0;
+
+  /// 测试注入：避免更新状态流测试访问真实网络。
+  Future<UpdateCheckResult?> Function(String currentVersion)?
+  updateCheckOverride;
+  Future<DownloadResult> Function(
+    ParsedUrl parsed,
+    ProbeReport report,
+    String destPath,
+    void Function(DownloadSnapshot) onUpdate,
+  )?
+  updateRunnerOverride;
+
+  /// 测试可模拟 Android SAF 授权是否仍有效；null 表示无法核实。
+  Future<bool?> Function(String treeUri)? directoryAccessCheckOverride;
+
+  /// 测试可延迟更新目录创建，验证取消不会在 await 后继续启动下载。
+  Future<Directory> Function(String path)? updateDirectoryCreatorOverride;
+
+  /// 测试可捕获真实更新任务的构造参数，并替代网络执行。
+  DownloadJob Function({
+    required ParsedUrl parsed,
+    required ProbeReport report,
+    required String destPath,
+    required int maxConnections,
+    required bool verifySha,
+    required void Function(DownloadSnapshot) onUpdate,
+    required ResumeStore resumeStore,
+  })?
+  updateJobFactoryOverride;
 
   /// 当前应该弹出来的更新：线上比本地新，且用户没跳过这个版本。
   /// 只读计算，不是存储字段——跳过状态存在 settings 里。
@@ -137,15 +220,27 @@ class AppController extends ChangeNotifier {
   bool _copyCancelled = false;
   StreamSubscription<Map<String, dynamic>>? _nativeSub;
 
-  bool get isAndroid => NativeBridge.isAndroid;
+  /// 仅供组件测试模拟 Android；发布运行时为 null。
+  bool? platformIsAndroidOverride;
 
-  bool get busy => probing || downloading;
+  bool get isAndroid => platformIsAndroidOverride ?? NativeBridge.isAndroid;
+
+  /// Android 必须有可持久化授权的目录，才能保证下载文件可被外部应用打开。
+  bool get needsInitialFolder =>
+      isAndroid &&
+      initialized &&
+      (settings.androidTreeUri == null || settings.androidTreeUri!.isEmpty);
+
+  bool _pickingFolder = false;
+  bool get pickingFolder => _pickingFolder;
+
+  bool get busy => probing || downloading || preparing;
 
   String get destinationLabel {
     if (isAndroid) {
       final tree = settings.androidTreeName;
       if (tree != null && tree.isNotEmpty) return tree;
-      return '应用专属目录（建议选择保存文件夹）';
+      return '应用下载目录（可改为系统下载文件夹）';
     }
     return settings.downloadDir ?? '未设置';
   }
@@ -158,8 +253,17 @@ class AppController extends ChangeNotifier {
     return settings.downloadDir;
   }
 
+  bool _initializing = false;
+
   Future<void> init() async {
+    if (initialized || _initializing || _disposed) return;
+    _initializing = true;
     _listenNativeEvents();
+    unawaited(NativeBridge.loadAndroidAbi());
+    try {
+      final info = await PackageInfo.fromPlatform();
+      currentAppVersion = info.version;
+    } catch (_) {}
     try {
       final (loadedSettings, loadedHistory, loadedQueue) = await _store.load();
       settings = loadedSettings;
@@ -176,30 +280,52 @@ class AppController extends ChangeNotifier {
           _androidInternalDir = docs.path;
         }
       }
+      final recent = await _store.loadRecentRepos();
+      recentRepositories = [
+        for (final item in recent) GitHubRepository.fromJson(item),
+      ].where((r) => r.owner.isNotEmpty && r.name.isNotEmpty).toList();
     } catch (_) {}
     initialized = true;
+    _initializing = false;
     _safeNotify();
+    if (isAndroid) unawaited(_verifyAndroidDirectoryAccess());
     await refreshIncompleteTasks();
     // 首屏之后再查版本：它不影响任何本地功能，不该跟启动抢时间。
-    unawaited(Future<void>.delayed(const Duration(seconds: 2), () async {
-      if (!_disposed) await checkUpdate();
-    }));
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 2), () async {
+        if (!_disposed) await checkUpdate();
+      }),
+    );
+  }
+
+  Future<void> _verifyAndroidDirectoryAccess() async {
+    final treeUri = settings.androidTreeUri;
+    if (treeUri == null || treeUri.isEmpty) return;
+    final access = await (directoryAccessCheckOverride != null
+        ? directoryAccessCheckOverride!(treeUri)
+        : NativeBridge.hasDirectoryAccess(treeUri));
+    if (_disposed || access != false || settings.androidTreeUri != treeUri) {
+      return;
+    }
+    // 授权可能被系统或用户撤销。仅清除失效的保存位置，历史记录和已下载
+    // 文件不动；主界面会重新要求选择可写目录。
+    settings.androidTreeUri = null;
+    settings.androidTreeName = null;
+    await _store.saveSettings(settings);
+    _emitNotice('文件夹授权已失效，请重新选择下载文件夹');
   }
 
   void _listenNativeEvents() {
     if (!isAndroid) return;
-    _nativeSub = NativeBridge.nativeEvents.listen(
-      (event) {
-        if (event['type'] != 'copyProgress') return;
-        final done = (event['done'] as num?)?.toDouble() ?? 0.0;
-        final total = (event['total'] as num?)?.toDouble() ?? 0.0;
-        copyProgress = total > 0
-            ? (done / total).clamp(0.0, 1.0).toDouble()
-            : 0.0;
-        _safeNotify();
-      },
-      onError: (_) {},
-    );
+    _nativeSub = NativeBridge.nativeEvents.listen((event) {
+      if (event['type'] != 'copyProgress') return;
+      final done = (event['done'] as num?)?.toDouble() ?? 0.0;
+      final total = (event['total'] as num?)?.toDouble() ?? 0.0;
+      copyProgress = total > 0
+          ? (done / total).clamp(0.0, 1.0).toDouble()
+          : 0.0;
+      _safeNotify();
+    }, onError: (_) {});
   }
 
   void _safeNotify() {
@@ -239,6 +365,187 @@ class AppController extends ChangeNotifier {
     _safeNotify();
   }
 
+  void clearSearch() {
+    _searchSeq++;
+    _repositorySeq++;
+    searching = false;
+    openingRepository = false;
+    loadingMoreRepositories = false;
+    discoveryResult = null;
+    repositoryDetail = null;
+    discoveryError = null;
+    searchQuery = '';
+    urlInput = '';
+    _safeNotify();
+  }
+
+  void closeRepository() {
+    _repositorySeq++;
+    repositoryDetail = null;
+    discoveryError = null;
+    _safeNotify();
+  }
+
+  Future<void> _rememberRepository(GitHubRepository repository) async {
+    recentRepositories = [
+      repository,
+      ...recentRepositories.where((r) => r.fullName != repository.fullName),
+    ].take(12).toList();
+    _safeNotify();
+    await _store.saveRecentRepos([
+      for (final repo in recentRepositories) repo.toJson(),
+    ]);
+  }
+
+  /// 统一搜索入口。关键词、用户页和仓库直接进入浏览结果；具体文件进入文件卡。
+  Future<void> search([String? raw]) async {
+    final query = (raw ?? urlInput).trim();
+    if (query.isEmpty) {
+      discoveryError = '输入项目名、owner/repo 或文件链接';
+      _safeNotify();
+      return;
+    }
+    urlInput = query;
+    searchQuery = query;
+    final seq = ++_searchSeq;
+    _repositorySeq++;
+    searching = true;
+    loadingMoreRepositories = false;
+    discoveryError = null;
+    discoveryResult = null;
+    repositoryDetail = null;
+    downloadSection = 0;
+    _safeNotify();
+    try {
+      final result = await discovery.search(query);
+      if (_disposed || seq != _searchSeq) return;
+      discoveryResult = result;
+      if (result.kind == DiscoveryKind.repository &&
+          result.repositories.isNotEmpty) {
+        searching = false;
+        _safeNotify();
+        await openRepository(result.repositories.first);
+        return;
+      }
+      if (result.kind == DiscoveryKind.file && result.file != null) {
+        parsed = result.file;
+        urlInput = result.file!.normalized;
+      }
+    } catch (error) {
+      if (seq == _searchSeq) {
+        // 即使 API 全部不可用，能识别出 owner/repo 时仍提供 ZIP 与网页入口。
+        // 普通关键词可能在搜索接口失败后再次触发链接解析异常，必须吞掉它，
+        // 否则真正的网络错误会被覆盖，并形成未处理的异步异常。
+        GitHubRepository? fallback;
+        try {
+          fallback = discovery.repositoryFromQuery(query);
+        } catch (_) {
+          fallback = null;
+        }
+        if (fallback != null) {
+          discoveryResult = DiscoveryResult(
+            kind: DiscoveryKind.repository,
+            query: query,
+            repositories: [fallback],
+            warning: '仓库信息暂时无法连接；源码 ZIP、原网页和直链下载仍可尝试。',
+          );
+          searching = false;
+          _safeNotify();
+          await openRepository(fallback);
+          return;
+        }
+        discoveryError = error is DiscoveryException
+            ? error.message
+            : _friendly(error);
+      }
+    } finally {
+      if (!_disposed && seq == _searchSeq) {
+        searching = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  Future<void> loadMoreRepositories() async {
+    final current = discoveryResult;
+    if (current == null || loadingMoreRepositories || !current.hasMore) return;
+    final seq = _searchSeq;
+    loadingMoreRepositories = true;
+    _safeNotify();
+    try {
+      final next = await discovery.searchMore(current);
+      // 加载期间用户可能已发起新搜索；旧页结果不能覆盖新结果。
+      if (_disposed ||
+          seq != _searchSeq ||
+          !identical(discoveryResult, current)) {
+        return;
+      }
+      discoveryResult = next;
+    } catch (error) {
+      if (!_disposed &&
+          seq == _searchSeq &&
+          identical(discoveryResult, current)) {
+        _emitNotice('加载更多失败：${_friendly(error)}');
+      }
+    } finally {
+      if (!_disposed && seq == _searchSeq) {
+        loadingMoreRepositories = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  Future<void> openRepository(
+    GitHubRepository repository, {
+    bool refresh = false,
+  }) async {
+    final seq = ++_repositorySeq;
+    openingRepository = true;
+    discoveryError = null;
+    repositoryDetail = null;
+    _safeNotify();
+    try {
+      final detail = await discovery.openRepository(
+        repository,
+        refresh: refresh,
+      );
+      if (_disposed || seq != _repositorySeq) return;
+      repositoryDetail = detail;
+      unawaited(_rememberRepository(detail.repository));
+    } catch (error) {
+      if (seq == _repositorySeq) discoveryError = _friendly(error);
+    } finally {
+      if (!_disposed && seq == _repositorySeq) {
+        openingRepository = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  /// 从搜索结果直接下载，不强制用户先做完整镜像测速。
+  Future<void> downloadParsed(ParsedUrl target) async {
+    setResolvedUrl(target);
+    await startDownload();
+  }
+
+  Future<void> downloadUrl(String url) async {
+    try {
+      final target = parseSiteUrl(url);
+      await downloadParsed(target);
+    } catch (error) {
+      _emitNotice(_friendly(error));
+    }
+  }
+
+  Future<void> downloadArchive(GitHubRepository repository) async {
+    final owner = repository.owner;
+    final name = repository.name;
+    final branch = repository.defaultBranch.isEmpty
+        ? 'HEAD'
+        : repository.defaultBranch;
+    await downloadUrl('https://github.com/$owner/$name/archive/$branch.zip');
+  }
+
   /// 把「用户在选择面板里挑好的那一项」落成可直接下载的链接。
   ///
   /// 之后一切（探测、下载、重试、加入队列）都只认 [urlInput]，
@@ -271,6 +578,10 @@ class AppController extends ChangeNotifier {
         }
       } catch (_) {}
     }
+    final resolvedTarget = parsed?.normalized == urlInput.trim()
+        ? parsed
+        : null;
+    final probeSeq = ++_probeSeq;
     probeError = null;
     report = null;
     reportUrl = null;
@@ -280,21 +591,26 @@ class AppController extends ChangeNotifier {
     _safeNotify();
 
     try {
-      final parsedUrl = parseGitHubUrl(urlInput);
+      final parsedUrl = resolvedTarget ?? parseGitHubUrl(urlInput);
+      if (probeSeq != _probeSeq) return null;
       parsed = parsedUrl;
       _safeNotify();
-      final tested = await probeSources(
-        parsedUrl,
-        ProbeOptions(
-          maxTotalConnections: settings.maxConnections,
-          probeBytes: settings.deepProbeAll ? 1024 * 1024 : 128 * 1024,
-        ),
-        disabledMirrors: settings.disabledMirrors,
-        onProgress: (message) {
-          probeMessage = message;
-          _safeNotify();
-        },
-      );
+      final tested = probeSourcesOverride != null
+          ? await probeSourcesOverride!(parsedUrl)
+          : await probeSources(
+              parsedUrl,
+              ProbeOptions(
+                maxTotalConnections: settings.maxConnections,
+                probeBytes: settings.deepProbeAll ? 1024 * 1024 : 128 * 1024,
+              ),
+              disabledMirrors: settings.disabledMirrors,
+              onProgress: (message) {
+                if (probeSeq != _probeSeq) return;
+                probeMessage = message;
+                _safeNotify();
+              },
+            );
+      if (probeSeq != _probeSeq) return null;
       report = tested;
       reportUrl = parsedUrl.normalized;
       _probedAt = DateTime.now();
@@ -308,6 +624,7 @@ class AppController extends ChangeNotifier {
       }
       return tested;
     } catch (error) {
+      if (probeSeq != _probeSeq) return null;
       probeError = error is UrlParseException
           ? error.message
           : _friendly(error);
@@ -315,8 +632,10 @@ class AppController extends ChangeNotifier {
       if (!silent) _emitNotice(probeError!);
       return null;
     } finally {
-      probing = false;
-      _safeNotify();
+      if (probeSeq == _probeSeq) {
+        probing = false;
+        _safeNotify();
+      }
     }
   }
 
@@ -326,7 +645,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> startDownload() async {
-    if (probing) return;
+    if (preparing || probing) return;
     if (downloading) {
       // 正在下载时再次点击，把链接加入队列而不是直接丢弃。
       final trimmed = urlInput.trim();
@@ -334,28 +653,65 @@ class AppController extends ChangeNotifier {
       return;
     }
 
+    final preparationSeq = ++_preparationSeq;
+    final taskId = _newTaskId();
+    final startedAt = DateTime.now();
+    final trimmedUrl = urlInput.trim();
+    String filename = '准备下载';
+    try {
+      final preview = parsed?.normalized == trimmedUrl
+          ? parsed
+          : parseGitHubUrl(trimmedUrl);
+      filename = preview?.filename ?? '准备下载';
+    } catch (_) {
+      // 真正的错误由下面的 probe 阶段给出，这里先保证任务卡有可读名称。
+    }
+
+    // 在第一个 await 之前建立任务卡并切换视图，点击后下一帧就有反馈。
+    preparing = true;
+    preparationMessage = '正在解析链接与可用下载源…';
+    snapshot = DownloadSnapshot(
+      taskId: taskId,
+      phase: DownloadPhase.preparing,
+      filename: filename,
+      destPath: '',
+      downloaded: 0,
+      total: 0,
+      speedBps: 0,
+      etaSecs: null,
+      elapsedMs: 0,
+      sites: const [],
+      chunkMap: const [],
+      chunkSize: 0,
+      sha256: null,
+      error: null,
+      savedUri: null,
+      progress: 0,
+    );
+    tabIndex = 0;
+    downloadSection = 1;
+    _safeNotify();
+
     ProbeReport? current = report;
     if (current == null || reportUrl != parsed?.normalized) {
       current = await probe(silent: true);
+      if (preparationSeq != _preparationSeq) return;
       if (current == null) {
-        _emitNotice(probeError ?? '请先输入有效的 GitHub 链接');
+        await _failPreparation(probeError ?? '请先输入有效的下载链接');
         return;
       }
     }
     if (current.plan.totalConnections == 0 || current.plan.sites.isEmpty) {
-      _emitNotice('没有可用下载源，请稍后重试或关闭部分镜像限制');
+      await _failPreparation('没有可用下载源，请稍后重试或检查镜像设置');
       return;
     }
 
-    final taskId = _newTaskId();
-    final startedAt = DateTime.now();
-    final filename = current.parsed.filename;
-
-    downloading = true;
-    _safeNotify();
+    final resolvedFilename = current.parsed.filename;
+    filename = resolvedFilename;
+    preparationMessage = '已找到 ${current.plan.sites.length} 个下载源，正在创建任务…';
     snapshot = DownloadSnapshot(
       taskId: taskId,
-      phase: DownloadPhase.downloading,
+      phase: DownloadPhase.preparing,
       filename: filename,
       destPath: '',
       downloaded: 0,
@@ -380,28 +736,20 @@ class AppController extends ChangeNotifier {
       savedUri: null,
       progress: 0,
     );
-    // 开始下载就切到「进行中」那一段。三页合并后不再跳顶级导航，
-    // 只在同一个页面内换标签。
-    downloadSection = 1;
     _safeNotify();
 
     String destPath;
     try {
       destPath = await _prepareDestination(filename);
     } catch (error) {
-      // 不能只弹一条提示：下载状态必须切换到失败，否则界面会永远停在“下载中”。
-      downloading = false;
-      snapshot = snapshot?.copyWith(
-        phase: DownloadPhase.failed,
-        error: '无法创建下载目录：$error',
-      );
-      _emitNotice('无法创建下载目录：$error');
-      _safeNotify();
-      await refreshIncompleteTasks();
-      unawaited(_startNextQueued());
+      if (preparationSeq != _preparationSeq) return;
+      await _failPreparation('无法创建下载目录：$error');
       return;
     }
+    if (preparationSeq != _preparationSeq) return;
 
+    preparationMessage = '正在连接下载源…';
+    downloading = true;
     snapshot = snapshot?.copyWith(destPath: destPath);
     _safeNotify();
 
@@ -419,6 +767,7 @@ class AppController extends ChangeNotifier {
       },
     );
     _job = job;
+    preparing = false;
     lastFolderUri = settings.androidTreeUri;
 
     if (isAndroid) {
@@ -530,6 +879,17 @@ class AppController extends ChangeNotifier {
     unawaited(_startNextQueued());
   }
 
+  Future<void> _failPreparation(String message) async {
+    preparing = false;
+    probing = false;
+    probeMessage = '';
+    downloading = false;
+    snapshot = snapshot?.copyWith(phase: DownloadPhase.failed, error: message);
+    _emitNotice(message);
+    _safeNotify();
+    await refreshIncompleteTasks();
+  }
+
   Future<String> _prepareDestination(String filename) async {
     String root;
     if (isAndroid) {
@@ -588,7 +948,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _startNextQueued() async {
-    if (_queueRunning || downloading || probing || queuedUrls.isEmpty) return;
+    if (_queueRunning ||
+        downloading ||
+        preparing ||
+        probing ||
+        queuedUrls.isEmpty) {
+      return;
+    }
     _queueRunning = true;
     try {
       while (queuedUrls.isNotEmpty && !downloading && !_disposed) {
@@ -739,12 +1105,25 @@ class AppController extends ChangeNotifier {
   }
 
   void cancelDownload() {
+    if (preparing) {
+      _preparationSeq++;
+      _probeSeq++;
+      preparing = false;
+      probing = false;
+      probeMessage = '';
+      snapshot = snapshot?.copyWith(
+        phase: DownloadPhase.cancelled,
+        error: '已取消准备，未开始写入文件',
+      );
+      _safeNotify();
+      return;
+    }
     _job?.cancel();
     _safeNotify();
   }
 
   void clearTask() {
-    if (downloading) return;
+    if (downloading || preparing) return;
     snapshot = null;
     report = null;
     reportUrl = null;
@@ -763,21 +1142,37 @@ class AppController extends ChangeNotifier {
     await pickDownloadDirectory();
   }
 
-  Future<void> pickDownloadDirectory() async {
-    final picked = await NativeBridge.pickDirectory();
-    if (picked == null) {
-      _emitNotice('已取消选择');
-      return;
-    }
-    if (isAndroid) {
-      settings.androidTreeUri = picked.treeUri;
-      settings.androidTreeName = picked.name;
-    } else {
-      settings.downloadDir = picked.path;
-    }
-    await _store.saveSettings(settings);
-    _emitNotice('保存位置已更新');
+  Future<bool> pickDownloadDirectory({bool initial = false}) async {
+    if (_pickingFolder) return false;
+    _pickingFolder = true;
     _safeNotify();
+    try {
+      final picked = await (directoryPickerOverride != null
+          ? directoryPickerOverride!()
+          : NativeBridge.pickDirectory());
+      if (picked == null) {
+        if (!initial) _emitNotice('未选择文件夹，保存位置没有改变');
+        return false;
+      }
+      if (isAndroid) {
+        if (picked.treeUri == null || picked.treeUri!.isEmpty) {
+          _emitNotice('未能获得文件夹访问授权，请重试');
+          return false;
+        }
+        settings.androidTreeUri = picked.treeUri;
+        settings.androidTreeName = picked.name;
+        lastFolderUri = picked.treeUri;
+      } else {
+        settings.downloadDir = picked.path;
+      }
+      await _store.saveSettings(settings);
+      _emitNotice(initial ? '保存文件夹已设置，可以开始使用' : '保存位置已更新');
+      _safeNotify();
+      return true;
+    } finally {
+      _pickingFolder = false;
+      _safeNotify();
+    }
   }
 
   Future<void> resetDownloadDirectory() async {
@@ -814,6 +1209,25 @@ class AppController extends ChangeNotifier {
     settings.deepProbeAll = value;
     await _store.saveSettings(settings);
     _safeNotify();
+  }
+
+  Future<void> setGitHubApiProxy(bool value) async {
+    settings.allowGitHubApiProxy = value;
+    _refreshDiscoveryOptions();
+    await _store.saveSettings(settings);
+    _safeNotify();
+  }
+
+  Future<void> resetDownloadSettings() async {
+    settings
+      ..maxConnections = 32
+      ..deepProbeAll = false
+      ..verifySha = true
+      ..allowGitHubApiProxy = true;
+    _refreshDiscoveryOptions();
+    await _store.saveSettings(settings);
+    _safeNotify();
+    _emitNotice('下载与搜索设置已恢复默认');
   }
 
   /// 保存用户填写的中转服务器地址。
@@ -872,9 +1286,14 @@ class AppController extends ChangeNotifier {
     }
     _safeNotify();
     try {
-      final result = await checkForUpdate();
+      final result = updateCheckOverride != null
+          ? await updateCheckOverride!(currentAppVersion)
+          : await checkForUpdate(
+              currentVersion: currentAppVersion,
+              allowGitHubApiProxy: settings.allowGitHubApiProxy,
+            );
       updateResult = result;
-      if (result.ok) {
+      if (result != null) {
         settings.lastUpdateCheck = DateTime.now().toIso8601String();
         await _store.saveSettings(settings);
         if (manual) {
@@ -885,11 +1304,242 @@ class AppController extends ChangeNotifier {
           }
         }
       } else if (manual) {
-        _emitNotice('检查更新失败，请稍后再试');
+        _emitNotice('暂时无法从 GitHub 获取版本信息，请稍后再试');
       }
+    } catch (error) {
+      if (manual) _emitNotice('检查更新失败：${_friendly(error)}');
     } finally {
       checkingUpdate = false;
       _safeNotify();
+    }
+  }
+
+  UpdateAsset? get availableUpdateAsset => updateResult?.assetFor(
+    android: isAndroid,
+    androidAbi: NativeBridge.androidAbi,
+  );
+
+  /// 在应用内下载 GitHub Release 资产。这里复用探测和多源下载，
+  /// 但不写入普通历史，也不覆盖用户正在进行的下载任务。
+  Future<void> downloadUpdate() async {
+    if (updateDownloading) return;
+    final updateSeq = ++_updateSeq;
+    final result = updateResult;
+    final asset = availableUpdateAsset;
+    if (result == null || asset == null) {
+      updateError = '这个版本暂未提供当前平台的安装包，请稍后到 GitHub Releases 查看';
+      _safeNotify();
+      return;
+    }
+    if (asset.digest == null ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(asset.digest!)) {
+      // 没有可信摘要时，“计算了 SHA”并不等于“与官方值一致”。
+      // 不自动运行来源无法核验的安装包；引导用户到发布页手动下载。
+      updateError =
+          'GitHub 未提供此安装包的 SHA-256 摘要，已停止自动更新；请在发布页手动下载并核对 SHA256SUMS.txt';
+      updateSnapshot = null;
+      updateFilePath = null;
+      updateDownloading = false;
+      _safeNotify();
+      return;
+    }
+    updateError = null;
+    updateFilePath = null;
+    updateDownloading = true;
+    final taskId = 'update-${DateTime.now().millisecondsSinceEpoch}';
+    updateSnapshot = DownloadSnapshot(
+      taskId: taskId,
+      phase: DownloadPhase.preparing,
+      filename: asset.name,
+      destPath: '',
+      downloaded: 0,
+      total: asset.size,
+      speedBps: 0,
+      etaSecs: null,
+      elapsedMs: 0,
+      sites: const [],
+      chunkMap: const [],
+      chunkSize: 0,
+      sha256: null,
+      error: null,
+      savedUri: null,
+      progress: 0,
+    );
+    _safeNotify();
+
+    try {
+      final parsed = parseGitHubUrl(asset.browserDownloadUrl);
+      final updateProbe = updateProbeOverride ?? probeSourcesOverride;
+      var report = updateProbe != null
+          ? await updateProbe(parsed)
+          : await probeSources(
+              parsed,
+              ProbeOptions(
+                maxTotalConnections: settings.maxConnections,
+                probeBytes: 128 * 1024,
+              ),
+              disabledMirrors: settings.disabledMirrors,
+            );
+      if (updateSeq != _updateSeq) return;
+      if (report.plan.sites.isEmpty || report.plan.totalConnections == 0) {
+        throw const FormatException('没有可用的更新下载源');
+      }
+      if (asset.digest != null && asset.digest!.isNotEmpty) {
+        report = report.copyWith(expectedSha256: asset.digest);
+      }
+      final dir = await (updateTemporaryDirectoryOverride != null
+          ? updateTemporaryDirectoryOverride!()
+          : getTemporaryDirectory());
+      if (updateSeq != _updateSeq) return;
+      final updatesDir = Directory(
+        '${dir.path}${Platform.pathSeparator}updates',
+      );
+      final createDirectory =
+          updateDirectoryCreatorOverride ??
+          (path) => Directory(path).create(recursive: true);
+      await createDirectory(updatesDir.path);
+      if (updateSeq != _updateSeq) return;
+      final rawName = asset.name.replaceAll('\\', '/').split('/').last.trim();
+      if (rawName.isEmpty || rawName == '.' || rawName == '..') {
+        throw const FormatException('更新包文件名无效');
+      }
+      var destPath = '${updatesDir.path}${Platform.pathSeparator}$rawName';
+      if (await File(destPath).exists()) {
+        if (updateSeq != _updateSeq) return;
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        final dot = rawName.lastIndexOf('.');
+        final name = dot > 0
+            ? '${rawName.substring(0, dot)}-$stamp${rawName.substring(dot)}'
+            : '$rawName-$stamp';
+        destPath = '${updatesDir.path}${Platform.pathSeparator}$name';
+      }
+      if (updateSeq != _updateSeq) return;
+      final canonicalDir = Directory(updatesDir.path).absolute.path;
+      if (File(destPath).parent.absolute.path != canonicalDir) {
+        throw const FormatException('更新包目标路径不受信任');
+      }
+      updateSnapshot = updateSnapshot?.copyWith(
+        phase: DownloadPhase.downloading,
+        destPath: destPath,
+        total: report.totalSize ?? asset.size,
+      );
+      _safeNotify();
+
+      void onUpdate(DownloadSnapshot value) {
+        if (updateSeq != _updateSeq) return;
+        updateSnapshot = value;
+        _safeNotify();
+      }
+
+      final job = updateJobFactoryOverride != null
+          ? updateJobFactoryOverride!(
+              parsed: parsed,
+              report: report,
+              destPath: destPath,
+              maxConnections: settings.maxConnections,
+              verifySha: true,
+              resumeStore: _resume,
+              onUpdate: onUpdate,
+            )
+          : DownloadJob(
+              taskId: taskId,
+              parsed: parsed,
+              report: report,
+              destPath: destPath,
+              maxConnections: settings.maxConnections,
+              // 更新包下载后会直接启动安装器；即使用户关闭普通下载的哈希校验，
+              // 也要计算文件哈希，并在 GitHub 提供 digest 时强制比对。
+              verifySha: true,
+              resumeStore: _resume,
+              onUpdate: onUpdate,
+            );
+      if (updateSeq != _updateSeq) return;
+      _updateJob = job;
+      final DownloadResult downloaded;
+      if (updateRunnerOverride != null) {
+        downloaded = await updateRunnerOverride!(
+          parsed,
+          report,
+          destPath,
+          onUpdate,
+        );
+      } else {
+        downloaded = await job.run();
+      }
+      if (identical(_updateJob, job)) _updateJob = null;
+      if (updateSeq != _updateSeq) return;
+      if (!downloaded.success) {
+        throw FormatException(downloaded.error ?? '更新包下载失败');
+      }
+      if (!downloaded.shaVerified ||
+          downloaded.sha256?.toLowerCase() != asset.digest) {
+        // 即使下载器报告成功，也只有与 GitHub 官方 digest 明确匹配的包
+        // 才能进入“运行安装包”状态。
+        throw const FormatException('更新包 SHA-256 未通过官方摘要核验，已阻止打开安装器');
+      }
+      updateFilePath = destPath;
+      updateSnapshot = updateSnapshot?.copyWith(
+        phase: DownloadPhase.completed,
+        progress: 1,
+        downloaded: downloaded.total,
+        total: downloaded.total,
+      );
+      if (isAndroid) {
+        final install = apkInstallerOverride ?? NativeBridge.installApk;
+        final launched = await install(destPath);
+        if (!launched) {
+          updateError = '安装包已下载，但未能调起系统安装器；请从下载目录手动安装';
+        }
+      } else if (Platform.isWindows) {
+        final opened = await NativeBridge.openFile(path: destPath);
+        if (!opened) {
+          await NativeBridge.openFolder(path: destPath);
+          updateError = '安装包已下载，已为你打开所在文件夹，请手动运行';
+        }
+      }
+    } catch (error) {
+      if (updateSeq != _updateSeq) return;
+      updateError = _friendly(error);
+      updateSnapshot = updateSnapshot?.copyWith(
+        phase: DownloadPhase.failed,
+        error: updateError,
+      );
+    } finally {
+      if (updateSeq == _updateSeq) {
+        updateDownloading = false;
+        _updateJob = null;
+        _safeNotify();
+      } else {
+        // 旧任务只能清掉自己的句柄，不能清掉取消后新启动的任务。
+        final currentJob = _updateJob;
+        if (currentJob != null && currentJob.taskId == taskId) {
+          _updateJob = null;
+        }
+      }
+    }
+  }
+
+  void cancelUpdateDownload() {
+    if (!updateDownloading) return;
+    _updateSeq++;
+    _updateJob?.cancel();
+    _updateJob = null;
+    updateDownloading = false;
+    updateError = '已取消更新下载';
+    updateSnapshot = updateSnapshot?.copyWith(
+      phase: DownloadPhase.cancelled,
+      error: updateError,
+    );
+    _safeNotify();
+  }
+
+  Future<void> openDownloadedUpdate() async {
+    final path = updateFilePath;
+    if (path == null) return;
+    if (isAndroid) {
+      await NativeBridge.installApk(path: path);
+    } else {
+      await NativeBridge.openFile(path: path);
     }
   }
 
@@ -927,7 +1577,13 @@ class AppController extends ChangeNotifier {
       uri: entry.savedUri,
       path: entry.destPath,
     );
-    if (!ok) _emitNotice('无法打开文件，请确认文件仍然存在');
+    if (ok) return;
+    if (isAndroid &&
+        await NativeBridge.openFolder(treeUri: entry.folderUri, path: null)) {
+      _emitNotice('没有可打开此文件的应用，已打开所在文件夹');
+    } else {
+      _emitNotice('无法打开文件，请确认文件仍然存在');
+    }
   }
 
   Future<void> openHistoryFolder(HistoryEntry entry) async {
@@ -945,7 +1601,13 @@ class AppController extends ChangeNotifier {
       uri: current.savedUri,
       path: current.destPath,
     );
-    if (!ok) _emitNotice('无法打开文件');
+    if (ok) return;
+    if (isAndroid &&
+        await NativeBridge.openFolder(treeUri: lastFolderUri, path: null)) {
+      _emitNotice('没有可打开此文件的应用，已打开所在文件夹');
+    } else {
+      _emitNotice('无法打开文件，请确认文件仍然存在');
+    }
   }
 
   Future<void> openCurrentFolder() async {

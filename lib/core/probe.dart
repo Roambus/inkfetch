@@ -373,6 +373,7 @@ Future<ProbeReport> probeSources(
   ProbeOptions options, {
   List<String> disabledMirrors = const [],
   void Function(String message)? onProgress,
+
   /// 额外的下载源（例如「同域名的不同 IP」）。
   ///
   /// 由调用方在外面准备好再传进来，而不是在这里自己去解析、测速：
@@ -392,12 +393,12 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/2.0.0'
+    ..userAgent = 'InkFetch/3.1.0'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
 
-  const curatedLimit = 16;
-  const maxProbed = 48;
-  const enoughRangeSources = 4;
+  const curatedLimit = 12;
+  const maxProbed = 36;
+  const enoughRangeSources = 3;
 
   // 某些链接形态根本不可能有 Range 源，扫满 48 个是白费时间。
   //
@@ -436,9 +437,7 @@ Future<ProbeReport> probeSources(
       final batch = tiers[tier].take(remaining).toList();
       if (batch.isEmpty) continue;
       probed += batch.length;
-      onProgress?.call(
-        '正在测试镜像（第 ${tier + 1} 层，共 ${batch.length} 个）…',
-      );
+      onProgress?.call('正在测试镜像（第 ${tier + 1} 层，共 ${batch.length} 个）…');
       sources.addAll(
         await _probeBatch(
           batch,
@@ -453,10 +452,19 @@ Future<ProbeReport> probeSources(
           .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
           .length;
       if (healthy >= enough) break;
+      // 同一批中已有两个健康源即可开始，不必等所有候选都返回。
+      // 剩余镜像只在首轮源不足时由后续层级补充。
+      if (tier == 0 && healthy >= 2 && sources.length >= 4) break;
     }
 
     onProgress?.call('正在校验各镜像文件一致性…');
-    final expectedSha = await digestFuture;
+    // Release 官方 digest 只用于下载后的额外校验，不能阻塞首个分片。
+    // 给它一个很短的宽限；未及时返回时交由下载流程结束后无法补充也不影响
+    // 已有的资产内置 sha256（解析阶段已写入 ParsedUrl）。
+    final expectedSha = await digestFuture.timeout(
+      const Duration(milliseconds: 650),
+      onTimeout: () => null,
+    );
 
     final baseline = _chooseBaseline(sources);
     if (baseline != null) {
@@ -498,7 +506,8 @@ Future<ProbeReport> probeSources(
         if (source.status == ProbeStatus.failed) continue;
         // 有基准哈希就核对，没有就保留（无基准时无法判断真假）
         if (baselineHash != null) {
-          final sizeOk = source.totalSize == null ||
+          final sizeOk =
+              source.totalSize == null ||
               baseline?.totalSize == null ||
               source.totalSize == baseline!.totalSize;
           if (source.firstHash != baselineHash || !sizeOk) {
@@ -545,7 +554,7 @@ Future<ProbeReport> probeSources(
       totalSize: totalSize,
       baselineHash: baseline?.firstHash,
       plan: plan,
-      expectedSha256: expectedSha,
+      expectedSha256: expectedSha ?? parsed.expectedSha256?.toLowerCase(),
       probedMs: started.elapsed.inMilliseconds,
     );
   } finally {

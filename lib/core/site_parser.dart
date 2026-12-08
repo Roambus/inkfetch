@@ -262,7 +262,8 @@ class GitHubSiteAdapter extends SiteAdapter {
       // 占位文件名：用户页没有单一文件，真正下载时以选中的仓库 / 资产为准。
       filename: '$owner.json',
       note: '这是 $owner 的 GitHub 主页，本身不可直接下载',
-      choiceReason: '这是用户 / 组织主页。需要先列出该账号的仓库，'
+      choiceReason:
+          '这是用户 / 组织主页。需要先列出该账号的仓库，'
           '再从某个仓库里选择要下载的内容。',
     );
   }
@@ -469,7 +470,8 @@ class GitHubSiteAdapter extends SiteAdapter {
           archiveFormat: 'zip',
           note: '仓库链接已自动转为 HEAD ZIP 压缩包',
           choice: _repoChoices(owner, repo),
-          choiceReason: '这是一个仓库。可以下载仓库快照，'
+          choiceReason:
+              '这是一个仓库。可以下载仓库快照，'
               '也可以从最新 Release 里挑一个文件。',
         );
     }
@@ -628,9 +630,7 @@ class HuggingFaceSiteAdapter extends SiteAdapter {
           gitRef: revision,
           path: path,
           filename: sanitizeFilename(rest.last, 'download.bin'),
-          note: isBlob
-              ? '已将网页文件链接转换为 resolve 直链'
-              : 'Hugging Face 文件直链',
+          note: isBlob ? '已将网页文件链接转换为 resolve 直链' : 'Hugging Face 文件直链',
         );
 
       case 'tree':
@@ -690,14 +690,18 @@ class HuggingFaceSiteAdapter extends SiteAdapter {
       // 注意：这里**没有** choice——文件树要联网拿，解析层不联网。
       // UI 看到 requiresSelectionBeforeDownload 后调用
       // huggingface.dart 的 fetchHfChoices 拉候选。
-      choiceReason: '这是一个 ${type.label}仓库。'
+      choiceReason:
+          '这是一个 ${type.label}仓库。'
           '需要先拉取文件树，再从中选择要下载的文件。',
     );
   }
 }
 
 /// 所有内置适配器。顺序即优先级（先匹配先得）。
-const List<SiteAdapter> siteAdapters = [GitHubSiteAdapter(), HuggingFaceSiteAdapter()];
+const List<SiteAdapter> siteAdapters = [
+  GitHubSiteAdapter(),
+  HuggingFaceSiteAdapter(),
+];
 
 /// 找到能处理该链接的适配器；没有则返回 null。
 SiteAdapter? adapterFor(Uri uri) {

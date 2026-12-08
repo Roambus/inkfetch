@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -49,9 +50,11 @@ class GithubAccelVpnService : VpnService() {
         private const val NOTIFICATION_ID = 4311
         // tun 内部地址：只用于接管 DNS，不承载任何实际流量。
         private const val VPN_ADDRESS = "10.111.222.1"
+        private const val VPN_DNS_ADDRESS = "10.111.222.2"
         private const val VPN_MTU = 1500
         // 连续这么多次转发失败就自动关闭加速，避免用户彻底断网。
-        private const val MAX_CONSECUTIVE_FAILURES = 40
+        private const val MAX_CONSECUTIVE_FAILURES = 80
+        private const val DNS_UPSTREAM_TIMEOUT_MS = 1800
         // DNS 记录类型
         private const val DNS_TYPE_A = 1
         private const val DNS_TYPE_AAAA = 28
@@ -79,7 +82,10 @@ class GithubAccelVpnService : VpnService() {
     ///
     /// 必须并发：浏览器会同时发起几十条查询（每个域名还分 A / AAAA），
     /// 串行处理时一条慢查询就把整条队列堵死，表现就是浏览器打不开网页。
-    private val ioScope = Executors.newFixedThreadPool(12)
+    private val ioScope = Executors.newFixedThreadPool(24)
+    private val upstreamScope = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "inkfetch-dns-upstream").apply { isDaemon = true }
+    }
 
     /// 写 tun 需要加锁：多条线程并发写同一个 fd 会撕裂报文。
     private val writeLock = Any()
@@ -105,12 +111,27 @@ class GithubAccelVpnService : VpnService() {
      */
     private val upstreams: List<String>
         get() {
-            val list = mutableListOf<String>()
-            if (upstream.isNotBlank()) list.add(upstream)
-            for (candidate in listOf("223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8")) {
-                if (candidate != upstream) list.add(candidate)
+            val list = linkedSetOf<String>()
+            // 当前 Wi-Fi/移动网络的 DNS 通常最快，也最符合用户的网络环境。
+            // VPN 建立后 activeNetwork 仍是底层网络（本应用自身被排除），
+            // 因此这里读到的不是 10.111.222.1。
+            try {
+                val cm = getSystemService(ConnectivityManager::class.java)
+                val network = cm?.activeNetwork
+                val link = if (network != null) cm.getLinkProperties(network) else null
+                link?.dnsServers?.forEach { address ->
+                    val host = address.hostAddress?.substringBefore('%')
+                    if (host != null && address is java.net.Inet4Address &&
+                        host != VPN_ADDRESS && host != VPN_DNS_ADDRESS &&
+                        !address.isLoopbackAddress
+                    ) list.add(host)
+                }
+            } catch (_: Exception) {
             }
-            return list
+            if (upstream.isNotBlank()) list.add(upstream)
+            list.addAll(listOf("223.5.5.5", "119.29.29.29"))
+            // 最多同时向三个不同上游发问；海外 DNS 只作为最后兜底。
+            return list.take(3)
         }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -155,8 +176,12 @@ class GithubAccelVpnService : VpnService() {
         val builder = Builder()
             .setSession("墨取 GitHub 加速")
             .addAddress(VPN_ADDRESS, 32)
+            // DNS 地址与 tun 地址分开，并只为它添加明确路由。若省略路由，
+            // 部分 Android 版本会把默认路由也指向 VPN；若 DNS 与接口地址
+            // 相同，另一些版本会把包当成本地地址而不送入 tun。
+            .addRoute(VPN_DNS_ADDRESS, 32)
             .setMtu(VPN_MTU)
-            .addDnsServer(VPN_ADDRESS)
+            .addDnsServer(VPN_DNS_ADDRESS)
             // 阻塞模式：非阻塞下读不到数据会立刻返回，循环空转烧 CPU，
             // 设备变慢也表现为"上不了网"。
             .setBlocking(true)
@@ -267,7 +292,14 @@ class GithubAccelVpnService : VpnService() {
         val cacheKey = "$name|$queryType"
         val cached = dnsCache[cacheKey]
         if (cached != null && System.currentTimeMillis() - cached.at < DNS_CACHE_TTL_MS) {
-            val response = buildUdpResponse(packet, headerLength, udpOffset, cached.body)
+            // 缓存的是上游应答，其中事务 ID 属于第一次查询。每个新查询
+            // 都必须使用自己的 ID，否则系统解析器会丢弃这条“答非所问”。
+            val answer = cached.body.copyOf()
+            if (answer.size >= 2) {
+                answer[0] = query[0]
+                answer[1] = query[1]
+            }
+            val response = buildUdpResponse(packet, headerLength, udpOffset, answer)
             try {
                 output.write(response)
                 return
@@ -284,14 +316,23 @@ class GithubAccelVpnService : VpnService() {
         val request = packet.copyOfRange(0, length)
         ioScope.execute {
             try {
-                val answer = resolveLocally(name, query, queryType)
-                    ?: forwardUpstream(query)
+                val local = resolveLocally(name, query, queryType)
+                val answer = local ?: forwardUpstream(query)
                 if (answer == null) {
                     onForwardFailed()
+                    // 不能静默丢包：浏览器会一直等到自己的 DNS 超时。
+                    // SERVFAIL 让系统立刻尝试其它网络/DNS 或显示明确错误。
+                    val failure = buildServfailAnswer(query)
+                    val failureResponse = buildUdpResponse(
+                        request, headerLength, udpOffset, failure
+                    )
+                    synchronized(writeLock) { output.write(failureResponse) }
                     return@execute
                 }
                 onForwardSucceeded()
-                if (cached == null) {
+                if (local == null &&
+                    (cached == null ||
+                        System.currentTimeMillis() - cached.at >= DNS_CACHE_TTL_MS)) {
                     dnsCache[cacheKey] = CachedDns(answer, System.currentTimeMillis())
                 }
                 val response = buildUdpResponse(request, headerLength, udpOffset, answer)
@@ -398,25 +439,35 @@ class GithubAccelVpnService : VpnService() {
      * 所以不会互相阻塞。
      */
     private fun forwardUpstream(query: ByteArray): ByteArray? {
-        for (server in upstreams) {
-            val answer = tryForward(query, server)
-            if (answer != null) return answer
+        val servers = upstreams
+        if (servers.isEmpty()) return null
+        val completion = java.util.concurrent.CompletableFuture<ByteArray?>()
+        val remaining = java.util.concurrent.atomic.AtomicInteger(servers.size)
+        for (server in servers) {
+            upstreamScope.execute {
+                val answer = tryForward(query, server)
+                if (answer != null) {
+                    completion.complete(answer)
+                } else if (remaining.decrementAndGet() == 0) {
+                    completion.complete(null)
+                }
+            }
         }
-        return null
+        return try {
+            completion.get(DNS_UPSTREAM_TIMEOUT_MS + 400L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun tryForward(query: ByteArray, server: String): ByteArray? {
         return try {
-            // 每个上游用独立的短超时。1.5 秒足够一个正常的 UDP 往返，
-            // 又不至于让用户等太久；失败立刻换下一个。
             DatagramSocket().use { socket ->
-                // 把自己这个 socket 绑到真实网络：不加保护的话，
-                // 转发的查询可能被本 VPN 再次捕获，形成自己问自己，
-                // 永远没有回包。这是 VpnService 的标准做法。
+                // 必须绕过本 VPN，否则上游查询会重新进入 tun 形成回环。
                 if (!protect(socket)) {
                     return null
                 }
-                socket.soTimeout = 1500
+                socket.soTimeout = DNS_UPSTREAM_TIMEOUT_MS
                 val target = InetAddress.getByName(server)
                 socket.send(
                     DatagramPacket(query, query.size, InetSocketAddress(target, 53))
@@ -425,11 +476,13 @@ class GithubAccelVpnService : VpnService() {
                 val response = DatagramPacket(buffer, buffer.size)
                 socket.receive(response)
                 // 校验回包的事务 ID 与查询一致，避免串包。
-                if (response.length >= 2 &&
+                if (response.length < 12 ||
                     (buffer[0] != query[0] || buffer[1] != query[1])
                 ) {
                     return null
                 }
+                // 只接受 QR=1 的标准响应，避免把迟到的无关包当作答案。
+                if ((buffer[2].toInt() and 0x80) == 0) return null
                 buffer.copyOfRange(0, response.length)
             }
         } catch (e: Exception) {
@@ -492,6 +545,13 @@ class GithubAccelVpnService : VpnService() {
         return out.toByteArray()
     }
 
+    private fun buildServfailAnswer(query: ByteArray): ByteArray {
+        val answer = buildEmptyAnswer(query)
+        // QR=1, RD=1, RA=1, RCODE=SERVFAIL(2)。
+        answer[3] = 0x82.toByte()
+        return answer
+    }
+
     /** 构造一条 A 记录应答。 */
     private fun buildDnsAnswer(query: ByteArray, address: ByteArray): ByteArray {
         // 找到查询末尾（域名 + QTYPE + QCLASS）。
@@ -545,10 +605,13 @@ class GithubAccelVpnService : VpnService() {
         val destPort = request.copyOfRange(udpOffset + 2, udpOffset + 4)
 
         val udpLength = 8 + payload.size
-        val totalLength = 20 + udpLength
+        // 保留请求的 IP 头长度；正常查询通常是 20，但带 IP 选项时不能丢。
+        val replyHeaderLength = headerLength.coerceAtLeast(20)
+        val totalLength = replyHeaderLength + udpLength
         val packet = ByteArray(totalLength)
 
-        packet[0] = 0x45
+        System.arraycopy(request, 0, packet, 0, replyHeaderLength)
+        packet[0] = ((4 shl 4) or (replyHeaderLength / 4)).toByte()
         packet[1] = 0x00
         packet[2] = ((totalLength shr 8) and 0xFF).toByte()
         packet[3] = (totalLength and 0xFF).toByte()
@@ -560,17 +623,18 @@ class GithubAccelVpnService : VpnService() {
         // 源/目的地址互换
         System.arraycopy(destIp, 0, packet, 12, 4)
         System.arraycopy(sourceIp, 0, packet, 16, 4)
-        val ipChecksum = checksum(packet, 0, 20)
+        val ipChecksum = checksum(packet, 0, replyHeaderLength)
         packet[10] = ((ipChecksum shr 8) and 0xFF).toByte()
         packet[11] = (ipChecksum and 0xFF).toByte()
 
-        // UDP 头：端口互换
-        System.arraycopy(destPort, 0, packet, 20, 2)
-        System.arraycopy(sourcePort, 0, packet, 22, 2)
-        packet[24] = ((udpLength shr 8) and 0xFF).toByte()
-        packet[25] = (udpLength and 0xFF).toByte()
-        packet[26] = 0x00; packet[27] = 0x00 // 不校验，0 表示无校验
-        System.arraycopy(payload, 0, packet, 28, payload.size)
+        // UDP 头：端口互换。偏移必须跟随 IP 头长度。
+        System.arraycopy(destPort, 0, packet, replyHeaderLength, 2)
+        System.arraycopy(sourcePort, 0, packet, replyHeaderLength + 2, 2)
+        packet[replyHeaderLength + 4] = ((udpLength shr 8) and 0xFF).toByte()
+        packet[replyHeaderLength + 5] = (udpLength and 0xFF).toByte()
+        packet[replyHeaderLength + 6] = 0x00
+        packet[replyHeaderLength + 7] = 0x00 // IPv4 UDP 校验可选
+        System.arraycopy(payload, 0, packet, replyHeaderLength + 8, payload.size)
         return packet
     }
 
@@ -628,6 +692,7 @@ class GithubAccelVpnService : VpnService() {
         // 下次开启时又建一批，反复几次会耗光资源。
         try {
             ioScope.shutdownNow()
+            upstreamScope.shutdownNow()
         } catch (_: Exception) {
         }
         setState(false, "加速已停止")

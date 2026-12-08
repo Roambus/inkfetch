@@ -453,8 +453,7 @@ Future<GitHubUserRepos> fetchUserRepos({
     client: client,
   );
   final origin = apiOrigin == kGitHubApiOrigin ? '' : apiOrigin;
-  final path =
-      '/users/$owner/repos?per_page=$perPage&sort=pushed&type=owner';
+  final path = '/users/$owner/repos?per_page=$perPage&sort=pushed&type=owner';
   final url = origin.isEmpty ? path : '$origin$path';
 
   final response = await gitHubApiGet(url, options: options);
@@ -466,10 +465,7 @@ Future<GitHubUserRepos> fetchUserRepos({
   }
   if (response.statusCode == HttpStatus.forbidden ||
       response.statusCode == 429) {
-    return GitHubUserRepos(
-      owner: owner,
-      error: 'GitHub API 调用次数已用完，请稍后再试',
-    );
+    return GitHubUserRepos(owner: owner, error: 'GitHub API 调用次数已用完，请稍后再试');
   }
   if (!response.ok) {
     return GitHubUserRepos(

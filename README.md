@@ -18,13 +18,18 @@
 - **动态配权**：按实测速度重新分配连接，被限流的源不会永久作废
 - **断点续传**：状态记在注册表（Windows）或 sidecar 文件（其他平台），取消或退出后可继续
 - **SHA-256 校验**：完成后计算哈希；Release 资产与 GitHub 官方 digest 比对，Hugging Face 的 LFS 文件用 `lfs.oid` 直接核对
-- **仓库识别**：粘贴仓库链接会列出「仓库快照 + 最新 Release 资产」，先选再下
+- **统一搜索式发现**：项目名按 star 搜索；用户/组织页列出公开仓库与简介；仓库页集中显示中文优先 README、源码 ZIP、最新稳定版和预览版资产
+- **弱网元数据**：GitHub API 直连与公共转发并发竞速，成功结果短期缓存；API 不可用时仍保留仓库 ZIP、原网页和可识别的文件直链
+- **直接下载**：搜索结果中的文件点击即创建下载任务，不必先运行完整镜像测速；特殊仓库/HF 文件树仍可继续选择
 - **镜像识别**：粘贴已收录镜像站的链接会自动剥离前缀（支持多层）还原成原始链接
 - **Hugging Face**：支持单个模型文件与整个仓库的文件列表；LFS 大文件经 CDN 重定向后仍可 Range 分片
 - **命令行**：`--url` / `--probe` / `--list` / `--list-mirrors` / `--version`，`--json` 输出便于脚本与 AI 调用
 - **下载队列与重启恢复**：队列持久化，启动时可一键继续未完成任务
 - **实时可视化**：分片热力图、实时速度 / 剩余时间、每个源的线程与流量统计
-- **无存储权限**：手机 / 平板首次启动引导选择保存文件夹，不需要申请存储权限
+- **无需全部存储权限**：Android 首次启动选择并授权一个文件夹，之后下载到该目录，也可在设置中更改；持久化授权便于外部应用打开文件
+- **Markdown 阅读**：README 按标题、列表、代码、表格、引用和图片排版，相对链接可直接打开
+- **即时下载反馈**：点击下载立即进入准备任务，显示解析、探测和连接阶段，可取消或重试
+- **应用内更新**：只与本仓库 GitHub 最新 Release 比较，更新包在应用内加速下载，完成后调起安装
 
 ## 命令行
 
@@ -46,7 +51,7 @@ InkFetch.exe --version
 | 方式 | 平台 | 需要什么 |
 | --- | --- | --- |
 | hosts 写入 | Windows | 一次 UAC 授权 |
-| DNS 分流 VPN | Android | 系统的 VPN 授权（标注为实验性） |
+| DNS 分流 VPN | Android | 系统的 VPN 授权；仅路由虚拟 DNS，不代理正文流量 |
 
 「加速服务器」是中转用的，**应用不预置任何地址**，要在设置里自己填。
 不填就只是没有这条路径，其它功能照常。
@@ -55,17 +60,17 @@ InkFetch.exe --version
 
 在 [Releases](https://github.com/Roambus/inkfetch/releases) 获取最新版本。
 
-应用启动后会自动检查有没有新版本，弹窗里可以直接去下载，也可以跳过这个版本。
-更新源优先用编译期注入的站点（`INKFETCH_SITE_URL`），未注入时回退到 GitHub Release。
+应用启动后会通过 GitHub Releases 检查新版本。弹窗中可直接使用应用内多源下载，
+完成后 Windows 打开安装包、Android 调起系统安装器；也可以跳过这个版本。
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-windows-x64.exe` | Windows 单文件版，双击即用，不安装、不解压到固定位置 |
-| `InkFetch-windows-x64.zip` | Windows 便携版，解压即用，无需安装 |
+| `InkFetch-3.1.0-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.1.0-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.1.0-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.1.0-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.1.0-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.1.0-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 
@@ -77,7 +82,8 @@ InkFetch.exe --version
 运行时的落盘范围只有用户自己要下载的文件：
 
 - 引擎 DLL 与 `data/` 解到 `%TEMP%\InkFetch-<pid>-<计数>`（启动前先清理陈旧目录），
-  程序退出后由同程序的 `--gc` 子进程删除，正常退出、崩溃、任务管理器强杀都会清理。
+  程序退出后由同程序的 `--gc` 子进程删除；清理器持有原进程句柄并等待其真正退出，
+  不会在应用仍运行时删除资源。正常退出和崩溃后会清理，强杀后的残留由下次启动清理。
 - 设置、下载记录、队列、断点续传状态存在注册表 `HKCU\Software\InkFetch\Store`，
   不再写 `%APPDATA%\...\shared_preferences.json`。
 - 断点续传状态不再以下载目录里的 `xxx.octopart` 文件形式存在，因此下载文件夹里
@@ -86,7 +92,7 @@ InkFetch.exe --version
 
 ## 构建
 
-需要 Flutter 3.47.0 或更高版本。
+需要 Flutter 3.47.0 或更高版本；当前发布使用 Flutter 3.47 / Dart 3.13 验证。
 
 ### Android
 
@@ -114,14 +120,14 @@ keyPassword=******
 安装 Visual Studio 2022（Desktop development with C++）后：
 
 ```powershell
-# 便携目录 + ZIP
+# 安装版 + 单文件便携 EXE
 powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
 
 # 单文件 EXE（含冒烟验证）
 powershell -ExecutionPolicy Bypass -File scripts\build_single_exe.ps1
 ```
 
-目录版产物位于 `build\windows\x64\runner\Release\`，脚本会打包成 `dist\InkFetch-windows-x64.zip`。
+目录版产物位于 `build\windows\x64\runner\Release\`，供 Inno Setup 和单文件壳使用；发布便携版只分发 `dist\InkFetch-<版本>-windows-x64.exe`。
 
 单文件版产物是 `dist\InkFetch-<版本>-windows-x64.exe`。打包不需要额外工具：
 runner 二进制自己带 `--pack` 参数即可当打包器用（`InkFetch.exe --pack --release <Release 目录> --out <输出 exe>`）。
@@ -145,16 +151,18 @@ flutter build linux --release
 
 1. `check`：`flutter analyze` + `flutter test`
 2. `android`：构建通用与三种 ABI 的 APK（配置了签名 secrets 时使用正式签名）
-3. `windows`：构建 Windows release，打包便携 ZIP 与单文件 EXE（含冒烟验证）
-4. `release`：推送 `v*` 标签时自动创建 Release、上传产物并生成 `SHA256SUMS.txt`
+3. `windows`：构建 Windows release、便携 ZIP 与单文件 EXE
+4. `release`：仅在仓库变量 `ENABLE_CI_RELEASE=true` 且推送 `v*` 标签时发布
 
 可选签名 secrets：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 
-发布新版本：
+正式发布默认使用维护者本地构建的同签名 APK、Windows 安装版与单文件版，再上传到
+GitHub Release；未配置签名 secrets 时，请勿开启 CI 自动发布，以免 debug 签名包覆盖
+正式包。推送标签仍会执行检查与构建：
 
 ```bash
-git tag v2.1.0
-git push origin v2.1.0
+git tag v3.1.0
+git push origin v3.1.0
 ```
 
 ## 测试
@@ -166,12 +174,6 @@ flutter test
 
 覆盖 URL 解析、镜像候选生成、连接调度、本地 HTTP Range 分片下载、SHA-256 校验与界面布局。
 
-golden 截图基线依赖具体字体环境，默认跳过；需要时运行：
-
-```bash
-INKFETCH_GOLDEN=1 flutter test test/golden_ui_test.dart
-```
-
 ## 代码结构
 
 ```
@@ -181,7 +183,8 @@ lib/
 │   ├── probe.dart        # 分层探测、首段哈希校验
 │   ├── scheduler.dart    # 按速度加权分配连接
 │   ├── downloader.dart   # 分片下载、断点续传、SHA-256
-│   ├── url_parser.dart   # GitHub 链接解析与文件名净化
+│   ├── discovery.dart    # 统一搜索、仓库 README/Release、缓存与网页兜底
+│   ├── site_parser.dart  # GitHub / HF / 通用链接解析与文件名净化
 │   ├── platform.dart     # 原生通道（SAF / 前台服务 / 文件夹复制）
 │   ├── kv_store.dart     # 键值存储（Windows 注册表 / 其他平台 prefs）
 │   ├── resume_store.dart # 断点续传状态（Windows 注册表 / 其他平台 .octopart）

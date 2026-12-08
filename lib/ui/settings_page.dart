@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../core/app_info.dart';
 import '../core/format.dart';
 import '../core/mirrors.dart';
 import '../core/models.dart';
 import '../core/relay.dart';
-import '../core/update_check.dart';
 import '../state/app_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -28,11 +28,42 @@ class SettingsPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const PageHead(title: '设置', subtitle: '按自己的网络与习惯微调。'),
+              PageHead(
+                title: '设置',
+                subtitle: '保存、下载和网络选项都在这里，修改后立即生效。',
+                trailing: TextButton.icon(
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('恢复下载默认设置？'),
+                        content: const Text(
+                          '连接数、探测精度、完整性校验和 API 备用通道将恢复默认；保存目录、主题和中转地址不受影响。',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('取消'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('恢复'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true) await c.resetDownloadSettings();
+                  },
+                  icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                  label: const Text('恢复默认'),
+                ),
+              ),
               const SizedBox(height: 22),
               _buildDestination(context),
               const SizedBox(height: 12),
               _buildPerformance(context),
+              const SizedBox(height: 12),
+              _buildDiscovery(context),
               const SizedBox(height: 12),
               _buildRelay(context),
               const SizedBox(height: 12),
@@ -136,10 +167,7 @@ class SettingsPage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SectionHeader(
-            title: '下载性能',
-            subtitle: '线程会在多个镜像之间按实测速度加权分配',
-          ),
+          const SectionHeader(title: '下载性能', subtitle: '线程会在多个镜像之间按实测速度加权分配'),
           const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -174,7 +202,11 @@ class SettingsPage extends StatelessWidget {
           Text(
             '连接越多越容易跑满带宽，也会消耗更多镜像配额。默认 32 线程，'
             '网络较差时适当降低。',
-            style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.55),
+            style: TextStyle(
+              fontSize: 11.5,
+              color: palette.muted,
+              height: 1.55,
+            ),
           ),
           const SizedBox(height: 14),
           Divider(color: palette.border),
@@ -182,7 +214,8 @@ class SettingsPage extends StatelessWidget {
             title: 'SHA-256 完整性校验',
             // 通用直链要单独说明：它没有官方 digest 可对，只能算出来给用户看。
             // 不写这句的话，用户看到「校验开着」会以为连通用链接也有官方背书。
-            subtitle: '完成后计算哈希；Release 会与 GitHub 官方 digest 比对，'
+            subtitle:
+                '完成后计算哈希；Release 会与 GitHub 官方 digest 比对，'
                 '通用直链只能算出哈希供自行核对',
             value: c.settings.verifySha,
             onChanged: c.setVerifySha,
@@ -190,7 +223,8 @@ class SettingsPage extends StatelessWidget {
           Divider(color: palette.border),
           _SwitchRow(
             title: '高精度测速',
-            subtitle: '每个源读取 1MB 样本，排序更准但更耗流量；'
+            subtitle:
+                '每个源读取 1MB 样本，排序更准但更耗流量；'
                 '开启后可用分片源不足时才扩展到长尾与实验源',
             value: c.settings.deepProbeAll,
             onChanged: c.setDeepProbe,
@@ -238,12 +272,20 @@ class SettingsPage extends StatelessWidget {
             Text(
               '需要一台自己的服务器：把 PAC 与探针文件放上去，'
               '地址填在这里。留空就是不用中转。',
-              style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.muted,
+                height: 1.6,
+              ),
             )
           else if (normalized == null)
             Text(
               '这个地址还不能用：${relayBaseUrlError(saved) ?? '格式不对'}',
-              style: TextStyle(fontSize: 11.5, color: palette.danger, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.danger,
+                height: 1.6,
+              ),
             )
           else
             Row(
@@ -282,7 +324,40 @@ class SettingsPage extends StatelessWidget {
     );
   }
 
-  Widget _buildAppearance(BuildContext context) {    return AppCard(
+  Widget _buildDiscovery(BuildContext context) {
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(
+            title: '搜索与仓库信息',
+            subtitle: '项目名、用户仓库、README 和 Release 列表的获取方式',
+          ),
+          _SwitchRow(
+            title: 'GitHub API 备用通道',
+            subtitle: '直连受限时并发尝试公共元数据转发；只发送公开仓库查询，不发送文件内容。关闭后仅使用直连与本地缓存。',
+            value: c.settings.allowGitHubApiProxy,
+            onChanged: c.setGitHubApiProxy,
+          ),
+          Divider(color: AppPalette.of(context).border),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              '成功获取的仓库信息会缓存 30 分钟至 6 小时。断网时可查看缓存；即使 Release 列表失败，源码 ZIP 和 GitHub 原网页入口仍会保留。',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.6,
+                color: AppPalette.of(context).muted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppearance(BuildContext context) {
+    return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -378,29 +453,21 @@ class SettingsPage extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               OutlinedButton.icon(
-                onPressed: openHomepage,
-                icon: const Icon(Icons.public_rounded, size: 15),
-                label: const Text('打开官网'),
+                onPressed: () => openExternalLink(context, AppInfo.issuesUrl),
+                icon: const Icon(Icons.help_outline_rounded, size: 17),
+                label: const Text('问题反馈'),
               ),
               OutlinedButton.icon(
-                onPressed: () => openReleasePage(),
-                icon: const Icon(Icons.code_rounded, size: 15),
+                onPressed: () => openExternalLink(context, AppInfo.htmlUrl),
+                icon: const Icon(Icons.code_rounded, size: 17),
                 label: const Text('GitHub 仓库'),
               ),
             ],
           ),
           const SizedBox(height: 10),
-          // 官网地址由编译期注入，未注入时为 null。没有就不显示这一行，
-          // 而不是显示一个空字符串或写死的地址。
-          if (kHomepageUrl != null)
-            Text(
-              kHomepageUrl!,
-              style: TextStyle(
-                fontFamily: kMono,
-                fontFamilyFallback: kMonoFallback,
-                fontSize: 10.5,
-                color: palette.faint,
-            ),
+          Text(
+            AppInfo.htmlUrl,
+            style: dataStyle(size: 10.5, color: palette.faint),
           ),
           const SizedBox(height: 16),
           Text(
@@ -445,9 +512,6 @@ class SettingsPage extends StatelessWidget {
     } else if (result == null) {
       status = checkedAt == null ? '尚未检查' : '未检查到新版本';
       statusColor = palette.muted;
-    } else if (!result.ok) {
-      status = '检查失败';
-      statusColor = palette.muted;
     } else if (result.hasUpdate) {
       status = skipped == result.latest
           ? '有新版本 ${result.latest}，已跳过'
@@ -468,9 +532,9 @@ class SettingsPage extends StatelessWidget {
               Row(
                 children: [
                   StatusDot(color: statusColor, label: status),
-                  if (result != null && result.ok && result.source.isNotEmpty) ...[
+                  if (result != null) ...[
                     const SizedBox(width: 8),
-                    QuietTag(text: '来源 ${result.source}'),
+                    const QuietTag(text: 'GitHub Releases'),
                   ],
                 ],
               ),
@@ -503,10 +567,7 @@ class SettingsPage extends StatelessWidget {
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: const Text(
-                  '恢复更新提示',
-                  style: TextStyle(fontSize: 11),
-                ),
+                child: const Text('恢复更新提示', style: TextStyle(fontSize: 11)),
               ),
             ],
           ],
@@ -568,17 +629,23 @@ class _ThemeChoice extends StatelessWidget {
                           ? palette.accent
                           : palette.muted,
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      options[i].$2,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: value == options[i].$1
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: value == options[i].$1
-                            ? palette.ink
-                            : palette.muted,
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          options[i].$2,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: value == options[i].$1
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: value == options[i].$1
+                                ? palette.ink
+                                : palette.muted,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -661,10 +728,7 @@ class _RelayUrlFieldState extends State<_RelayUrlField> {
                     focusedBorder: InputBorder.none,
                     contentPadding: EdgeInsets.zero,
                     hintText: 'https://你的服务器地址',
-                    hintStyle: TextStyle(
-                      fontSize: 12.5,
-                      color: palette.faint,
-                    ),
+                    hintStyle: TextStyle(fontSize: 12.5, color: palette.faint),
                   ),
                 ),
               ),
@@ -963,4 +1027,3 @@ class _MirrorRow extends StatelessWidget {
     );
   }
 }
-

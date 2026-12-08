@@ -50,7 +50,8 @@ void main() {
         // 加一点延迟，制造抢尾/接管的竞争条件。
         await Future<void>.delayed(const Duration(milliseconds: 5));
         req.response.add(body);
-      } catch (_) {} finally {
+      } catch (_) {
+      } finally {
         unawaited(req.response.close().catchError((_) {}));
       }
     });
@@ -110,7 +111,8 @@ void main() {
     expect(
       ratio,
       lessThan(1.5),
-      reason: '实际请求 $requestedBytes B 是文件 $size B 的 '
+      reason:
+          '实际请求 $requestedBytes B 是文件 $size B 的 '
           '${ratio.toStringAsFixed(2)} 倍（$requestCount 个请求），'
           '说明分片被反复重下',
     );
@@ -151,7 +153,8 @@ void main() {
           await req.response.flush();
           await Future<void>.delayed(const Duration(milliseconds: 30));
         }
-      } catch (_) {} finally {
+      } catch (_) {
+      } finally {
         unawaited(req.response.close().catchError((_) {}));
       }
     });
@@ -263,7 +266,8 @@ void main() {
             await req.response.flush();
             await Future<void>.delayed(const Duration(milliseconds: 8));
           }
-        } catch (_) {} finally {
+        } catch (_) {
+        } finally {
           unawaited(req.response.close().catchError((_) {}));
         }
       });
@@ -322,11 +326,7 @@ void main() {
         onUpdate: (_) {},
       );
       final r = await job.run();
-      expect(
-        r.success,
-        isTrue,
-        reason: '第 $round 轮：${r.error}',
-      );
+      expect(r.success, isTrue, reason: '第 $round 轮：${r.error}');
       expect(await File(dest).readAsBytes(), orderedEquals(payload));
       await tmp.delete(recursive: true);
     }

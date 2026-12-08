@@ -25,6 +25,17 @@ add_executable(${BINARY_NAME} WIN32
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
 
+# 单文件壳在解包前就要由 Windows 加载器启动，不能依赖旁边的
+# VCRUNTIME140.dll/MSVCP140.dll。只静态化 EXE 及其 wrapper；
+# flutter_wrapper_plugin 必须继续匹配插件自身的 /MD。
+if(MSVC)
+  foreach(crt_target ${BINARY_NAME} flutter_wrapper_app)
+    target_compile_options(${crt_target} PRIVATE
+      "$<$<CONFIG:Debug>:/MTd>"
+      "$<$<NOT:$<CONFIG:Debug>>:/MT>")
+  endforeach()
+endif()
+
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_MAJOR=${FLUTTER_VERSION_MAJOR}")
@@ -47,10 +58,11 @@ target_link_libraries(${BINARY_NAME} PRIVATE "cabinet.lib")
 # InternetSetOption：设置系统代理后通知系统刷新。
 target_link_libraries(${BINARY_NAME} PRIVATE "wininet.lib")
 
-# 单文件版：引擎 DLL 在运行时才解到临时目录，因此改成延迟加载，
+# 单文件版：引擎和插件 DLL 在运行时才解到临时目录，因此改成延迟加载，
 # 由 payload.cpp 里的 DelayLoadHook 按绝对路径 LoadLibrary。
 target_link_options(${BINARY_NAME} PRIVATE
   "/DELAYLOAD:flutter_windows.dll"
+  "/DELAYLOAD:url_launcher_windows_plugin.dll"
   "/DELAYLOAD:dwmapi.dll"
   "delayimp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

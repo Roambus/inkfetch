@@ -18,17 +18,18 @@ void main() {
   /// 一个立刻返回固定候选的假加载器，避免测试真的联网。
   Future<RemoteChoices> Function(ParsedUrl) stub(
     RemoteChoices Function() build,
-  ) => (_) async => build();
+  ) =>
+      (_) async => build();
 
-  Widget host(Widget child) => MaterialApp(
-    home: Scaffold(body: child),
-  );
+  Widget host(Widget child) => MaterialApp(home: Scaffold(body: child));
 
   testWidgets('打开仓库链接时自动拉取并显示 Release 里的文件', (tester) async {
     final parsed = parseSiteUrl('https://github.com/o/r');
     // 解析层只给快照 + 一条占位提示，没有任何 Release 资产。
     expect(
-      parsed.downloadableChoices.where((c) => c.resourceKind == UrlKind.release),
+      parsed.downloadableChoices.where(
+        (c) => c.resourceKind == UrlKind.release,
+      ),
       isEmpty,
     );
 
@@ -43,15 +44,15 @@ void main() {
                   resourceKind: UrlKind.release,
                   label: 'app-win.zip',
                   subtitle: '12 MB',
-                  url: 'https://github.com/o/r/releases/download/v1/app-win.zip',
+                  url:
+                      'https://github.com/o/r/releases/download/v1/app-win.zip',
                   detail: 'v1',
                 ),
                 ParseChoice(
                   resourceKind: UrlKind.release,
                   label: 'app-linux.tar.gz',
                   subtitle: '11 MB',
-                  url:
-                      'https://github.com/o/r/releases/download/v1/app-linux.tar.gz',
+                  url: 'https://github.com/o/r/releases/download/v1/app-linux.tar.gz',
                   detail: 'v1',
                 ),
               ],
@@ -186,8 +187,7 @@ void main() {
                           resourceKind: UrlKind.release,
                           label: 'tool.zip',
                           subtitle: '1 MB',
-                          url:
-                              'https://github.com/o/r/releases/download/v2/tool.zip',
+                          url: 'https://github.com/o/r/releases/download/v2/tool.zip',
                           detail: 'v2',
                         ),
                       ],

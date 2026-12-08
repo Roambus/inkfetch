@@ -40,11 +40,13 @@ String _trimSlash(String value) {
 }
 
 /// 站点根地址；未配置时为 null。
-final String? kSiteBaseUrl =
-    _siteUrlRaw.trim().isEmpty ? null : _trimSlash(_siteUrlRaw);
+final String? kSiteBaseUrl = _siteUrlRaw.trim().isEmpty
+    ? null
+    : _trimSlash(_siteUrlRaw);
 
 /// 产品主页；未配置时为 null。
-String? get kHomepageUrl => kSiteBaseUrl == null ? null : '$kSiteBaseUrl/inkfetch/';
+String? get kHomepageUrl =>
+    kSiteBaseUrl == null ? null : '$kSiteBaseUrl/inkfetch/';
 
 /// 版本清单地址；未配置时为 null。
 String? get kVersionManifestUrl =>
@@ -55,8 +57,9 @@ String? get kPacUrl =>
     kSiteBaseUrl == null ? null : '$kSiteBaseUrl/inkfetch-gh.pac';
 
 /// 中转根地址；未配置时为 null（视为不启用中转）。
-final String? kRelayBaseUrl =
-    _relayUrlRaw.trim().isEmpty ? null : _trimSlash(_relayUrlRaw);
+final String? kRelayBaseUrl = _relayUrlRaw.trim().isEmpty
+    ? null
+    : _trimSlash(_relayUrlRaw);
 
 /// 中转口令；未配置时为空串。
 const String kRelayToken = _relayTokenRaw;

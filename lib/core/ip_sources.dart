@@ -28,8 +28,7 @@ class CandidateIp {
   const CandidateIp(this.ip, this.origin);
 
   @override
-  bool operator ==(Object other) =>
-      other is CandidateIp && other.ip == ip;
+  bool operator ==(Object other) => other is CandidateIp && other.ip == ip;
 
   @override
   int get hashCode => ip.hashCode;
@@ -57,9 +56,7 @@ Future<List<CandidateIp>> resolveViaSystemDns(
   Duration timeout = const Duration(seconds: 5),
 }) async {
   try {
-    final addresses = await InternetAddress.lookup(
-      host,
-    ).timeout(timeout);
+    final addresses = await InternetAddress.lookup(host).timeout(timeout);
     return addresses
         .where((a) => a.type == InternetAddressType.IPv4)
         .map((a) => CandidateIp(a.address, '系统 DNS'))
@@ -89,10 +86,7 @@ Future<List<CandidateIp>> resolveViaDoh(
       await response.drain<void>().catchError((_) {});
       return const [];
     }
-    final text = await utf8.decoder
-        .bind(response)
-        .join()
-        .timeout(timeout);
+    final text = await utf8.decoder.bind(response).join().timeout(timeout);
     final decoded = jsonDecode(text);
     if (decoded is! Map<String, dynamic>) return const [];
     final answers = decoded['Answer'];
@@ -184,7 +178,8 @@ Future<List<CandidateIp>> fetchGithubMetaRanges({
       if (pa != pb) return pa.compareTo(pb);
       return a.compareTo(b);
     });
-    return unique.take(kMaxMetaCandidates)
+    return unique
+        .take(kMaxMetaCandidates)
         .map((ip) => CandidateIp(ip, 'GitHub 官方'))
         .toList();
   } catch (_) {

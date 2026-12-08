@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class PickedDirectory {
   final String path;
@@ -21,15 +23,57 @@ class SavedFile {
 
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel('app.inkfetch/native');
-  static const EventChannel _events = EventChannel('app.inkfetch/native_events');
+  static const EventChannel _events = EventChannel(
+    'app.inkfetch/native_events',
+  );
 
   /// Android 原生事件流（当前用于“复制到所选文件夹”的进度）。
-  static Stream<Map<String, dynamic>> get nativeEvents =>
-      _events.receiveBroadcastStream().map(
-        (event) => Map<String, dynamic>.from(event as Map),
-      );
+  static Stream<Map<String, dynamic>> get nativeEvents => _events
+      .receiveBroadcastStream()
+      .map((event) => Map<String, dynamic>.from(event as Map));
 
-  static bool get isAndroid => Platform.isAndroid;
+  static bool get isAndroid => !kIsWeb && Platform.isAndroid;
+
+  /// 组件测试可拦截浏览器请求；正常运行时使用 url_launcher。
+  @visibleForTesting
+  static Future<bool> Function(String url)? urlLauncherOverride;
+
+  /// Android 首选 ABI，用于匹配 Release 资产；非 Android 为 null。
+  static String? androidAbi;
+
+  static Future<void> loadAndroidAbi() async {
+    if (!isAndroid) return;
+    try {
+      androidAbi = await _channel.invokeMethod<String>('getAbi');
+    } catch (_) {
+      androidAbi = null;
+    }
+  }
+
+  /// 检查已保存的 SAF tree 是否仍有持久化读写授权。
+  /// null 表示当前平台无法核实，调用方不应据此清除用户设置。
+  static Future<bool?> hasDirectoryAccess(String? treeUri) async {
+    if (!isAndroid || treeUri == null || treeUri.isEmpty) return null;
+    try {
+      return await _channel.invokeMethod<bool>('hasDirectoryAccess', {
+        'treeUri': treeUri,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 调起系统 APK 安装器；Android 仍需用户确认安装。
+  static Future<bool> installApk({required String path}) async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('installApk', {'path': path}) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static bool get isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
@@ -145,9 +189,7 @@ class NativeBridge {
     if (target == null || target.isEmpty) return false;
     try {
       if (Platform.isMacOS) {
-        await Process.start('open', [
-          target,
-        ], mode: ProcessStartMode.detached);
+        await Process.start('open', [target], mode: ProcessStartMode.detached);
       } else {
         await Process.start('xdg-open', [
           target,
@@ -159,37 +201,16 @@ class NativeBridge {
     }
   }
 
-  /// 在系统浏览器里打开一个网址。
-  ///
-  /// Android 交给原生 Intent（否则没有默认浏览器可用时会静默失败），
-  /// Windows 走 rundll32 的 ShellExecute，macOS/Linux 用 open / xdg-open。
+  /// 交给系统默认浏览器。url_launcher 在 Windows 使用 ShellExecuteEx，
+  /// 比分离 rundll32 更可靠，并能把“没有处理器/调用失败”返回给界面。
   static Future<bool> openUrl(String url) async {
-    if (url.isEmpty) return false;
-    if (isAndroid) {
-      try {
-        return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ??
-            false;
-      } catch (_) {
-        return false;
-      }
-    }
-    if (Platform.isWindows) {
-      try {
-        // 与打开文件同一条路：ShellExecute 的 open 动词会按 http(s) 关联
-        // 交给默认浏览器，且不必解析浏览器装在哪。
-        await Process.start('rundll32.exe', [
-          'shell32.dll,ShellExec_RunDLL',
-          url,
-        ], mode: ProcessStartMode.detached);
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return false;
+    if (uri.scheme != 'https' && uri.scheme != 'http') return false;
     try {
-      final cmd = Platform.isMacOS ? 'open' : 'xdg-open';
-      await Process.start(cmd, [url], mode: ProcessStartMode.detached);
-      return true;
+      final override = urlLauncherOverride;
+      if (override != null) return await override(uri.toString());
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
       return false;
     }

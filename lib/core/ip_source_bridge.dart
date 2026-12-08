@@ -40,12 +40,9 @@ class IpSourceBridge {
   /// 是否已经为本实例装好 connectionFactory。
   bool _factoryInstalled = false;
 
-  IpSourceBridge({
-    IpPool? pool,
-    IpRacer? racer,
-    this.maxSourcesPerHost = 4,
-  }) : pool = pool ?? IpPool(),
-       racer = racer ?? IpRacer();
+  IpSourceBridge({IpPool? pool, IpRacer? racer, this.maxSourcesPerHost = 4})
+    : pool = pool ?? IpPool(),
+      racer = racer ?? IpRacer();
 
   /// 为某个域名准备 IP 池。失败时返回 0，不抛异常。
   ///
@@ -94,40 +91,48 @@ class IpSourceBridge {
   /// **失败时的行为**：池子里没有该域名的记录且没给 fallback 时，
   /// 竞速会抛错。所以调用方必须保证「要么池子有货，要么给了 fallback」，
   /// 否则整个客户端的请求都会失败。这里默认要求显式传 fallback。
-  void install(HttpClient client, {Map<String, List<String>> fallback = const {}}) {
-    client.connectionFactory = (Uri url, String? proxyHost, int? proxyPort) async {
-      final host = url.host;
-      final fallbackIps = fallback[host] ?? const <String>[];
-      try {
-        final candidates = pool.raceOrder(host);
-        final ips = candidates.isNotEmpty ? candidates : fallbackIps;
-        if (ips.isEmpty) {
-          // 没有任何可用 IP：不能抛错，否则这个 client 就废了。
-          // 退回让 HttpClient 用系统 DNS 自己连。
-          final socket = await Socket.connect(host, url.port, timeout: connectTimeout);
-          return ConnectionTask.fromSocket<Socket>(
-            Future<Socket>.value(socket),
-            socket.destroy,
-          );
-        }
-        final winner = await racer.raceTls(host, ips, pool: pool);
-        return ConnectionTask.fromSocket<Socket>(
-          Future<Socket>.value(winner.socket),
-          winner.socket.destroy,
-        );
-      } catch (_) {
-        // 竞速整体失败时同样退回系统解析，保证请求还能走。
-        final socket = await Socket.connect(
-          host,
-          url.port,
-          timeout: connectTimeout,
-        );
-        return ConnectionTask.fromSocket<Socket>(
-          Future<Socket>.value(socket),
-          socket.destroy,
-        );
-      }
-    };
+  void install(
+    HttpClient client, {
+    Map<String, List<String>> fallback = const {},
+  }) {
+    client.connectionFactory =
+        (Uri url, String? proxyHost, int? proxyPort) async {
+          final host = url.host;
+          final fallbackIps = fallback[host] ?? const <String>[];
+          try {
+            final candidates = pool.raceOrder(host);
+            final ips = candidates.isNotEmpty ? candidates : fallbackIps;
+            if (ips.isEmpty) {
+              // 没有任何可用 IP：不能抛错，否则这个 client 就废了。
+              // 退回让 HttpClient 用系统 DNS 自己连。
+              final socket = await Socket.connect(
+                host,
+                url.port,
+                timeout: connectTimeout,
+              );
+              return ConnectionTask.fromSocket<Socket>(
+                Future<Socket>.value(socket),
+                socket.destroy,
+              );
+            }
+            final winner = await racer.raceTls(host, ips, pool: pool);
+            return ConnectionTask.fromSocket<Socket>(
+              Future<Socket>.value(winner.socket),
+              winner.socket.destroy,
+            );
+          } catch (_) {
+            // 竞速整体失败时同样退回系统解析，保证请求还能走。
+            final socket = await Socket.connect(
+              host,
+              url.port,
+              timeout: connectTimeout,
+            );
+            return ConnectionTask.fromSocket<Socket>(
+              Future<Socket>.value(socket),
+              socket.destroy,
+            );
+          }
+        };
     _factoryInstalled = true;
   }
 
@@ -231,12 +236,8 @@ Future<List<SourceProbe>> probeIpSources({
           ? target.port
           : (target.scheme == 'https' ? 443 : 80);
       final racer = IpRacer(port: port, connectTimeout: timeout);
-      final single = IpPool()..add(
-        host,
-        record.ip,
-        latencyMs: record.latencyMs,
-        origin: 'IP 源探测',
-      );
+      final single = IpPool()
+        ..add(host, record.ip, latencyMs: record.latencyMs, origin: 'IP 源探测');
       client.connectionFactory = (Uri u, String? ph, int? pp) async {
         final winner = await racer.raceTls(
           u.host,
@@ -252,7 +253,10 @@ Future<List<SourceProbe>> probeIpSources({
 
       final request = await client.getUrl(Uri.parse(url)).timeout(timeout);
       // 只要一小段：既验证能拿数据，又验证支持 Range
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${sampleBytes - 1}');
+      request.headers.set(
+        HttpHeaders.rangeHeader,
+        'bytes=0-${sampleBytes - 1}',
+      );
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/2.0');
       final response = await request.close().timeout(timeout);
@@ -321,9 +325,8 @@ Future<List<SourceProbe>> probeIpSources({
 /// 解析 `Content-Range: bytes 0-1023/12345`，返回 (start, end, total)。
 (int, int, int?)? parseContentRangeHeader(String value) {
   // 允许 bytes 与数字之间、数字与斜杠之间有任意空白
-  final match = RegExp(
-    r'bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)',
-  ).firstMatch(value);
+  final match = RegExp(r'bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)')
+      .firstMatch(value);
   if (match == null) return null;
   final start = int.tryParse(match.group(1)!);
   final end = int.tryParse(match.group(2)!);

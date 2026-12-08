@@ -50,10 +50,7 @@ void main() {
         parseCliArgs(['--probe', 'https://github.com/o/r'])!.command,
         CliCommand.probe,
       );
-      expect(
-        parseCliArgs(['--list-mirrors'])!.command,
-        CliCommand.listMirrors,
-      );
+      expect(parseCliArgs(['--list-mirrors'])!.command, CliCommand.listMirrors);
       expect(parseCliArgs(['--version'])!.command, CliCommand.version);
       expect(parseCliArgs(['--help'])!.command, CliCommand.help);
       expect(parseCliArgs(['-h'])!.command, CliCommand.help);
@@ -317,7 +314,10 @@ void main() {
     });
 
     test('POSIX 绝对路径与相对路径', () {
-      expect(resolveCliPath('/tmp/a', cwd: '/home/u', isWindows: false), '/tmp/a');
+      expect(
+        resolveCliPath('/tmp/a', cwd: '/home/u', isWindows: false),
+        '/tmp/a',
+      );
       expect(
         resolveCliPath('a/b', cwd: '/home/u', isWindows: false),
         '/home/u/a/b',
@@ -386,7 +386,10 @@ void main() {
 
     test('--list-mirrors --json 是单行 JSON，含全部镜像', () async {
       final recorder = _Recorder();
-      final code = await runCli(['--list-mirrors', '--json'], io: recorder.io());
+      final code = await runCli([
+        '--list-mirrors',
+        '--json',
+      ], io: recorder.io());
 
       expect(code, CliExit.ok);
       expect(recorder.outLines, hasLength(1));
@@ -395,9 +398,9 @@ void main() {
       final mirrors = json['mirrors'] as List<dynamic>;
       expect(mirrors.length, json['count']);
       expect(mirrors.length, greaterThan(100));
-      final official = mirrors
-          .cast<Map<String, dynamic>>()
-          .firstWhere((m) => m['id'] == 'official');
+      final official = mirrors.cast<Map<String, dynamic>>().firstWhere(
+        (m) => m['id'] == 'official',
+      );
       expect(official['lane'], 'official');
       expect(official['supports'], contains('release'));
     });
@@ -497,7 +500,8 @@ void main() {
     });
 
     test('桌面端有参数才走 CLI', () {
-      final expected = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+      final expected =
+          Platform.isWindows || Platform.isLinux || Platform.isMacOS;
       expect(shouldRunCli(const ['--version']), expected);
     });
   });

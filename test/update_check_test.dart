@@ -1,142 +1,150 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkfetch/core/github_api.dart';
 import 'package:inkfetch/core/update_check.dart';
 
-/// 测试专用清单地址：不依赖编译期注入的真实站点。
-const String _testManifest = 'https://site.test/inkfetch/version.json';
-
 void main() {
-  group('compareVersions', () {
+  group('compareSemanticVersions', () {
     test('按段比较数字', () {
-      expect(compareVersions('2.6.0', '2.5.1'), greaterThan(0));
-      expect(compareVersions('2.5.1', '2.6.0'), lessThan(0));
-      expect(compareVersions('2.5.1', '2.5.1'), 0);
+      expect(compareSemanticVersions('3.1.0', '3.0.0'), greaterThan(0));
+      expect(compareSemanticVersions('3.0.0', '3.1.0'), lessThan(0));
+      expect(compareSemanticVersions('3.1.0', '3.1.0+17'), 0);
+      expect(compareSemanticVersions('v3.10.0', '3.9.9'), greaterThan(0));
     });
 
-    test('缺失的段按 0 处理', () {
-      expect(compareVersions('2.6', '2.6.0'), 0);
-      expect(compareVersions('2.6.1', '2.6'), greaterThan(0));
-    });
-
-    test('忽略 build 号与预发布后缀', () {
-      expect(compareVersions('2.6.0+10', '2.6.0'), 0);
-      expect(compareVersions('2.6.0-beta.1', '2.6.0'), 0);
-      expect(compareVersions('2.6.0+11', '2.5.9+99'), greaterThan(0));
-    });
-
-    test('多位数字按数值比较，不是字典序', () {
-      // 字典序里 "2.10" < "2.9"，数值上相反。
-      expect(compareVersions('2.10.0', '2.9.0'), greaterThan(0));
-      expect(compareVersions('1.100.0', '1.99.0'), greaterThan(0));
-    });
-
-    test('空串与异常输入不抛异常', () {
-      expect(compareVersions('', '2.5.1'), lessThan(0));
-      expect(compareVersions('x.y.z', '0.0.0'), 0);
+    test('忽略预发布后缀，缺失段按 0', () {
+      expect(compareSemanticVersions('3.1.0-beta', '3.1.0'), 0);
+      expect(compareSemanticVersions('3.1', '3.1.0'), 0);
+      expect(compareSemanticVersions('', '0.0.0'), 0);
     });
   });
 
-  group('UpdateCheckResult', () {
-    test('线上更新才算 hasUpdate', () {
-      const newer = UpdateCheckResult(
-        latest: '2.6.0',
-        current: '2.5.1',
-        ok: true,
-      );
-      expect(newer.hasUpdate, isTrue);
+  group('UpdateCheckResult assets', () {
+    const windowsPortable = UpdateAsset(
+      name: 'InkFetch-3.1.0-windows-x64.exe',
+      browserDownloadUrl: 'https://github.com/Roambus/inkfetch/releases/download/v3.1.0/app.exe',
+    );
+    const windowsSetup = UpdateAsset(
+      name: 'InkFetch-3.1.0-windows-x64-setup.exe',
+      browserDownloadUrl: 'https://example.test/setup.exe',
+    );
+    const arm64 = UpdateAsset(
+      name: 'InkFetch-3.1.0-android-arm64-v8a.apk',
+      browserDownloadUrl: 'https://example.test/arm64.apk',
+    );
+    const universal = UpdateAsset(
+      name: 'InkFetch-3.1.0-android-universal.apk',
+      browserDownloadUrl: 'https://example.test/universal.apk',
+    );
+    const result = UpdateCheckResult(
+      latest: '3.1.0',
+      current: '3.0.0',
+      releaseUrl: 'https://github.com/Roambus/inkfetch/releases/tag/v3.1.0',
+      assets: [windowsSetup, windowsPortable, arm64, universal],
+    );
 
-      const same = UpdateCheckResult(
-        latest: '2.5.1',
-        current: '2.5.1',
-        ok: true,
-      );
-      expect(same.hasUpdate, isFalse);
-
-      const older = UpdateCheckResult(
-        latest: '2.4.0',
-        current: '2.5.1',
-        ok: true,
-      );
-      expect(older.hasUpdate, isFalse);
+    test('Windows 只选单文件便携版，不选 setup', () {
+      expect(result.assetFor(android: false), windowsPortable);
     });
 
-    test('检查失败时永不报更新', () {
-      const failed = UpdateCheckResult(
-        latest: '9.9.9',
-        current: '2.5.1',
-        ok: false,
+    test('Android 优先匹配 ABI，缺失时回退 universal', () {
+      expect(result.assetFor(android: true, androidAbi: 'arm64-v8a'), arm64);
+      expect(result.assetFor(android: true, androidAbi: 'x86_64'), universal);
+    });
+
+    test('无适配资产返回 null', () {
+      const empty = UpdateCheckResult(
+        latest: '3.1.0',
+        current: '3.0.0',
+        releaseUrl: '',
       );
-      expect(failed.hasUpdate, isFalse);
+      expect(empty.assetFor(android: false), isNull);
+      expect(empty.assetFor(android: true), isNull);
     });
   });
 
-  group('checkForUpdate', () {
-    test('读官网清单里的 version 字段', () async {
+  group('checkForUpdate GitHub Release', () {
+    test('读取 tag、说明、资产与 digest', () async {
+      late String requested;
       final result = await checkForUpdate(
-        currentVersion: '2.5.1',
-        manifestUrl: _testManifest,
-        fetch: (url) async {
-          if (url == _testManifest) {
-            return '{"version":"2.6.0","url":"https://example.test/dl"}';
-          }
-          return null;
+        currentVersion: '3.0.0',
+        apiGet: (url) async {
+          requested = url;
+          return GitHubApiResponse(
+            statusCode: 200,
+            body: '''
+{
+  "tag_name": "v3.1.0",
+  "html_url": "https://github.com/Roambus/inkfetch/releases/tag/v3.1.0",
+  "body": "## 新功能\\n- Markdown",
+  "assets": [{
+    "name": "InkFetch-3.1.0-windows-x64.exe",
+    "browser_download_url": "https://example.test/app.exe",
+    "size": 12345,
+    "digest": "sha256:ABCDEF"
+  }]
+}
+''',
+          );
         },
       );
-      expect(result.ok, isTrue);
-      expect(result.latest, '2.6.0');
-      expect(result.source, '官网');
-      expect(result.releaseUrl, 'https://example.test/dl');
+      expect(requested, contains('/Roambus/inkfetch/releases/latest'));
+      expect(result!.latest, '3.1.0');
       expect(result.hasUpdate, isTrue);
+      expect(result.notes, contains('Markdown'));
+      expect(result.assets.single.size, 12345);
+      expect(result.assets.single.digest, 'abcdef');
     });
 
-    test('官网挂了走 GitHub release tag', () async {
+    test('无更新时 hasUpdate 为 false', () async {
       final result = await checkForUpdate(
-        currentVersion: '2.5.1',
-        fetch: (url) async {
-          if (url == _testManifest) return null;
-          if (url == kGitHubLatestReleaseUrl) {
-            return '{"tag_name":"v2.7.0","html_url":"https://gh.test/r"}';
-          }
-          return null;
-        },
+        currentVersion: '3.1.0',
+        apiGet: (_) async => GitHubApiResponse(
+          statusCode: 200,
+          body: '{"tag_name":"v3.1.0","assets":[]}',
+        ),
       );
-      expect(result.ok, isTrue);
-      expect(result.latest, '2.7.0');
-      expect(result.source, 'GitHub');
+      expect(result!.hasUpdate, isFalse);
     });
 
-    test('两个源都挂时安静失败', () async {
-      final result = await checkForUpdate(
-        currentVersion: '2.5.1',
-        fetch: (url) async => null,
-      );
-      expect(result.ok, isFalse);
-      expect(result.hasUpdate, isFalse);
-      expect(result.latest, isEmpty);
+    test('预发布与草稿不作为稳定更新', () async {
+      for (final body in [
+        '{"tag_name":"v3.2.0-beta","prerelease":true}',
+        '{"tag_name":"v3.2.0","draft":true}',
+      ]) {
+        final result = await checkForUpdate(
+          currentVersion: '3.1.0',
+          apiGet: (_) async => GitHubApiResponse(statusCode: 200, body: body),
+        );
+        expect(result, isNull);
+      }
     });
 
-    test('清单是坏 JSON 时回落到 GitHub', () async {
-      final result = await checkForUpdate(
-        currentVersion: '2.5.1',
-        fetch: (url) async {
-          if (url == _testManifest) return '<html>404</html>';
-          return '{"tag_name":"v2.6.3"}';
-        },
+    test('404 返回 null，网络错误抛可展示异常，坏 JSON 抛异常', () async {
+      expect(
+        await checkForUpdate(
+          currentVersion: '3.0.0',
+          apiGet: (_) async => GitHubApiResponse(statusCode: 404, body: ''),
+        ),
+        isNull,
       );
-      expect(result.ok, isTrue);
-      expect(result.latest, '2.6.3');
-      expect(result.source, 'GitHub');
-    });
-
-    test('清单缺 version 字段时也回落', () async {
-      final result = await checkForUpdate(
-        currentVersion: '2.5.1',
-        fetch: (url) async {
-          if (url == _testManifest) return '{"foo":"bar"}';
-          return '{"tag_name":"2.6.1"}';
-        },
+      await expectLater(
+        checkForUpdate(
+          currentVersion: '3.0.0',
+          apiGet: (_) async => const GitHubApiResponse(
+            statusCode: null,
+            body: '',
+            networkError: 'offline',
+          ),
+        ),
+        throwsA(isA<UpdateCheckException>()),
       );
-      expect(result.source, 'GitHub');
-      expect(result.latest, '2.6.1');
+      await expectLater(
+        checkForUpdate(
+          currentVersion: '3.0.0',
+          apiGet: (_) async => GitHubApiResponse(statusCode: 200, body: 'bad'),
+        ),
+        throwsA(isA<UpdateCheckException>()),
+      );
     });
   });
 }

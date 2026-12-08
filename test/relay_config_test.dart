@@ -26,34 +26,44 @@ void main() {
     test('代理地址是占位符，而不是真实主机', () {
       // 仓库里不写真实 IP/端口：PAC 模板只保留占位符，
       // 真实地址由部署脚本替换。这条测试防止有人又把真地址提交回来。
-      expect(pac.contains('__INKFETCH_RELAY_HOST__'), isTrue,
-          reason: 'PAC 模板必须使用占位符');
+      expect(
+        pac.contains('__INKFETCH_RELAY_HOST__'),
+        isTrue,
+        reason: 'PAC 模板必须使用占位符',
+      );
       final realIp = RegExp(r'\b\d{1,3}(\.\d{1,3}){3}\b');
-      expect(realIp.hasMatch(pac), isFalse,
-          reason: 'PAC 里不应出现真实 IPv4 地址');
+      expect(realIp.hasMatch(pac), isFalse, reason: 'PAC 里不应出现真实 IPv4 地址');
     });
 
     test('必须保留 DIRECT 回退', () {
-      expect(pac.contains('DIRECT'), isTrue,
-          reason: '没有 DIRECT 回退会让非 GitHub 站点也走代理或直接失败');
+      expect(
+        pac.contains('DIRECT'),
+        isTrue,
+        reason: '没有 DIRECT 回退会让非 GitHub 站点也走代理或直接失败',
+      );
     });
 
     test('覆盖 GitHub 主站与其子域', () {
       expect(pac.contains('github.com'), isTrue);
-      expect(pac.contains('.github.com'), isTrue,
-          reason: '子域（api/codeload 等）必须走代理');
+      expect(
+        pac.contains('.github.com'),
+        isTrue,
+        reason: '子域（api/codeload 等）必须走代理',
+      );
     });
 
     test('覆盖 raw CDN', () {
-      expect(pac.contains('githubusercontent.com'), isTrue,
-          reason: 'raw/objects 等 CDN 是下载走的主要域名');
+      expect(
+        pac.contains('githubusercontent.com'),
+        isTrue,
+        reason: 'raw/objects 等 CDN 是下载走的主要域名',
+      );
     });
 
     test('非 GitHub 域名不应出现在代理规则里', () {
       // 常见误配：把 baidu 之类也塞进去，会让用户其它上网变慢。
       for (final host in ['baidu.com', 'qq.com', 'taobao.com']) {
-        expect(pac.contains(host), isFalse,
-            reason: 'PAC 不应代理 $host');
+        expect(pac.contains(host), isFalse, reason: 'PAC 不应代理 $host');
       }
     });
   });
@@ -66,7 +76,10 @@ void main() {
       expect(local.existsSync(), isTrue);
       final script = local.readAsStringSync();
       expect(script.contains('github.com'), isTrue);
-      expect(script.contains('All Not') || script.contains('ALLOW_HOSTS'), isTrue);
+      expect(
+        script.contains('All Not') || script.contains('ALLOW_HOSTS'),
+        isTrue,
+      );
       // 绝对不能出现通配放行
       expect(script.contains('ALLOW_HOSTS = None'), isFalse);
     });

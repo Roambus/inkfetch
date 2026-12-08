@@ -33,11 +33,15 @@ void main() {
       addTearDown(() => fast.close(force: true));
       addTearDown(() => slow.close(force: true));
 
-      final parsed = parseSiteUrl(
+      final parsed = parseSiteUrl('http://127.0.0.1:${fast.port}/f.bin');
+      final fastProbe = _probeFor(
+        parsed,
         'http://127.0.0.1:${fast.port}/f.bin',
       );
-      final fastProbe = _probeFor(parsed, 'http://127.0.0.1:${fast.port}/f.bin');
-      final slowProbe = _probeFor(parsed, 'http://127.0.0.1:${slow.port}/f.bin');
+      final slowProbe = _probeFor(
+        parsed,
+        'http://127.0.0.1:${slow.port}/f.bin',
+      );
 
       final report = ProbeReport(
         parsed: parsed,
@@ -115,10 +119,16 @@ void main() {
       // 「引擎的返回值真的落到了界面数据上」，所以断言配额合理即可。
       final finalQuotas = quotaHistory.last;
       expect(finalQuotas.length, 2, reason: '两个源都应有配额记录');
-      expect(finalQuotas.every((q) => q >= 1), isTrue,
-          reason: '每个参与下载的源至少要有一条连接');
-      expect(finalQuotas.every((q) => q <= 6), isTrue,
-          reason: '配额不得超过各源的 maxConns');
+      expect(
+        finalQuotas.every((q) => q >= 1),
+        isTrue,
+        reason: '每个参与下载的源至少要有一条连接',
+      );
+      expect(
+        finalQuotas.every((q) => q <= 6),
+        isTrue,
+        reason: '配额不得超过各源的 maxConns',
+      );
       expect(
         finalQuotas.reduce((a, b) => a + b),
         lessThanOrEqualTo(8),
@@ -177,10 +187,7 @@ void main() {
       // 一个 downloading 状态都来不及发，测不到 ETA 这条路径。
       const size = 4 * 1024 * 1024;
       final payload = _pseudoRandom(size);
-      final server = await _serve(
-        payload,
-        bytesPerSecond: 2 * 1024 * 1024,
-      );
+      final server = await _serve(payload, bytesPerSecond: 2 * 1024 * 1024);
       addTearDown(() => server.close(force: true));
 
       final parsed = parseSiteUrl('http://127.0.0.1:${server.port}/f.bin');
@@ -275,10 +282,7 @@ SourceProbe _probeFor(ParsedUrl parsed, String url) => SourceProbe(
 );
 
 /// 支持 Range 的本地服务，可选限速。
-Future<HttpServer> _serve(
-  Uint8List payload, {
-  int? bytesPerSecond,
-}) async {
+Future<HttpServer> _serve(Uint8List payload, {int? bytesPerSecond}) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) async {
     try {
@@ -316,9 +320,7 @@ Future<HttpServer> _serve(
           offset += count;
           await request.response.flush();
           await Future<void>.delayed(
-            Duration(
-              microseconds: (count * 1000000 / bytesPerSecond).round(),
-            ),
+            Duration(microseconds: (count * 1000000 / bytesPerSecond).round()),
           );
         }
       }

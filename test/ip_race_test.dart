@@ -50,8 +50,9 @@ void main() {
       await harness.settle(const Duration(milliseconds: 500));
 
       // 关键：只有胜者那条连接还活着，其余都已关闭。
-      expect(harness.liveIps, {'10.0.0.1'},
-          reason: '只剩胜者连接，实际存活 ${harness.liveIps}');
+      expect(harness.liveIps, {
+        '10.0.0.1',
+      }, reason: '只剩胜者连接，实际存活 ${harness.liveIps}');
       expect(harness.cancelled, contains('10.0.0.2'));
 
       winner.socket.destroy();
@@ -80,8 +81,11 @@ void main() {
 
       expect(winner.ip, '10.0.0.1');
       // 峰值在飞连接数由假 connector 统计（发起但尚未落定的条数）。
-      expect(harness.maxObservedInflight, lessThanOrEqualTo(2),
-          reason: '并发上限必须被遵守，实际峰值 ${harness.maxObservedInflight}');
+      expect(
+        harness.maxObservedInflight,
+        lessThanOrEqualTo(2),
+        reason: '并发上限必须被遵守，实际峰值 ${harness.maxObservedInflight}',
+      );
 
       await harness.settle(const Duration(milliseconds: 200));
       expect(harness.liveIps, {'10.0.0.1'});
@@ -237,8 +241,10 @@ void main() {
 
       final winner = await racer.race('github.com', ['10.0.0.1', '10.0.0.2']);
       expect(winner.ip, '10.0.0.2', reason: '黑洞 IP 超时后应让出槽位');
-      expect(harness.started, ['10.0.0.1', '10.0.0.2'],
-          reason: 'B 应该在 A 超时之后才被发起');
+      expect(harness.started, [
+        '10.0.0.1',
+        '10.0.0.2',
+      ], reason: 'B 应该在 A 超时之后才被发起');
 
       await harness.settle(const Duration(milliseconds: 100));
       winner.socket.destroy();
@@ -271,10 +277,14 @@ void main() {
       await harness.settle(const Duration(milliseconds: 500));
 
       // 晚到的 socket 必须被销毁，否则就是 fd 泄漏。
-      expect(harness.liveIps, {'10.0.0.1'},
-          reason: '晚到 socket 未销毁 = 泄漏，存活 ${harness.liveIps}');
-      expect(harness.everCreated, containsAll(['10.0.0.1', '10.0.0.2']),
-          reason: '两条都真的交付过 socket，才谈得上销毁');
+      expect(harness.liveIps, {
+        '10.0.0.1',
+      }, reason: '晚到 socket 未销毁 = 泄漏，存活 ${harness.liveIps}');
+      expect(
+        harness.everCreated,
+        containsAll(['10.0.0.1', '10.0.0.2']),
+        reason: '两条都真的交付过 socket，才谈得上销毁',
+      );
 
       winner.socket.destroy();
       harness.dispose();
@@ -564,10 +574,7 @@ class _Harness {
 
     // 落定即减少在飞计数（成功或失败都算结束）。
     unawaited(
-      completer.future.then(
-        (_) => _inflight--,
-        onError: (_) => _inflight--,
-      ),
+      completer.future.then((_) => _inflight--, onError: (_) => _inflight--),
     );
 
     // 静态工厂（不是命名构造），用于把已有的 future 包成可取消任务。
@@ -587,9 +594,7 @@ class _Harness {
       final delay = _failDelay[ip]!;
       _timers[ip] = Timer(delay, () {
         if (_disposed || completer.isCompleted) return;
-        completer.completeError(
-          const SocketException('连接被拒绝', osError: null),
-        );
+        completer.completeError(const SocketException('连接被拒绝', osError: null));
       });
     } else if (_deliverDelay.containsKey(ip)) {
       final delay = _deliverDelay[ip]!;

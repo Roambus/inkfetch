@@ -71,11 +71,7 @@ void main() {
       final d = planSteals(
         candidates: [
           cand(1, remaining: 200 * 1024),
-          cand(
-            2,
-            remaining: 400 * 1024,
-            idleFor: const Duration(seconds: 20),
-          ),
+          cand(2, remaining: 400 * 1024, idleFor: const Duration(seconds: 20)),
         ],
         idleWorkers: 1,
         activeSteals: 0,
@@ -169,11 +165,7 @@ void main() {
 
       final stalled = planSteals(
         candidates: [
-          cand(
-            2,
-            remaining: 100 * 1024,
-            idleFor: const Duration(seconds: 30),
-          ),
+          cand(2, remaining: 100 * 1024, idleFor: const Duration(seconds: 30)),
         ],
         idleWorkers: 4,
         activeSteals: 0,
@@ -199,15 +191,11 @@ void main() {
     });
 
     test('速度归零视为该降权', () {
-      expect(shouldDownweight(sourceSpeedBps: 0, medianSpeedBps: 1000),
-          isTrue);
+      expect(shouldDownweight(sourceSpeedBps: 0, medianSpeedBps: 1000), isTrue);
     });
 
     test('中位数为 0 时不做判断（数据不足）', () {
-      expect(
-        shouldDownweight(sourceSpeedBps: 0, medianSpeedBps: 0),
-        isFalse,
-      );
+      expect(shouldDownweight(sourceSpeedBps: 0, medianSpeedBps: 0), isFalse);
     });
   });
 

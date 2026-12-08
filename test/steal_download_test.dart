@@ -69,7 +69,10 @@ void main() {
       final slow = slowMode || requestCount % 3 == 0;
       const blockSize = 16 * 1024;
       for (var offset = 0; offset < body.length; offset += blockSize) {
-        final chunk = body.sublist(offset, min(offset + blockSize, body.length));
+        final chunk = body.sublist(
+          offset,
+          min(offset + blockSize, body.length),
+        );
         response.add(chunk);
         await response.flush();
         if (slow) {
@@ -103,8 +106,7 @@ void main() {
     // 这里直接构造一个等价的 ParsedUrl，测的是下载器而不是解析器。
     const parsed = ParsedUrl(
       original: 'https://github.com/octocat/Spoon-Knife/archive/main.zip',
-      normalized:
-          'https://github.com/octocat/Spoon-Knife/archive/main.zip',
+      normalized: 'https://github.com/octocat/Spoon-Knife/archive/main.zip',
       kind: UrlKind.archive,
       owner: 'octocat',
       repo: 'Spoon-Knife',

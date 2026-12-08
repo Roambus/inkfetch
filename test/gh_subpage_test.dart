@@ -161,7 +161,8 @@ void main() {
         try {
           final parsed = parseSiteUrl('https://github.com$path');
           // 走到这里就失败了：记下来方便定位是哪条路径。
-          thrown = '返回了结果：${parsed.normalized} '
+          thrown =
+              '返回了结果：${parsed.normalized} '
               'choice=${parsed.choice?.length}';
         } catch (error) {
           thrown = error;
@@ -172,15 +173,21 @@ void main() {
 
     test('真实账号名不写进保留字表（否则 git/git 这类仓库会被误杀）', () {
       // 实证：GET api.github.com/users/{name} 对这三个返回 200。
-      for (final realOwner in const ['git', 'communities', 'customer-stories']) {
+      for (final realOwner in const [
+        'git',
+        'communities',
+        'customer-stories',
+      ]) {
         expect(
           kGitHubReservedFirstSegments.contains(realOwner),
           isFalse,
           reason: '$realOwner 是真实账号，不能当保留字',
         );
       }
-      expect(parseSiteUrl('https://github.com/communities/foo').owner,
-          'communities');
+      expect(
+        parseSiteUrl('https://github.com/communities/foo').owner,
+        'communities',
+      );
       expect(
         parseSiteUrl('https://github.com/customer-stories/x').owner,
         'customer-stories',
@@ -329,7 +336,8 @@ void main() {
           isNotice: true,
         );
         expect(
-          () => selectChoice(parseSiteUrl('https://github.com/octocat'), notice),
+          () =>
+              selectChoice(parseSiteUrl('https://github.com/octocat'), notice),
           throwsA(isA<UrlParseException>()),
         );
       });
@@ -341,7 +349,8 @@ void main() {
       // 以前（bug）：掉进 Release 页面分支，releaseTag 被拼成 'download/v1'，
       // API 必然 404。现在必须在解析阶段就拒绝。
       expect(
-        () => parseSiteUrl('https://github.com/owner/repo/releases/download/v1'),
+        () =>
+            parseSiteUrl('https://github.com/owner/repo/releases/download/v1'),
         throwsA(
           isA<UrlParseException>().having(
             (e) => e.message,
@@ -407,7 +416,9 @@ void main() {
     });
 
     test('/releases/{tag} 旧写法只取一段', () {
-      final parsed = parseSiteUrl('https://github.com/owner/repo/releases/v2.0');
+      final parsed = parseSiteUrl(
+        'https://github.com/owner/repo/releases/v2.0',
+      );
       expect(parsed.releaseTag, 'v2.0');
     });
 
@@ -436,11 +447,13 @@ void main() {
 
     test('/releases/latest 与分页不是具体版本', () {
       expect(
-        parseSiteUrl('https://github.com/owner/repo/releases/latest').releaseTag,
+        parseSiteUrl('https://github.com/owner/repo/releases/latest')
+            .releaseTag,
         isNull,
       );
       expect(
-        parseSiteUrl('https://github.com/owner/repo/releases/page/2').releaseTag,
+        parseSiteUrl('https://github.com/owner/repo/releases/page/2')
+            .releaseTag,
         isNull,
       );
     });
@@ -451,11 +464,7 @@ void main() {
         'https://github.com/o/r/releases/tag/v1',
         'https://github.com/o/r/releases/expanded_assets/v1',
       ]) {
-        expect(
-          parseSiteUrl(url).remoteChoicesPending,
-          isTrue,
-          reason: url,
-        );
+        expect(parseSiteUrl(url).remoteChoicesPending, isTrue, reason: url);
       }
       // 具体资产不需要联网拉列表。
       expect(
@@ -507,17 +516,16 @@ void main() {
     });
 
     test('用户页也能剥镜像前缀', () {
-      final parsed = parseSiteUrl('https://ghproxy.net/https://github.com/octocat');
+      final parsed = parseSiteUrl(
+        'https://ghproxy.net/https://github.com/octocat',
+      );
       expect(parsed.strippedMirrors, 1);
       expect(parsed.kind, UrlKind.githubUser);
       expect(parsed.owner, 'octocat');
     });
 
     test('HF 与 gist 不受影响', () {
-      expect(
-        parseSiteUrl('https://huggingface.co/o/r').kind,
-        UrlKind.hfRepo,
-      );
+      expect(parseSiteUrl('https://huggingface.co/o/r').kind, UrlKind.hfRepo);
       expect(
         parseSiteUrl('https://gist.github.com/user/abc123').kind,
         UrlKind.gist,

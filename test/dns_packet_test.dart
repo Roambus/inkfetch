@@ -132,6 +132,29 @@ void main() {
     });
   });
 
+  group('缓存应答事务 ID', () {
+    test('复用缓存 body 前必须改写为本次查询的 ID', () {
+      final first = buildQuery('github.com', 1);
+      first[0] = 0xAA;
+      first[1] = 0x01;
+      final cachedBody = buildEmptyAnswer(first);
+
+      final next = buildQuery('github.com', 1);
+      next[0] = 0xBB;
+      next[1] = 0x02;
+      final answer = List<int>.of(cachedBody);
+      answer[0] = next[0];
+      answer[1] = next[1];
+
+      expect(answer[0], 0xBB);
+      expect(answer[1], 0x02);
+      // 不得原地修改缓存，否则其它并发查询也会被串号。
+      expect(cachedBody[0], 0xAA);
+      expect(cachedBody[1], 0x01);
+      expect(answer.sublist(2), cachedBody.sublist(2));
+    });
+  });
+
   group('这组测试覆盖的真实场景', () {
     test('一次页面加载的并发查询形态', () {
       // 浏览器打开一个页面大致是这个样子：多个域名 × 两种记录类型。

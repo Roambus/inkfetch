@@ -145,8 +145,7 @@ class _ChoicePickerState extends State<ChoicePicker> {
   /// （见 `remote_choices.dart` 的 `_loadGitHubUser`），因此直接用
   /// [ParsedUrl.chainSelection]——它本来就是「选完还得再选一层」的标志。
   /// 第二轮的 `parsed.kind` 已经是 archive，按钮自然回到「下载这个」。
-  bool get _selectedIsRepo =>
-      _selected != null && widget.parsed.chainSelection;
+  bool get _selectedIsRepo => _selected != null && widget.parsed.chainSelection;
 
   bool _matchesQuery(ParseChoice choice, String q) {
     if (q.isEmpty) return true;

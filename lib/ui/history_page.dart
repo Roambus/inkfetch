@@ -55,8 +55,7 @@ class HistoryPage extends StatelessWidget {
                   child: Column(
                     children: [
                       for (var i = 0; i < c.history.length; i++) ...[
-                        if (i > 0)
-                          Divider(height: 1, color: palette.border),
+                        if (i > 0) Divider(height: 1, color: palette.border),
                         _HistoryRow(controller: c, entry: c.history[i]),
                       ],
                     ],

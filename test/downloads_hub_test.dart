@@ -30,7 +30,7 @@ void main() {
   testWidgets('顶级导航只有三项', (tester) async {
     await pumpApp(tester);
     // 侧栏（宽屏）应只有 下载 / 加速 / 设置
-    expect(find.text('下载'), findsWidgets);
+    expect(find.text('发现'), findsWidgets);
     expect(find.text('加速'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
     // 旧的「任务」「记录」不再作为顶级导航项
@@ -69,7 +69,7 @@ void main() {
     await tester.tap(downloadTab);
     await tester.pumpAndSettle();
     expect(controller.downloadSection, 0);
-    expect(find.text('开始下载'), findsOneWidget);
+    expect(find.text('发现好项目，直接拿到文件'), findsOneWidget);
   });
 
   testWidgets('setDownloadSection 会夹取越界值', (tester) async {

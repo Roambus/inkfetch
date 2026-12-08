@@ -63,8 +63,7 @@ List<String> mirrorPrefixesFrom(Iterable<MirrorSpec> mirrors) {
     if (normalized.isEmpty) continue;
     seen.add(normalized);
   }
-  final list = seen.toList()
-    ..sort((a, b) => b.length.compareTo(a.length));
+  final list = seen.toList()..sort((a, b) => b.length.compareTo(a.length));
   return list;
 }
 

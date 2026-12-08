@@ -36,6 +36,7 @@ import 'dart:io';
 import 'github_release.dart' show kGitHubApiOrigin;
 
 export 'github_release.dart' show kGitHubApiOrigin;
+
 /// 公开转发节点：把完整目标 URL 拼在路径后面。
 ///
 /// 实测（2026-12）`gh-proxy.com` 能转发 api.github.com 且返回真实 JSON；
@@ -122,49 +123,48 @@ Future<GitHubApiResponse> gitHubApiGet(
       ? pathOrUrl
       : '$kGitHubApiOrigin$pathOrUrl';
 
-  final direct = await _get(directUrl, options, headers);
-  if (direct.ok || direct.statusCode != null) {
-    // 拿到 HTTP 状态码就说明通道是通的：401/403/404 都是 GitHub 的真实
-    // 回答，不该再拿代理去猜一遍（那只会把「仓库不存在」变成慢重试）。
-    return direct;
-  }
-
-  // 只有网络层失败（没有状态码）才考虑代理。
   final uri = Uri.tryParse(directUrl);
   final isRealGitHubApi =
       uri != null && uri.host.toLowerCase() == 'api.github.com';
   if (!options.allowProxyFallback || !isRealGitHubApi) {
-    return GitHubApiResponse(
-      networkError: direct.networkError,
-      directFailed: true,
-    );
+    return _get(directUrl, options, headers);
   }
 
-  final tried = <String>[];
-  for (final prefix in kGitHubApiProxyPrefixes) {
-    tried.add(prefix);
-    final proxied = await _get(
-      '$prefix$directUrl',
-      options,
-      headers,
-      viaProxy: true,
-    );
-    if (proxied.statusCode != null) {
-      if (proxied.ok) return proxied;
-      // 代理通了但 GitHub 那边返回错误：这是可信的结论（例如 404），
-      // 直接返回，不要继续试下一个代理。
-      return GitHubApiResponse(
-        statusCode: proxied.statusCode,
-        body: proxied.body,
-        viaProxy: true,
-        directFailed: true,
-      );
+  // 直连与公共代理并发竞速，而不是等直连完整超时后再串行尝试。
+  // 403/429 也可以由代理的服务端额度恢复；404 等确定性错误仍以最快响应为准。
+  final candidates = <Future<GitHubApiResponse>>[
+    _get(directUrl, options, headers),
+    for (final prefix in kGitHubApiProxyPrefixes)
+      _get('$prefix$directUrl', options, headers, viaProxy: true),
+  ];
+  final pending = <Future<(int, GitHubApiResponse)>>[
+    for (var i = 0; i < candidates.length; i++)
+      candidates[i].then((response) => (i, response)),
+  ];
+  final completed = <int>{};
+  final errors = <String>[];
+  while (completed.length < pending.length) {
+    final available = [
+      for (var i = 0; i < pending.length; i++)
+        if (!completed.contains(i)) pending[i],
+    ];
+    final (index, response) = await Future.any(available);
+    completed.add(index);
+    if (response.ok) return response;
+    if (response.statusCode == 404 || response.statusCode == 401) {
+      return response;
+    }
+    if (response.networkError != null) errors.add(response.networkError!);
+    // 403/429/5xx 不一定代表所有通道都失败，继续等其它已启动的请求。
+    if (response.statusCode != null &&
+        response.statusCode != 403 &&
+        response.statusCode != 429 &&
+        response.statusCode! < 500) {
+      return response;
     }
   }
-
   return GitHubApiResponse(
-    networkError:
-        '${direct.networkError ?? '直连失败'}；已尝试代理 ${tried.length} 个，均不可用',
+    networkError: errors.isEmpty ? 'GitHub 与备用通道均不可用' : errors.join('；'),
     directFailed: true,
   );
 }
@@ -180,13 +180,16 @@ Future<GitHubApiResponse> _get(
   bool viaProxy = false,
 }) async {
   final ownClient = options.client == null;
-  final client = options.client ??
+  final client =
+      options.client ??
       (HttpClient()
         ..connectionTimeout = options.timeout
-        ..userAgent = 'InkFetch/2.0.0'
+        ..userAgent = 'InkFetch/3.1.0'
         ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri)));
   try {
-    final request = await client.getUrl(Uri.parse(url)).timeout(options.timeout);
+    final request = await client
+        .getUrl(Uri.parse(url))
+        .timeout(options.timeout);
     request.headers.set(
       HttpHeaders.acceptHeader,
       'application/vnd.github+json',
@@ -198,10 +201,7 @@ Future<GitHubApiResponse> _get(
     final status = response.statusCode;
     if (status != HttpStatus.ok) {
       await response.drain<void>().catchError((_) {});
-      return GitHubApiResponse(
-        statusCode: status,
-        viaProxy: viaProxy,
-      );
+      return GitHubApiResponse(statusCode: status, viaProxy: viaProxy);
     }
     final body = await response
         .transform(utf8.decoder)

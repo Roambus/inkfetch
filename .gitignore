@@ -47,6 +47,9 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# 本地规格、任务与评审工作记录
+/.trae/
+
 # 构建产物与本地打包结果（发布时作为 GitHub Release 附件）
 /release/
 

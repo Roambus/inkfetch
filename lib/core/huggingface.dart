@@ -489,9 +489,7 @@ List<Duration> _originTimeouts(
   if (count <= 1) return [full];
   final floorMs = 3000;
   final fullMs = full.inMilliseconds;
-  final firstMs = explicitlyNarrow
-      ? (fullMs * 2 ~/ 3)
-      : (fullMs ~/ 3);
+  final firstMs = explicitlyNarrow ? (fullMs * 2 ~/ 3) : (fullMs ~/ 3);
   final list = <Duration>[];
   for (var i = 0; i < count; i++) {
     // 逐跳递减：第一跳最长，后面依次缩到 floor 附近。

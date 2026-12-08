@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -19,9 +20,6 @@ constexpr size_t kFooterSize = 40;
 // 解压后的私有目录名前缀，放在 %TEMP% 下（系统会自行清理），
 // 不会出现在 exe 旁边、下载目录或 AppData 里。
 constexpr wchar_t kTempPrefix[] = L"InkFetch-";
-
-// 延迟加载的引擎 DLL 名。
-constexpr wchar_t kEngineDll[] = L"flutter_windows.dll";
 
 // 当前实例解压出来的目录，供延迟加载钩子定位引擎 DLL。
 std::wstring g_extracted_dir;
@@ -251,10 +249,58 @@ void DeleteTreeWithRetry(const std::wstring& dir, int attempts) {
 
 bool IsProcessAlive(DWORD pid) {
   HANDLE process = ::OpenProcess(SYNCHRONIZE, FALSE, pid);
-  if (process == nullptr) return false;
+  if (process == nullptr) {
+    // ERROR_INVALID_PARAMETER 表示该 PID 当前不存在；其他错误（尤其
+    // ERROR_ACCESS_DENIED）无法判断进程状态，必须按“仍存活”处理，
+    // 否则可能删除另一个正在运行的实例正在使用的临时资源。
+    return ::GetLastError() != ERROR_INVALID_PARAMETER;
+  }
   const DWORD wait = ::WaitForSingleObject(process, 0);
   ::CloseHandle(process);
-  return wait == WAIT_TIMEOUT;
+  // WAIT_FAILED 同样视为未知/仍存活，跳过本轮清理。
+  return wait != WAIT_OBJECT_0;
+}
+
+bool IsDecimal(const std::wstring& value) {
+  return !value.empty() &&
+         std::all_of(value.begin(), value.end(),
+                     [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+}
+
+// Only directories created by ExtractEmbedded are eligible for deletion.
+// In particular, do not treat arbitrary names such as InkFetch-portable-check
+// as stale extraction directories.
+bool ParseManagedTempName(const std::wstring& name, DWORD* pid) {
+  const size_t prefix_length = std::wcslen(kTempPrefix);
+  if (name.size() <= prefix_length ||
+      ::_wcsnicmp(name.c_str(), kTempPrefix, prefix_length) != 0) {
+    return false;
+  }
+  const size_t dash = name.find(L'-', prefix_length);
+  if (dash == std::wstring::npos || dash == prefix_length ||
+      dash + 1 >= name.size()) {
+    return false;
+  }
+  const std::wstring pid_text = name.substr(prefix_length, dash - prefix_length);
+  const std::wstring tick_text = name.substr(dash + 1);
+  if (!IsDecimal(pid_text) || !IsDecimal(tick_text)) return false;
+  const unsigned long parsed = ::wcstoul(pid_text.c_str(), nullptr, 10);
+  if (parsed == 0 || parsed > 0xFFFFFFFFul) return false;
+  if (pid != nullptr) *pid = static_cast<DWORD>(parsed);
+  return true;
+}
+
+bool IsManagedTempPath(const std::wstring& dir, DWORD* pid) {
+  const std::wstring root = TempRoot();
+  if (dir.size() <= root.size() + 1 ||
+      ::_wcsnicmp(dir.c_str(), root.c_str(), root.size()) != 0 ||
+      dir[root.size()] != L'\\') {
+    return false;
+  }
+  const std::wstring name = dir.substr(root.size() + 1);
+  return name.find(L'\\') == std::wstring::npos &&
+         name.find(L'/') == std::wstring::npos &&
+         ParseManagedTempName(name, pid);
 }
 
 }  // namespace
@@ -266,13 +312,21 @@ extern "C" FARPROC WINAPI DelayLoadHook(unsigned reason,
                                         PDelayLoadInfo info) {
   if (reason != dliNotePreLoadLibrary) return nullptr;
   if (info == nullptr || info->szDll == nullptr) return nullptr;
-  if (::_stricmp(info->szDll, "flutter_windows.dll") != 0) return nullptr;
   if (g_extracted_dir.empty()) return nullptr;
-  const std::wstring full = g_extracted_dir + L"\\" + kEngineDll;
+
+  // 所有随包的延迟加载 DLL 都从本次解包目录加载。新增 Flutter 插件时
+  // 只需在 CMake 增加 /DELAYLOAD:<plugin>.dll，无需再改这里的名单。
+  std::wstring file_name(info->szDll, info->szDll + std::strlen(info->szDll));
+  const size_t slash = file_name.find_last_of(L"\\/");
+  if (slash != std::wstring::npos) file_name.erase(0, slash + 1);
+  const std::wstring full = g_extracted_dir + L"\\" + file_name;
   if (::GetFileAttributesW(full.c_str()) == INVALID_FILE_ATTRIBUTES) {
     return nullptr;
   }
-  HMODULE module = ::LoadLibraryW(full.c_str());
+  // 插件还依赖同目录的 flutter_windows.dll 和 app-local CRT。使用
+  // LOAD_WITH_ALTERED_SEARCH_PATH 让依赖搜索包含本次解包目录。
+  HMODULE module = ::LoadLibraryExW(full.c_str(), nullptr,
+                                    LOAD_WITH_ALTERED_SEARCH_PATH);
   return reinterpret_cast<FARPROC>(module);
 }
 
@@ -474,32 +528,40 @@ void PruneStale() {
   do {
     if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
     const std::wstring name = data.cFileName;
-    const size_t dash = name.find(L'-', std::wcslen(kTempPrefix));
-    if (dash == std::wstring::npos) continue;
-    const DWORD pid =
-        static_cast<DWORD>(_wtoi(name.c_str() + dash + 1));
-    if (pid != 0 && IsProcessAlive(pid)) continue;
+    DWORD pid = 0;
+    if (!ParseManagedTempName(name, &pid)) continue;
+    if (IsProcessAlive(pid)) continue;
     DeleteTreeWithRetry(root + L"\\" + name, 3);
   } while (::FindNextFileW(find, &data));
   ::FindClose(find);
 }
 
 int RunCollector(const std::wstring& dir, DWORD pid) {
-  if (dir.empty()) return 0;
+  DWORD managed_pid = 0;
+  if (!IsManagedTempPath(dir, &managed_pid)) return 0;
+  if (pid == 0) pid = managed_pid;
+  // Never follow a caller-supplied path outside our own temp namespace.
+  if (pid != managed_pid) return 0;
   // 目录已经不在了（上一次清理成功、或系统已清掉 %TEMP%），直接退出，
   // 不要为一个不存在的目标挂着进程。
   if (::GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) return 0;
   if (pid != 0) {
     // 等主进程真正结束再删，避免把还在用的 DLL / 资源删掉。
-    //
-    // 这里必须设上限：PID 会被系统复用，若拿到的正好是另一个长期存在的
-    // 进程，INFINITE 会让清理进程永远活着——它自己就是从 exe 启动的，
-    // 于是 exe 被它锁住，用户重装/覆盖时就会「文件被占用」。
+    // 这里等待的是打开后的进程句柄，而不是反复按 PID 查询，因此不存在
+    // “超时后 PID 已被复用”的问题，也不能在等待 5 分钟后假设主进程
+    // 不再需要 data/flutter_assets：长驻应用仍可能按需读取插件资源。
     HANDLE process = ::OpenProcess(SYNCHRONIZE, FALSE, pid);
     if (process != nullptr) {
-      // 主进程最多再活这么久；超时就认为它已经不需要这些文件了。
-      ::WaitForSingleObject(process, 5 * 60 * 1000);
+      const DWORD wait = ::WaitForSingleObject(process, INFINITE);
       ::CloseHandle(process);
+      // WAIT_FAILED 时无法确认主进程已退出；宁可留下陈旧目录，也不能
+      // 删除正在使用的资源。PruneStale 会在下次启动时再次尝试清理。
+      if (wait != WAIT_OBJECT_0) return 0;
+    } else {
+      // OpenProcess 失败可能是进程已经退出，也可能只是权限不足。
+      // 后者若继续删除会重现长驻应用资源丢失，因此只在确认 PID 不存在
+      // 时继续；仍存活则放弃本轮，不做任何删除。
+      if (IsProcessAlive(pid)) return 0;
     }
   }
   DeleteTreeWithRetry(dir, 20);

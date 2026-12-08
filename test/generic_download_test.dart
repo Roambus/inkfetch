@@ -24,9 +24,12 @@ void main() {
       const size = 4 * 1024 * 1024;
       final payload = _pseudoRandom(size);
       final smallerRanges = <(int, int)>[];
-      final server = await _serveRanged(payload, onRange: (start, end) {
-        if (end - start + 1 < size) smallerRanges.add((start, end));
-      });
+      final server = await _serveRanged(
+        payload,
+        onRange: (start, end) {
+          if (end - start + 1 < size) smallerRanges.add((start, end));
+        },
+      );
       addTearDown(() => server.close(force: true));
 
       final url = 'http://127.0.0.1:${server.port}/files/archive.bin?token=abc';
@@ -76,9 +79,7 @@ void main() {
       final server = await _serveNoRange(payload);
       addTearDown(() => server.close(force: true));
 
-      final parsed = parseSiteUrl(
-        'http://127.0.0.1:${server.port}/plain.bin',
-      );
+      final parsed = parseSiteUrl('http://127.0.0.1:${server.port}/plain.bin');
       expect(parsed.kind, UrlKind.generic);
 
       final report = await probeSources(

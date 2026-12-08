@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/platform.dart';
 import 'theme.dart';
 
 /// ─────────────────────────────────────────────────────────────
@@ -13,7 +15,7 @@ import 'theme.dart';
 ///   3. 数字一律等宽对齐，让速度跳动时整行不抖。
 /// ─────────────────────────────────────────────────────────────
 
-/// 墨色面板：发丝描边，无阴影，无渐变。
+/// 分层表面：细描边与柔和阴影建立空间层次。
 class AppCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -26,7 +28,7 @@ class AppCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(20),
     this.color,
-    this.radius = 14,
+    this.radius = 20,
     this.border = true,
   });
 
@@ -164,6 +166,47 @@ class SectionHeader extends StatelessWidget {
 /// 猫是墨画在纸上的，墨色本身就深。直接放在深色主题上会糊成一团，
 /// 所以这里始终垫一层纸色——不是偷懒加个底，而是让它在深色界面上
 /// 仍然读作「一张纸上的墨」，而不是一块发灰的剪影。
+Future<void> openExternalLink(BuildContext context, String url) async {
+  final opened = await NativeBridge.openUrl(url);
+  if (opened || !context.mounted) return;
+  await showCopyLinkDialog(context, url);
+}
+
+Future<void> showCopyLinkDialog(BuildContext context, String url) async {
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('无法自动打开浏览器'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('可以复制下面的地址，再粘贴到浏览器中打开。'),
+          const SizedBox(height: 14),
+          SelectableText(
+            url,
+            style: dataStyle(size: 12, color: AppPalette.of(context).accent),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+        FilledButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: url));
+            if (context.mounted) Navigator.pop(context);
+          },
+          icon: const Icon(Icons.copy_rounded, size: 17),
+          label: const Text('复制链接'),
+        ),
+      ],
+    ),
+  );
+}
+
 class BrandMark extends StatelessWidget {
   final double size;
   const BrandMark({super.key, this.size = 34});
@@ -174,24 +217,68 @@ class BrandMark extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: const Color(0xFFF4F2EC),
-        borderRadius: BorderRadius.circular(size * 0.22),
-        boxShadow: const [
-          BoxShadow(color: Color(0x14000000), blurRadius: 1, offset: Offset(0, 1)),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF7C74FF), Color(0xFF4D43E8)],
+        ),
+        borderRadius: BorderRadius.circular(size * 0.29),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF5B50F6).withValues(alpha: 0.28),
+            blurRadius: size * 0.32,
+            offset: Offset(0, size * 0.12),
+          ),
         ],
       ),
-      padding: EdgeInsets.all(size * 0.07),
-      child: Image.asset(
-        'assets/icon/inkfetch_mark_320.png',
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.high,
-        // 装饰性图片，读屏时不该念出来；品牌名已经在旁边以文字呈现。
-        excludeFromSemantics: true,
-      ),
+      child: CustomPaint(painter: _GlyphPainter(), size: Size.square(size)),
     );
   }
 }
 
+class _GlyphPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = size.width * 0.085;
+    final arrowX = size.width * 0.5;
+    canvas.drawLine(
+      Offset(arrowX, size.height * 0.24),
+      Offset(arrowX, size.height * 0.59),
+      paint,
+    );
+    final arrow = Path()
+      ..moveTo(size.width * 0.34, size.height * 0.46)
+      ..lineTo(arrowX, size.height * 0.60)
+      ..lineTo(size.width * 0.66, size.height * 0.46);
+    canvas.drawPath(arrow, paint);
+    final tray = Path()
+      ..moveTo(size.width * 0.25, size.height * 0.66)
+      ..lineTo(size.width * 0.25, size.height * 0.75)
+      ..quadraticBezierTo(
+        size.width * 0.25,
+        size.height * 0.79,
+        size.width * 0.29,
+        size.height * 0.79,
+      )
+      ..lineTo(size.width * 0.71, size.height * 0.79)
+      ..quadraticBezierTo(
+        size.width * 0.75,
+        size.height * 0.79,
+        size.width * 0.75,
+        size.height * 0.75,
+      )
+      ..lineTo(size.width * 0.75, size.height * 0.66);
+    canvas.drawPath(tray, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
 
 /// 状态点 + 文字。用一小块实心色块表示状态，比整块着色更克制。
 class StatusDot extends StatelessWidget {
@@ -232,6 +319,7 @@ class StatusChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final color = switch (phase) {
+      DownloadPhase.preparing => palette.accent,
       DownloadPhase.downloading => palette.accent,
       DownloadPhase.paused => palette.warning,
       DownloadPhase.verifying => palette.accent,
@@ -259,6 +347,8 @@ class QuietTag extends StatelessWidget {
       ),
       child: Text(
         text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 10,
           color: palette.muted,
@@ -678,7 +768,10 @@ class ShardBand extends StatelessWidget {
           builder: (context, constraints) {
             // 一个分片至少要半个像素才看得见，超过就按比例合并。
             final cells = constraints.maxWidth.floor().clamp(1, 4000);
-            final step = (chunkMap.length / cells).ceil().clamp(1, chunkMap.length);
+            final step = (chunkMap.length / cells).ceil().clamp(
+              1,
+              chunkMap.length,
+            );
             final bars = <Widget>[];
             for (var i = 0; i < chunkMap.length; i += step) {
               final end = (i + step).clamp(0, chunkMap.length);

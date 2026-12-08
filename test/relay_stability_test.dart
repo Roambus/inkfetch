@@ -95,19 +95,13 @@ void main() {
     }
 
     test('采样稳定 → 结论可信', () {
-      final r = make(
-        baseSamples: [560, 570, 580],
-        topSamples: [540, 550, 560],
-      );
+      final r = make(baseSamples: [560, 570, 580], topSamples: [540, 550, 560]);
       expect(r.isReliable(), isTrue);
     });
 
     test('采样波动过大 → 判定不可信，建议重测', () {
       // 实测真实出现过 543/586/773 这种 40% 的波动。
-      final r = make(
-        baseSamples: [540, 590, 780],
-        topSamples: [530, 560, 570],
-      );
+      final r = make(baseSamples: [540, 590, 780], topSamples: [530, 560, 570]);
       expect(r.isReliable(), isFalse);
       expect(r.reliabilityNote.contains('再测一次'), isTrue);
     });

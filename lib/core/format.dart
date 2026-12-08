@@ -65,6 +65,7 @@ String laneLabel(String lane) => switch (lane) {
 };
 
 String phaseLabel(DownloadPhase phase) => switch (phase) {
+  DownloadPhase.preparing => '准备中',
   DownloadPhase.downloading => '下载中',
   DownloadPhase.paused => '已暂停',
   DownloadPhase.verifying => '校验中',

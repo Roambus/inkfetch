@@ -22,12 +22,14 @@ void main() {
       // 注意 kRelayBaseUrl 这个名字是可以出现的——它是 endpoints.dart
       // 导出的注入值，本身就可能是 null，不是「写死了某某域名」。
       // 真正该禁的是具体网址字符串。
-      expect(source.contains('roambus'), isFalse,
-          reason: '中转地址不该在代码里出现任何具体域名');
+      expect(source.contains('roambus'), isFalse, reason: '中转地址不该在代码里出现任何具体域名');
       expect(source.contains('relay.example'), isFalse);
       // 允许的唯一硬编码是 GitHub 官方 API（那不是中转，是测速对照基准）
-      expect(source.contains('api.github.com'), isTrue,
-          reason: '直连对照基准应当是 GitHub 官方 API');
+      expect(
+        source.contains('api.github.com'),
+        isTrue,
+        reason: '直连对照基准应当是 GitHub 官方 API',
+      );
     });
 
     test('windows_proxy.dart 里没有写死的 PAC 地址', () {
@@ -192,7 +194,8 @@ void main() {
 
   group('配置项持久化', () {
     test('relayBaseUrl 能 JSON 往返', () {
-      final settings = AppSettings()..relayBaseUrl = 'https://relay.example.com';
+      final settings = AppSettings()
+        ..relayBaseUrl = 'https://relay.example.com';
       final restored = AppSettings.fromJson(
         jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>,
       );

@@ -17,8 +17,9 @@ void main() {
     test('选中文件本身，不是它所在的目录', () {
       final dir = Directory.systemTemp.createTempSync('inkfetch_sel_');
       addTearDown(() => dir.deleteSync(recursive: true));
-      final file = File('${dir.path}${Platform.pathSeparator}jq-1.7.1-amd64.deb')
-        ..writeAsStringSync('x');
+      final file = File(
+        '${dir.path}${Platform.pathSeparator}jq-1.7.1-amd64.deb',
+      )..writeAsStringSync('x');
 
       expect(file.parent.path, isNot(file.path));
       expect(revealTargetFor(file.path), file.path);
@@ -94,8 +95,10 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('inkfetch_reveal5_');
       addTearDown(() => dir.deleteSync(recursive: true));
       expect(
-        revealTargetFor('${dir.path}${Platform.pathSeparator}no'
-            '${Platform.pathSeparator}nope.zip'),
+        revealTargetFor(
+          '${dir.path}${Platform.pathSeparator}no'
+          '${Platform.pathSeparator}nope.zip',
+        ),
         isNull,
       );
     });

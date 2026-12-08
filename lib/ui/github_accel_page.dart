@@ -123,10 +123,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
   ) {
     final status = accel.enabled ? '已开启' : '未开启';
     final statusColor = accel.enabled ? palette.accent : palette.faint;
-    // 安卓端是实验性功能：它靠 VPN 接管 DNS，一旦系统的 VPN 层或
-    // 某个 App 的解析行为与预期不同，就可能出现「只有浏览器上不了网」
-    // 这类情况。这条提示必须出现在「开启」之前，而不是出问题之后。
-    final androidRisk = Platform.isAndroid;
+    final androidDns = Platform.isAndroid;
     return AppCard(
       child: Padding(
         padding: EdgeInsets.all(narrow ? 18 : 24),
@@ -154,9 +151,9 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
                 ),
                 const SizedBox(width: 10),
                 QuietTag(text: accel.method),
-                if (androidRisk) ...[
+                if (androidDns) ...[
                   const SizedBox(width: 6),
-                  QuietTag(text: '实验性'),
+                  QuietTag(text: '仅 DNS'),
                 ],
                 const Spacer(),
                 if (accel.resolvedSourceName != null && !accel.enabled)
@@ -164,15 +161,14 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
               ],
             ),
             const SizedBox(height: 16),
-            if (androidRisk) ...[
+            if (androidDns) ...[
               CautionNote(
-                title: '这是实验性功能',
+                title: '只接管 DNS，不转发网页或下载流量',
                 text: accel.enabled
-                    ? '加速期间如果某个 App（尤其是浏览器）打不开网页，先关掉加速再试。'
-                          '关闭后系统的 DNS 设置会立即恢复原样。'
-                    : '它靠系统 VPN 接管 GitHub 域名的解析。部分手机、部分浏览器的'
-                          '网络栈可能因此无法上网；如果开启后网页打不开，关闭加速即可恢复，'
-                          '不影响其他 App，也不会改动你的系统设置。',
+                    ? '当前仅将虚拟 DNS 地址路由到本地加速服务；GitHub 域名使用优选 IP，其他域名并发转发到当前网络 DNS。'
+                          '连续转发失败会自动停止，也可以随时一键关闭恢复系统 DNS。'
+                    : '开启后只需允许一次 VPN 授权。VPN 只处理 DNS 数据包，'
+                          '不代理浏览器连接，也不读取网页内容；其他应用的普通网络流量保持原路径。',
               ),
               const SizedBox(height: 14),
             ],
@@ -272,7 +268,9 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
         Text(
           determinate
               ? '${accel.progress}（$done/$total）'
-              : (accel.progress.isEmpty ? accel.busyLabel ?? '' : accel.progress),
+              : (accel.progress.isEmpty
+                    ? accel.busyLabel ?? ''
+                    : accel.progress),
           style: TextStyle(fontSize: 12, color: palette.muted),
         ),
       ],
@@ -326,10 +324,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
           child: Text('自动（优先 GitHub-IP-hosts）'),
         ),
         for (final source in kHostsSources)
-          PopupMenuItem<String?>(
-            value: source.id,
-            child: Text(source.name),
-          ),
+          PopupMenuItem<String?>(value: source.id, child: Text(source.name)),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -368,8 +363,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
   ) {
     final hostMs = accel.ipOptionMs;
     final relayMs = accel.relayOptionMs;
-    final relayFaster =
-        relayMs != null && (hostMs == null || relayMs < hostMs);
+    final relayFaster = relayMs != null && (hostMs == null || relayMs < hostMs);
 
     Widget tile({
       required String title,
@@ -449,17 +443,15 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          '加速方式',
-          style: TextStyle(fontSize: 11.5, color: palette.faint),
-        ),
+        Text('加速方式', style: TextStyle(fontSize: 11.5, color: palette.faint)),
         const SizedBox(height: 7),
         Row(
           children: [
             tile(
               title: narrow ? 'hosts' : 'hosts（改系统）',
               ms: hostMs,
-              selected: accel.approach == AccelApproach.hosts ||
+              selected:
+                  accel.approach == AccelApproach.hosts ||
                   (accel.approach == AccelApproach.auto && !relayFaster),
               recommended: !relayFaster,
               onTap: () => accel.setApproach(AccelApproach.hosts),
@@ -468,7 +460,8 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
             tile(
               title: narrow ? '中转' : '中转（应用外）',
               ms: relayMs,
-              selected: accel.approach == AccelApproach.relay ||
+              selected:
+                  accel.approach == AccelApproach.relay ||
                   (accel.approach == AccelApproach.auto && relayFaster),
               recommended: relayFaster,
               onTap: () => accel.setApproach(AccelApproach.relay),
@@ -521,7 +514,11 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
             Text(
               '中转是可选的第二条路：用自己的服务器替 GitHub 的访问类请求提速。'
               '不填也能正常下载，hosts 方案不受影响。要启用就到设置里填写服务器地址。',
-              style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.faint,
+                height: 1.6,
+              ),
             ),
           ],
         ),
@@ -563,9 +560,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
               decoration: BoxDecoration(
                 color: palette.surfaceAlt,
                 borderRadius: BorderRadius.circular(8),
-                border: Border(
-                  left: BorderSide(color: accent, width: 2.5),
-                ),
+                border: Border(left: BorderSide(color: accent, width: 2.5)),
               ),
               child: Text(
                 relay.summary,
@@ -610,7 +605,11 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
                   ? '只中转 API 与小文本等「访问类」请求，不代理 Release 资产与仓库归档的下载，'
                         '避免占用你服务器的带宽。'
                   : '中转没有优势或不可达，不会使用它。',
-              style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.faint,
+                height: 1.6,
+              ),
             ),
           ],
         ),
@@ -758,7 +757,11 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
             Text(
               '候选来自第三方列表、系统 DNS、阿里/腾讯/DNSPod DoH，以及 GitHub 官方 IP 段。'
               '全部实测后择优，不是照抄某个列表。',
-              style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.faint,
+                height: 1.6,
+              ),
             ),
           ],
         ),
@@ -885,9 +888,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
               decoration: BoxDecoration(
                 color: palette.surfaceAlt,
                 borderRadius: BorderRadius.circular(8),
-                border: Border(
-                  left: BorderSide(color: accent, width: 2.5),
-                ),
+                border: Border(left: BorderSide(color: accent, width: 2.5)),
               ),
               child: Text(
                 cmp.verdict,
@@ -937,7 +938,11 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
               cmp.host == kSpeedTestHost
                   ? '测速样本：${cmp.host} 上一个约 8KB 的文件'
                   : '测速样本：${cmp.host} 上的一个请求',
-              style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.faint,
+                height: 1.6,
+              ),
             ),
           ],
         ),
@@ -967,10 +972,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 11.5, color: palette.faint),
-          ),
+          Text(label, style: TextStyle(fontSize: 11.5, color: palette.faint)),
           const SizedBox(height: 6),
           Text(
             sample.speedText,
@@ -1005,10 +1007,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
       children: [
         Row(
           children: [
-            Text(
-              '提升',
-              style: TextStyle(fontSize: 11.5, color: palette.faint),
-            ),
+            Text('提升', style: TextStyle(fontSize: 11.5, color: palette.faint)),
             const SizedBox(width: 8),
             Text(
               '${positive ? '+' : ''}${value.toStringAsFixed(0)}%',
@@ -1024,7 +1023,10 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final barWidth = (width * 0.5 * ratio.abs()).clamp(2.0, width * 0.5);
+            final barWidth = (width * 0.5 * ratio.abs()).clamp(
+              2.0,
+              width * 0.5,
+            );
             return SizedBox(
               height: 5,
               child: Stack(

@@ -282,7 +282,8 @@ Future<GitHubReleaseResult> fetchGitHubRelease({
   HttpClient? client,
 }) async {
   final ownClient = client == null;
-  final http = client ??
+  final http =
+      client ??
       (HttpClient()
         ..connectionTimeout = timeout
         ..userAgent = 'InkFetch/2.0.0'
@@ -412,10 +413,7 @@ Future<GitHubReleaseResult> fetchLatestGitHubRelease({
 /// 发一次 GET，读全响应体。
 Future<_ApiPage> _getJson(HttpClient http, String url, Duration timeout) async {
   final request = await http.getUrl(Uri.parse(url)).timeout(timeout);
-  request.headers.set(
-    HttpHeaders.acceptHeader,
-    'application/vnd.github+json',
-  );
+  request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
   final response = await request.close().timeout(timeout);
   final remaining = int.tryParse(
     response.headers.value('x-ratelimit-remaining') ?? '',
@@ -440,10 +438,7 @@ Future<_ApiPage> _getJson(HttpClient http, String url, Duration timeout) async {
       rateLimitResetAt: resetAt,
     );
   }
-  final body = await response
-      .transform(utf8.decoder)
-      .join()
-      .timeout(timeout);
+  final body = await response.transform(utf8.decoder).join().timeout(timeout);
   return _ApiPage(
     status: status,
     body: body,

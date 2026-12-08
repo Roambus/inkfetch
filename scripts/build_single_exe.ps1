@@ -62,6 +62,27 @@ if (!(Test-Path (Join-Path $releaseDir "InkFetch.exe"))) {
     throw "找不到构建产物：$releaseDir\InkFetch.exe"
 }
 
+# VC++ runtime 必须进入单文件归档。正常情况下 runner 已静态链接 CRT；
+# 这里仍保留 app-local DLL，覆盖插件/engine 的动态 CRT 依赖。
+$redistDir = Join-Path $root "scripts\installer\redist"
+$runtimeDlls = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+foreach ($dll in $runtimeDlls) {
+    $source = Join-Path $redistDir $dll
+    if (!(Test-Path $source)) { throw "缺少 VC++ runtime：$source" }
+    Copy-Item $source (Join-Path $releaseDir $dll) -Force
+}
+
+# 与安装版相同：Low 标签会让单文件壳无法使用普通 %TEMP%。
+# 必须先规范 Release 中的 runner，否则 --pack 进程仍是 Low，无法向
+# 已恢复 Medium 的 dist 写入输出。
+$icacls = Join-Path $env:SystemRoot "System32\icacls.exe"
+if (Test-Path $icacls) {
+    & $icacls $releaseDir /setintegritylevel "(OI)(CI)medium" /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "规范 Release 完整性标签失败（icacls $LASTEXITCODE）" }
+    & $icacls $distDir /setintegritylevel "(OI)(CI)medium" /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "规范 dist 完整性标签失败（icacls $LASTEXITCODE）" }
+}
+
 # 版本号取自 pubspec.yaml（例如 2.1.0+4 -> 2.1.0）
 $version = (Select-String -Path (Join-Path $root "pubspec.yaml") -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
 $version = ($version -split '\+')[0]
@@ -93,7 +114,7 @@ if ($SkipSmoke) {
 
 Write-Host "==> 冒烟验证：空目录启动 + 退出后无残留" -ForegroundColor Cyan
 
-$tempBefore = @(Get-ChildItem $env:TEMP -Directory -Filter "InkFetch-*" -ErrorAction SilentlyContinue |
+$tempBefore = @(Get-ChildItem $env:TEMP -Force -Directory -Filter "InkFetch-*" -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty FullName)
 
 $sandbox = Join-Path $env:TEMP ("inkfetch-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -123,16 +144,46 @@ try {
     }
     Write-Host "    OK：窗口已显示，exe 同目录无新增文件" -ForegroundColor Green
 
+    # 解压目录带 Hidden 属性；必须用 -Force 才能核对真实资源及后续清理。
+    $extracted = @(Get-ChildItem $env:TEMP -Force -Directory -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Name -cmatch '^InkFetch-\d+-\d+$' -and
+            ($tempBefore -notcontains $_.FullName)
+        })
+    if ($extracted.Count -ne 1) {
+        throw "运行时应恰好有一个私有解压目录，实际 $($extracted.Count) 个"
+    }
+    $extractedDir = $extracted[0].FullName
+    foreach ($required in @("InkFetch.exe", "flutter_windows.dll", "url_launcher_windows_plugin.dll",
+            "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll",
+            "data\app.so", "data\icudtl.dat", "data\flutter_assets\AssetManifest.bin")) {
+        if (!(Test-Path (Join-Path $extractedDir $required))) {
+            throw "私有解压目录缺少运行文件：$required"
+        }
+    }
+    Write-Host "    OK：DLL/data/VC++ runtime 均只存在于私有临时目录" -ForegroundColor Green
+
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
     Wait-Process -Id $proc.Id -Timeout 30 -ErrorAction SilentlyContinue
+
+    # --gc 子进程会等待主进程结束后删除目录；轮询而不是固定睡眠。
+    $cleanupDeadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $cleanupDeadline -and (Test-Path $extractedDir)) {
+        Start-Sleep -Milliseconds 500
+    }
+    if (Test-Path $extractedDir) {
+        throw "退出后仍有解压目录残留：$extractedDir"
+    }
 } finally {
+    if ($proc -and !$proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Wait-Process -Id $proc.Id -Timeout 10 -ErrorAction SilentlyContinue
+    }
     Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-Start-Sleep -Seconds 3
-# PowerShell 的 -Filter 不区分大小写，会顺带匹配到冒烟沙盒（inkfetch-smoke-*），
-# 这里只认程序自己解压出来的目录（InkFetch-<pid>-<计数>）。
-$leftovers = @(Get-ChildItem $env:TEMP -Directory -ErrorAction SilentlyContinue |
+# 再检查是否还有本次测试创建但未记录到的解压目录。
+$leftovers = @(Get-ChildItem $env:TEMP -Force -Directory -ErrorAction SilentlyContinue |
     Where-Object {
         $_.Name -cmatch '^InkFetch-\d+-\d+$' -and
         ($tempBefore -notcontains $_.FullName)

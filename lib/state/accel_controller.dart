@@ -179,8 +179,7 @@ class AccelController extends ChangeNotifier {
       // 两条路各自查状态：可能只开了其中一条。
       final hostsActive = await AccelPlatform.isActive();
       final entries = await AccelPlatform.currentEntries();
-      final proxyActive =
-          Platform.isWindows && await WindowsProxy.isEnabled();
+      final proxyActive = Platform.isWindows && await WindowsProxy.isEnabled();
 
       enabled = hostsActive || proxyActive;
       relayEnabled = proxyActive;
@@ -282,9 +281,7 @@ class AccelController extends ChangeNotifier {
 
     bestIp = await pickFastestIp(
       host: entry.host,
-      candidates: [
-        for (final c in candidates) (ip: c.ip, origin: c.origin),
-      ],
+      candidates: [for (final c in candidates) (ip: c.ip, origin: c.origin)],
       onProgress: (text, done, total) {
         progress = text;
         progressDone = done;
@@ -328,7 +325,8 @@ class AccelController extends ChangeNotifier {
           : 'hosts 方案没有明显提升；中转未配置服务器，可以在设置里填写';
     } else if (effective == AccelApproach.relay) {
       final relayMs = relay?.toRelay.totalMs;
-      message = '选择中转线路（${relay?.summary ?? ''}）'
+      message =
+          '选择中转线路（${relay?.summary ?? ''}）'
           '${relayMs != null ? '，$relayMs ms' : ''}';
     } else {
       final improve = bestIp!.improvementPercent;
@@ -435,9 +433,7 @@ class AccelController extends ChangeNotifier {
     // hosts 方案：需要提权写系统文件。
     _begin('正在启用加速');
     try {
-      progress = Platform.isWindows
-          ? '等待管理员授权，请在系统弹框中点「是」…'
-          : '正在申请 VPN 权限…';
+      progress = Platform.isWindows ? '等待管理员授权，请在系统弹框中点「是」…' : '正在申请 VPN 权限…';
       _safeNotify();
       final (ok, text) = await AccelPlatform.enable(_entriesWithBestIp());
       message = text;
@@ -558,8 +554,7 @@ class AccelController extends ChangeNotifier {
       if (reason != null) parts.add('${source.name}：$reason');
     }
     for (final entry in failures.entries) {
-      if (entry.key.isEmpty ||
-          kHostsSources.any((s) => s.id == entry.key)) {
+      if (entry.key.isEmpty || kHostsSources.any((s) => s.id == entry.key)) {
         continue;
       }
       parts.add(entry.value);

@@ -20,7 +20,9 @@ class AccelPlatform {
   static const MethodChannel _channel = MethodChannel('app.inkfetch/native');
 
   /// hosts 写入单独一条通道：它带提权副作用，与普通方法分开。
-  static const MethodChannel _hostsChannel = MethodChannel('app.inkfetch/hosts');
+  static const MethodChannel _hostsChannel = MethodChannel(
+    'app.inkfetch/hosts',
+  );
 
   /// 是否支持加速（目前仅 Windows 与 Android）。
   static bool get isSupported => Platform.isWindows || Platform.isAndroid;
