@@ -104,11 +104,16 @@ void main() {
     expect(controller.testingRelay, isFalse);
   });
 
-  testWidgets('加速页在未配置时显示「未配置服务器」，不显示不可达', (tester) async {
+  testWidgets('加速页未配置中转时给出明确状态，不显示不可达', (tester) async {
     final accel = AccelController();
     await pump(tester, GithubAccelPage(accel: accel));
 
     expect(accel.relayConfigured, isFalse);
+    if (!accel.supported) {
+      expect(find.text('当前平台不支持'), findsOneWidget);
+      expect(find.text('未配置服务器'), findsNothing);
+      return;
+    }
     await tester.scrollUntilVisible(
       find.text('未配置服务器'),
       240,
