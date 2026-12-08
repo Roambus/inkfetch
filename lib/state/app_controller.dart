@@ -58,7 +58,7 @@ class AppController extends ChangeNotifier {
 
   /// Android 平台能力可在主机测试中替换；默认走 MethodChannel。
   Future<PickedDirectory?> Function()? directoryPickerOverride;
-  Future<bool> Function(String path)? apkInstallerOverride;
+  Future<bool> Function({required String path})? apkInstallerOverride;
 
   GitHubDiscovery get discovery => _discovery ??=
       discoveryOverride ??
@@ -1485,8 +1485,12 @@ class AppController extends ChangeNotifier {
         total: downloaded.total,
       );
       if (isAndroid) {
-        final install = apkInstallerOverride ?? NativeBridge.installApk;
-        final launched = await install(destPath);
+        // 测试注入与 NativeBridge 使用相同的命名参数签名，避免运行时
+        // 才暴露 tear-off 参数不匹配。
+        final override = apkInstallerOverride;
+        final launched = await (override ?? NativeBridge.installApk)(
+          path: destPath,
+        );
         if (!launched) {
           updateError = '安装包已下载，但未能调起系统安装器；请从下载目录手动安装';
         }

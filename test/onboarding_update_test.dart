@@ -125,7 +125,7 @@ void main() {
     controller.updateResult = _update;
     NativeBridge.androidAbi = 'arm64-v8a';
     var installCalls = 0;
-    controller.apkInstallerOverride = (_) async {
+    controller.apkInstallerOverride = ({required path}) async {
       installCalls++;
       return true;
     };
