@@ -30,6 +30,13 @@ class UpdateAsset {
           : null,
     );
   }
+
+  UpdateAsset withDigest(String value) => UpdateAsset(
+    name: name,
+    browserDownloadUrl: browserDownloadUrl,
+    size: size,
+    digest: value,
+  );
 }
 
 class UpdateCheckResult {
@@ -124,12 +131,51 @@ typedef UpdateGet = Future<http.Response> Function(
   Map<String, String> headers,
 );
 
+Future<http.Response> _defaultGet(Uri url, Map<String, String> headers) =>
+    http.get(url, headers: headers);
+
+/// 从 Release 附件的 SHA256SUMS.txt 解析「哈希 → 文件名」对照表。
+///
+/// GitHub 的 Release API 不一定回传 assets 的 digest 字段；而应用内更新
+/// 必须有可信摘要才允许自动下载。每次发布我们都会随附件上传
+/// SHA256SUMS.txt，它就是摘要的可靠来源——没有它，更新只能跳浏览器。
+Future<Map<String, String>?> _fetchChecksums(
+  List<UpdateAsset> assets,
+  UpdateGet get,
+) async {
+  final sums = assets.where(
+    (a) => a.name.toLowerCase() == 'sha256sums.txt' && a.size > 0,
+  );
+  if (sums.isEmpty) return null;
+  final sumsAsset = sums.first;
+  if (sumsAsset.size > 256 * 1024) return null; // 清单不可能这么大
+  try {
+    final response = await get(Uri.parse(sumsAsset.browserDownloadUrl), const {
+      'User-Agent': 'InkFetch-Update',
+      'Accept': 'text/plain',
+    }).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return null;
+    final map = <String, String>{};
+    for (final rawLine in response.body.split('\n')) {
+      final line = rawLine.trim();
+      final match = RegExp(r'^([a-fA-F0-9]{64})\s+\*?(.+)$').firstMatch(line);
+      if (match == null) continue;
+      map[match.group(2)!.trim().toLowerCase()] = match.group(1)!.toLowerCase();
+    }
+    return map.isEmpty ? null : map;
+  } catch (_) {
+    // 清单拉不到不阻塞更新检查，行为退回「打开发布页」。
+    return null;
+  }
+}
+
 /// 只读取本仓库 GitHub Releases。官网清单不再参与版本比较。
 Future<UpdateCheckResult?> checkForUpdate({
   required String currentVersion,
   bool allowGitHubApiProxy = true,
   String? endpoint,
   Future<GitHubApiResponse> Function(String url)? apiGet,
+  UpdateGet? assetGet,
 }) async {
   final url = endpoint ?? AppInfo.latestReleaseUrl;
   final response = apiGet != null
@@ -159,11 +205,28 @@ Future<UpdateCheckResult?> checkForUpdate({
   if (latest.isEmpty || compareSemanticVersions(latest, '0.0.0') == 0) {
     return null;
   }
-  final assets = <UpdateAsset>[];
+  var assets = <UpdateAsset>[];
   final rawAssets = decoded['assets'];
   if (rawAssets is List) {
     for (final item in rawAssets) {
       if (item is Map<String, dynamic>) assets.add(UpdateAsset.fromJson(item));
+    }
+  }
+  // API 没给 digest 时，从随版本发布的 SHA256SUMS.txt 补全。
+  // 拿不到摘要的资产无法应用内更新，只能引导去发布页手动下载。
+  final needDigest = assets.any((a) => a.digest == null || a.digest!.isEmpty);
+  if (needDigest && assets.isNotEmpty) {
+    final checksums = await _fetchChecksums(assets, assetGet ?? _defaultGet);
+    if (checksums != null) {
+      assets = [
+        for (final asset in assets)
+          if (asset.digest == null || asset.digest!.isEmpty)
+            checksums[asset.name.toLowerCase()] != null
+                ? asset.withDigest(checksums[asset.name.toLowerCase()]!)
+                : asset
+          else
+            asset,
+      ];
     }
   }
   final published = DateTime.tryParse(

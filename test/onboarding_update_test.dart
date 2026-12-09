@@ -150,7 +150,7 @@ void main() {
     var attempts = 0;
     controller.updateRunnerOverride = (parsed, report, path, onUpdate) async {
       attempts++;
-      if (attempts == 1) {
+      if (attempts <= 2) {
         return DownloadResult(
           success: false,
           cancelled: false,
@@ -166,11 +166,13 @@ void main() {
       return _successfulUpdateResult(path);
     };
     await controller.downloadUpdate();
+    // 首次失败后应用内会自动重试一次，两次都失败才算失败。
+    expect(attempts, 2, reason: '失败后应自动重试一次');
     expect(controller.updateSnapshot?.phase, DownloadPhase.failed);
     expect(controller.updateError, contains('网络连接失败'));
     await controller.downloadUpdate();
     expect(controller.updateSnapshot?.phase, DownloadPhase.completed);
-    expect(attempts, 2);
+    expect(attempts, 3);
 
     final probeCompleter = Completer<ProbeReport>();
     controller.updateProbeOverride = (_) => probeCompleter.future;

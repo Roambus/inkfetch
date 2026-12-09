@@ -20,6 +20,12 @@ import '../core/storage.dart';
 import '../core/update_check.dart';
 import '../core/url_parser.dart';
 
+/// 用户主动取消更新下载时由下载结果转成的内部信号，
+/// 用于让自动重试逻辑识别「不该再试」的失败。
+class _UpdateCancelled implements Exception {
+  const _UpdateCancelled();
+}
+
 class AppController extends ChangeNotifier {
   final AppStore _store;
 
@@ -167,7 +173,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.2.0';
+  String currentAppVersion = '3.2.1';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -1349,6 +1355,57 @@ class AppController extends ChangeNotifier {
     updateError = null;
     updateFilePath = null;
     updateDownloading = true;
+    _safeNotify();
+
+    try {
+      // 自动重试一次：更新下载对成功率的要求高于首响速度，
+      // 探测抖动、单源临时抽风导致的失败，换一轮探测通常就能过。
+      const maxAttempts = 2;
+      for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (attempt > 1) {
+          updateError = null;
+          updateSnapshot = updateSnapshot?.copyWith(
+            phase: DownloadPhase.preparing,
+            progress: 0,
+            downloaded: 0,
+            speedBps: 0,
+            error: null,
+          );
+          _safeNotify();
+          await Future.delayed(const Duration(milliseconds: 800));
+          if (updateSeq != _updateSeq) return;
+        }
+        try {
+          await _runUpdateDownload(updateSeq, asset);
+          return;
+        } on _UpdateCancelled {
+          // 已取消：不重试，状态由 attempt 写入。
+          if (updateSeq != _updateSeq) return;
+          rethrow;
+        } catch (error) {
+          if (updateSeq != _updateSeq) return;
+          if (attempt >= maxAttempts) rethrow;
+          // 失败状态已由 attempt 写入（failed 阶段 + updateError），
+          // 重试时统一清掉重来。
+        }
+      }
+    } on _UpdateCancelled {
+      // 已取消，无后续动作。
+    } catch (_) {
+      // 最终失败的处理已在 attempt 内完成（failed 阶段 + updateError）。
+    } finally {
+      if (updateSeq == _updateSeq) {
+        updateDownloading = false;
+        _updateJob = null;
+        _safeNotify();
+      }
+    }
+  }
+
+  /// 单次更新下载尝试：探测 → 多源下载 → SHA 核验 → 调起安装。
+  /// 失败以异常抛出（阶段与错误信息在此写入）；用户取消时静默返回，
+  /// 外层通过 _updateSeq 识别取消。
+  Future<void> _runUpdateDownload(int updateSeq, UpdateAsset asset) async {
     final taskId = 'update-${DateTime.now().millisecondsSinceEpoch}';
     updateSnapshot = DownloadSnapshot(
       taskId: taskId,
@@ -1472,6 +1529,10 @@ class AppController extends ChangeNotifier {
       if (identical(_updateJob, job)) _updateJob = null;
       if (updateSeq != _updateSeq) return;
       if (!downloaded.success) {
+        if (downloaded.cancelled) {
+          // 用户在这次尝试里主动取消：外层不自动重试。
+          throw const _UpdateCancelled();
+        }
         throw FormatException(downloaded.error ?? '更新包下载失败');
       }
       if (!downloaded.shaVerified ||
@@ -1506,23 +1567,17 @@ class AppController extends ChangeNotifier {
       }
     } catch (error) {
       if (updateSeq != _updateSeq) return;
+      // 只清掉自己这个尝试的句柄；若是取消后新任务已在跑，不能动它的 job。
+      final currentJob = _updateJob;
+      if (currentJob != null && currentJob.taskId == taskId) {
+        _updateJob = null;
+      }
       updateError = _friendly(error);
       updateSnapshot = updateSnapshot?.copyWith(
         phase: DownloadPhase.failed,
         error: updateError,
       );
-    } finally {
-      if (updateSeq == _updateSeq) {
-        updateDownloading = false;
-        _updateJob = null;
-        _safeNotify();
-      } else {
-        // 旧任务只能清掉自己的句柄，不能清掉取消后新启动的任务。
-        final currentJob = _updateJob;
-        if (currentJob != null && currentJob.taskId == taskId) {
-          _updateJob = null;
-        }
-      }
+      rethrow;
     }
   }
 

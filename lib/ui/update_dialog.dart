@@ -34,10 +34,12 @@ class _UpdateDialog extends StatelessWidget {
         final snapshot = controller.updateSnapshot;
         final downloading = controller.updateDownloading;
         final completed = snapshot?.phase == DownloadPhase.completed;
-        final failed = snapshot?.phase == DownloadPhase.failed ||
+        final failed =
+            snapshot?.phase == DownloadPhase.failed ||
             snapshot?.phase == DownloadPhase.cancelled;
         final asset = controller.availableUpdateAsset;
-        final hasVerifiedDigest = asset?.digest != null &&
+        final hasVerifiedDigest =
+            asset?.digest != null &&
             RegExp(r'^[a-f0-9]{64}$').hasMatch(asset!.digest!);
         return AlertDialog(
           titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
@@ -209,6 +211,8 @@ class _UpdateProgress extends StatelessWidget {
                     ? '下载完成，等待系统安装确认'
                     : snapshot.phase == DownloadPhase.failed
                     ? '下载未完成'
+                    : progress >= 0.999
+                    ? '下载完成，正在校验 SHA-256…'
                     : '${humanBytes(snapshot.downloaded)} / ${humanBytes(snapshot.total)}',
                 style: TextStyle(fontSize: 12, color: palette.muted),
               ),

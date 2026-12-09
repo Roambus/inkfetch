@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:inkfetch/core/github_api.dart';
 import 'package:inkfetch/core/update_check.dart';
 
@@ -93,6 +94,73 @@ void main() {
       expect(result.notes, contains('Markdown'));
       expect(result.assets.single.size, 12345);
       expect(result.assets.single.digest, 'abcdef');
+    });
+
+    test('SHA256SUMS.txt 按产物名匹配并补全 digest（大小写容错）', () async {
+      final result = await checkForUpdate(
+        currentVersion: '3.0.0',
+        apiGet: (_) async => GitHubApiResponse(
+          statusCode: 200,
+          body: '''
+{
+  "tag_name": "v3.2.1",
+  "html_url": "https://github.com/Roambus/inkfetch/releases/tag/v3.2.1",
+  "assets": [
+    {
+      "name": "InkFetch-3.2.1-windows-x64.exe",
+      "browser_download_url": "https://example.test/app.exe",
+      "size": 12000000
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "browser_download_url": "https://example.test/SHA256SUMS.txt",
+      "size": 400
+    }
+  ]
+}
+''',
+        ),
+        assetGet: (url, headers) async => http.Response(
+          'AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555FFFF6666AAAA7777BBBB8888  inkfetch-3.2.1-windows-x64.exe\n'
+          '99990000  other-file.txt\n',
+          200,
+        ),
+      );
+      final portable = result!.assets
+          .firstWhere((a) => a.name.endsWith('windows-x64.exe'));
+      expect(
+        portable.digest,
+        'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888',
+      );
+    });
+
+    test('SHA256SUMS.txt 拉取失败时回退：digest 保持为空', () async {
+      final result = await checkForUpdate(
+        currentVersion: '3.0.0',
+        apiGet: (_) async => GitHubApiResponse(
+          statusCode: 200,
+          body: '''
+{
+  "tag_name": "v3.2.1",
+  "html_url": "https://github.com/Roambus/inkfetch/releases/tag/v3.2.1",
+  "assets": [
+    {
+      "name": "InkFetch-3.2.1-windows-x64.exe",
+      "browser_download_url": "https://example.test/app.exe",
+      "size": 12000000
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "browser_download_url": "https://example.test/SHA256SUMS.txt",
+      "size": 400
+    }
+  ]
+}
+''',
+        ),
+        assetGet: (url, headers) async => throw Exception('network down'),
+      );
+      expect(result!.assets.first.digest, isNull);
     });
 
     test('无更新时 hasUpdate 为 false', () async {
