@@ -393,7 +393,7 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.1.0'
+    ..userAgent = 'InkFetch/3.2.0'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
 
   const curatedLimit = 12;

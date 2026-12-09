@@ -11,10 +11,10 @@ import 'widgets.dart';
 
 /// GitHub 加速页。
 ///
-/// 这一页要回答三个问题，顺序也是按用户关心的顺序排的：
-///   1. 现在到底有没有在加速？
-///   2. 用的是哪种办法（Windows 改 hosts / Android 走 VPN）？
-///   3. 具体生效了哪些域名和 IP？
+/// 这一页只回答三件事，顺序也是按用户关心的顺序：
+///   1. 现在有没有在加速（一个大开关）；
+///   2. 开了到底快了多少（直连 vs 加速的两根条）；
+///   3. 具体用了哪个 IP、写了哪些条目（收在折叠里，想看再点开）。
 class GithubAccelPage extends StatefulWidget {
   final AccelController accel;
 
@@ -41,53 +41,56 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final narrow = constraints.maxWidth < 560;
+            final pad = narrow ? 18.0 : 32.0;
             return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                narrow ? 20 : 34,
-                28,
-                narrow ? 20 : 34,
-                40,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  PageHead(
-                    title: 'GitHub 加速',
-                    // Windows 上写 hosts 需要管理员权限，会弹一次 UAC。
-                    // 提前说出来，用户点按钮时看到系统弹窗才不会以为出问题了。
-                    subtitle: Platform.isAndroid
-                        ? '用 DNS 分流接管 GitHub 域名解析，只影响这些域名。'
-                        : '把实测可用的 IP 写进系统 hosts。启用时系统会弹一次管理员授权。',
-                    trailing: _StatusBadge(enabled: accel.enabled),
+              padding: EdgeInsets.fromLTRB(pad, 22, pad, 36),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: kContentWidth),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      PageHead(
+                        title: 'GitHub 加速',
+                        // Windows 上写 hosts 需要管理员权限，会弹一次 UAC。
+                        // 提前说出来，用户点按钮时看到系统弹窗才不会以为出问题了。
+                        subtitle: Platform.isAndroid
+                            ? '用 DNS 分流接管 GitHub 域名解析，只影响这些域名。'
+                            : '把实测可用的 IP 写进系统 hosts。启用时系统会弹一次管理员授权。',
+                        trailing: QuietTag(
+                          text: accel.enabled ? '加速中' : '未开启',
+                          color: accel.enabled ? palette.accent : palette.muted,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      if (!accel.supported)
+                        _unsupportedCard(palette)
+                      else ...[
+                        _heroCard(context, palette, accel, narrow),
+                        if (accel.comparison != null) ...[
+                          const SizedBox(height: 12),
+                          _speedCard(context, palette, accel, narrow),
+                        ],
+                        if (accel.bestIp != null) ...[
+                          const SizedBox(height: 12),
+                          _ipRankCard(context, palette, accel, narrow),
+                        ],
+                        if (accel.relay != null) ...[
+                          const SizedBox(height: 12),
+                          _relayCard(context, palette, accel, narrow),
+                        ] else if (!accel.relayConfigured) ...[
+                          const SizedBox(height: 12),
+                          _relayUnconfiguredCard(palette),
+                        ],
+                        if (accel.candidates.isNotEmpty ||
+                            accel.activeEntries.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _entriesCard(context, palette, accel),
+                        ],
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 22),
-                  if (!accel.supported) _unsupportedCard(palette),
-                  if (accel.supported) ...[
-                    _actionCard(context, palette, accel, narrow),
-                    if (accel.bestIp != null) ...[
-                      const SizedBox(height: 16),
-                      _ipRankCard(context, palette, accel, narrow),
-                    ] else if (accel.comparison != null) ...[
-                      const SizedBox(height: 16),
-                      _speedCard(context, palette, accel, narrow),
-                    ],
-                    if (accel.relay != null) ...[
-                      const SizedBox(height: 16),
-                      _relayCard(context, palette, accel, narrow),
-                    ] else if (!accel.relayConfigured) ...[
-                      const SizedBox(height: 16),
-                      _relayUnconfiguredCard(palette),
-                    ],
-                    if (accel.bestIp != null) ...[
-                      const SizedBox(height: 16),
-                      _previewCard(palette, accel),
-                    ],
-                    if (accel.activeEntries.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      _activeCard(context, palette, accel),
-                    ],
-                  ],
-                ],
+                ),
               ),
             );
           },
@@ -98,141 +101,118 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
 
   Widget _unsupportedCard(AppPalette palette) {
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('当前平台不支持', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              'GitHub 加速目前只在 Windows（写 hosts）与 Android（DNS 分流 VPN）上提供。',
-              style: TextStyle(fontSize: 13, color: palette.muted, height: 1.7),
-            ),
-          ],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('当前平台不支持', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          Text(
+            'GitHub 加速目前只在 Windows（写 hosts）与 Android（DNS 分流 VPN）上提供。',
+            style: TextStyle(fontSize: 13, color: palette.muted, height: 1.7),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _actionCard(
+  /// 主卡片：左边一枚会随状态变色的印记，右边状态 + 动作。
+  Widget _heroCard(
     BuildContext context,
     AppPalette palette,
     AccelController accel,
     bool narrow,
   ) {
-    final status = accel.enabled ? '已开启' : '未开启';
-    final statusColor = accel.enabled ? palette.accent : palette.faint;
     final androidDns = Platform.isAndroid;
     return AppCard(
-      child: Padding(
-        padding: EdgeInsets.all(narrow ? 18 : 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: statusColor,
-                    shape: BoxShape.circle,
-                  ),
+      padding: EdgeInsets.all(narrow ? 18 : 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _AccelSeal(enabled: accel.enabled, busy: accel.busy),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      accel.enabled ? '加速已开启' : '加速未开启',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        QuietTag(text: accel.method),
+                        if (androidDns) const QuietTag(text: '仅 DNS'),
+                        if (accel.resolvedSourceName != null && !accel.enabled)
+                          QuietTag(text: '来源 ${accel.resolvedSourceName}'),
+                      ],
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  status,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: accel.enabled ? palette.ink : palette.muted,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                QuietTag(text: accel.method),
-                if (androidDns) ...[
-                  const SizedBox(width: 6),
-                  QuietTag(text: '仅 DNS'),
-                ],
-                const Spacer(),
-                if (accel.resolvedSourceName != null && !accel.enabled)
-                  QuietTag(text: '来源 ${accel.resolvedSourceName}'),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (androidDns) ...[
-              CautionNote(
-                title: '只接管 DNS，不转发网页或下载流量',
-                text: accel.enabled
-                    ? '当前仅将虚拟 DNS 地址路由到本地加速服务；GitHub 域名使用优选 IP，其他域名并发转发到当前网络 DNS。'
-                          '连续转发失败会自动停止，也可以随时一键关闭恢复系统 DNS。'
-                    : '开启后只需允许一次 VPN 授权。VPN 只处理 DNS 数据包，'
-                          '不代理浏览器连接，也不读取网页内容；其他应用的普通网络流量保持原路径。',
               ),
-              const SizedBox(height: 14),
             ],
-            if (accel.busy) ...[
-              _progressBlock(palette, accel),
-              const SizedBox(height: 14),
-            ],
-            if (accel.message.isNotEmpty && !accel.busy) ...[
-              _messageBlock(palette, accel.message, accel.enabled),
-              const SizedBox(height: 14),
-            ],
-            // 方式选择直接放在操作区里：用户反馈过「选项放得太远」，
-            // 点开启之前就该能看见并切换。
-            if (accel.hasBothOptions && !accel.busy) ...[
-              _approachInline(palette, accel, narrow),
-              const SizedBox(height: 14),
-            ],
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (!accel.enabled)
-                  FilledButton.icon(
-                    onPressed: accel.busy ? null : accel.enableAccel,
-                    icon: const Icon(Icons.north_east_rounded, size: 16),
-                    label: Text(_enableLabel(accel)),
-                  ),
-                if (!accel.enabled)
-                  OutlinedButton.icon(
-                    onPressed: accel.busy ? null : accel.resolve,
-                    icon: const Icon(Icons.history_rounded, size: 16),
-                    label: Text(accel.comparison == null ? '测速' : '重新测速'),
-                  ),
-                if (accel.enabled)
-                  OutlinedButton.icon(
-                    onPressed: accel.busy ? null : accel.disableAccel,
-                    icon: const Icon(Icons.close_rounded, size: 16),
-                    label: const Text('关闭加速'),
-                  ),
-                if (accel.enabled)
-                  OutlinedButton.icon(
-                    onPressed: accel.busy ? null : accel.resolve,
-                    icon: const Icon(Icons.history_rounded, size: 16),
-                    label: const Text('重新测速'),
-                  ),
-                _sourcePicker(context, palette, accel),
-              ],
+          ),
+          const SizedBox(height: 18),
+          if (androidDns) ...[
+            CautionNote(
+              title: '只接管 DNS，不转发网页或下载流量',
+              text: accel.enabled
+                  ? '当前仅将虚拟 DNS 地址路由到本地加速服务；GitHub 域名使用优选 IP，其他域名并发转发到当前网络 DNS。'
+                        '连续转发失败会自动停止，也可以随时一键关闭恢复系统 DNS。'
+                  : '开启后只需允许一次 VPN 授权。VPN 只处理 DNS 数据包，'
+                        '不代理浏览器连接，也不读取网页内容；其他应用的普通网络流量保持原路径。',
             ),
+            const SizedBox(height: 14),
           ],
-        ),
+          if (accel.busy) ...[
+            _progressBlock(palette, accel),
+            const SizedBox(height: 14),
+          ],
+          if (accel.message.isNotEmpty && !accel.busy) ...[
+            _messageBlock(palette, accel.message, accel.enabled),
+            const SizedBox(height: 14),
+          ],
+          // 方式选择直接放在操作区里：点开启之前就该能看见并切换。
+          if (accel.hasBothOptions && !accel.busy) ...[
+            _approachInline(palette, accel, narrow),
+            const SizedBox(height: 14),
+          ],
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (!accel.enabled)
+                FilledButton.icon(
+                  onPressed: accel.busy ? null : accel.enableAccel,
+                  icon: const Icon(Icons.bolt_rounded, size: 17),
+                  label: Text(_enableLabel(accel)),
+                ),
+              if (accel.enabled)
+                OutlinedButton.icon(
+                  onPressed: accel.busy ? null : accel.disableAccel,
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  label: const Text('关闭加速'),
+                ),
+              OutlinedButton.icon(
+                onPressed: accel.busy ? null : accel.resolve,
+                icon: const Icon(Icons.speed_rounded, size: 16),
+                label: Text(accel.comparison == null ? '测速' : '重新测速'),
+              ),
+              _sourcePicker(context, palette, accel),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  /// 按当前测速结论决定主按钮该说什么。
-  ///
-  /// 测速没用时不该给一个「开启加速」的按钮——那等于引导用户去做
-  /// 一件我们刚测出来没意义的事。
-  /// 主按钮文案。
-  ///
-  /// 测速结果只用来提示「哪条更快」，不决定按钮能不能点。
-  /// 用户反馈过：没测出更快的 IP 就显示「不启用」，连中转都用不了——
-  /// 那等于让一次可能不准的测速替用户做决定。
+  /// 主按钮文案。测速结果只用来提示「哪条更快」，不决定按钮能不能点。
   String _enableLabel(AccelController accel) {
     if (accel.comparison == null && accel.bestIp == null) return '测速并开启';
     return accel.enabled ? '已开启' : '启用加速';
@@ -245,25 +225,15 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (determinate)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              value: (done / total).clamp(0.0, 1.0),
-              minHeight: 3,
-              backgroundColor: palette.surfaceAlt,
-              color: palette.accent,
-            ),
-          )
-        else
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              minHeight: 3,
-              backgroundColor: palette.surfaceAlt,
-              color: palette.accent,
-            ),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: determinate ? (done / total).clamp(0.0, 1.0) : null,
+            minHeight: 3,
+            backgroundColor: palette.surfaceAlt,
+            color: palette.accent,
           ),
+        ),
         const SizedBox(height: 8),
         Text(
           determinate
@@ -281,20 +251,16 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     final color = active ? palette.accent : palette.muted;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       decoration: BoxDecoration(
         color: palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            active ? Icons.info_outline_rounded : Icons.info_outline_rounded,
-            size: 15,
-            color: color,
-          ),
-          const SizedBox(width: 8),
+          Icon(Icons.info_outline_rounded, size: 15, color: color),
+          const SizedBox(width: 9),
           Expanded(
             child: Text(
               message,
@@ -327,9 +293,9 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
           PopupMenuItem<String?>(value: source.id, child: Text(source.name)),
       ],
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: palette.border),
         ),
         child: Row(
@@ -351,11 +317,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     );
   }
 
-  /// 加速方式选择（紧凑行内版，直接放在操作区）。
-  ///
-  /// 用户反馈过两件事：一是「中转更快却没有选项」，二是
-  /// 「选项放得太远」。所以这里做成紧贴按钮的一行分段选择器，
-  /// 每条路都带上实测耗时，点一下即可切换。
+  /// 加速方式选择：紧贴按钮的一行分段选择器，每条路带上实测耗时。
   Widget _approachInline(
     AppPalette palette,
     AccelController accel,
@@ -376,12 +338,13 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
       return Expanded(
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          borderRadius: BorderRadius.circular(12),
+          child: AnimatedContainer(
+            duration: Motion.quick,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             decoration: BoxDecoration(
-              color: selected ? palette.surfaceAlt : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
+              color: selected ? palette.accentWash : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: border, width: selected ? 1.5 : 1),
             ),
             child: Row(
@@ -473,63 +436,38 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
   }
 
   /// 没填加速服务器时，中转这块只说明「未配置」，不摆一堆空数字。
-  ///
-  /// 关键是不能让用户以为功能坏了：这不是错误，只是他没配。
   Widget _relayUnconfiguredCard(AppPalette palette) {
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: '中转线路',
-              trailing: Text(
-                '未配置',
-                style: TextStyle(fontSize: 11, color: palette.faint),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border(
-                  left: BorderSide(color: palette.borderStrong, width: 2.5),
-                ),
-              ),
-              child: Text(
-                '未配置服务器',
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                '中转线路',
                 style: TextStyle(
                   fontSize: 13,
-                  height: 1.5,
                   fontWeight: FontWeight.w600,
-                  color: palette.muted,
+                  color: palette.ink,
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '中转是可选的第二条路：用自己的服务器替 GitHub 的访问类请求提速。'
-              '不填也能正常下载，hosts 方案不受影响。要启用就到设置里填写服务器地址。',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: palette.faint,
-                height: 1.6,
-              ),
-            ),
-          ],
-        ),
+              const SizedBox(width: 8),
+              QuietTag(text: '未配置服务器'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '中转是可选的第二条路：用自己的服务器替 GitHub 的访问类请求提速。'
+            '不填也能正常下载，hosts 方案不受影响。要启用就到设置里填写服务器地址。',
+            style: TextStyle(fontSize: 11.5, color: palette.muted, height: 1.6),
+          ),
+        ],
       ),
     );
   }
 
   /// 中转线路的评估结果。
-  ///
-  /// 中转是「最后手段」：它占用用户自己的服务器，所以只有 IP 方案
-  /// 不理想时才会出现这块内容，而且必须实测证明它确实更快。
   Widget _relayCard(
     BuildContext context,
     AppPalette palette,
@@ -538,41 +476,19 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
   ) {
     final relay = accel.relay!;
     final worth = relay.worthUsing;
-    final accent = worth ? palette.accent : palette.faint;
 
     return AppCard(
-      child: Padding(
-        padding: EdgeInsets.all(narrow ? 18 : 24),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      child: Collapsible(
+        title: '中转线路',
+        subtitle: relay.summary,
+        trailing: QuietTag(
+          text: worth ? '值得用' : '没有优势',
+          color: worth ? palette.accent : palette.muted,
+        ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SectionHeader(
-              title: '中转线路',
-              trailing: Text(
-                '你自己的服务器',
-                style: TextStyle(fontSize: 11, color: palette.faint),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border(left: BorderSide(color: accent, width: 2.5)),
-              ),
-              child: Text(
-                relay.summary,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  fontWeight: FontWeight.w600,
-                  color: worth ? palette.ink : palette.muted,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
             if (narrow)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -633,7 +549,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       decoration: BoxDecoration(
         color: palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -665,10 +581,6 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
   }
 
   /// 多源择优结果：每个候选 IP 的出处与实测耗时，最佳的那条高亮。
-  ///
-  /// 这一块要回答「为什么选这个 IP」，而不是只给一个结论。
-  /// 用户能亲眼看到第三方列表给的 IP 可能比系统 DNS 还慢——
-  /// 那正是之前「开了加速反而慢 50%」的原因。
   Widget _ipRankCard(
     BuildContext context,
     AppPalette palette,
@@ -682,51 +594,25 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     final accent = worth ? palette.accent : palette.warning;
     final improvement = result.improvementPercent;
 
-    // 按耗时从快到慢列出用过的候选，失败的放最后。
     final ranked = [...result.ranked];
     final failed = result.all.where((c) => !c.ok).toList();
     final slowest = ranked.isEmpty ? 0 : ranked.last.totalMs;
 
     return AppCard(
-      child: Padding(
-        padding: EdgeInsets.all(narrow ? 18 : 24),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
+      child: Collapsible(
+        initiallyOpen: true,
+        title: '最佳 IP 选择',
+        subtitle: top == null
+            ? '没有可用的候选 IP'
+            : worth
+            ? '选用 ${top.ip}（${top.origin}），比直连快 '
+                  '${improvement?.toStringAsFixed(0) ?? '—'}%'
+            : '${top.ip}（${top.origin}）最快，与直连相近',
+        trailing: QuietTag(text: '${result.all.length} 个候选', color: accent),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SectionHeader(
-              title: '最佳 IP 选择',
-              trailing: Text(
-                '${result.all.length} 个候选',
-                style: TextStyle(fontSize: 11, color: palette.faint),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border(left: BorderSide(color: accent, width: 2.5)),
-              ),
-              child: Text(
-                top == null
-                    ? '没有可用的候选 IP'
-                    : worth
-                    ? '选用 ${top.ip}（${top.origin}），比直连快 '
-                          '${improvement?.toStringAsFixed(0) ?? '—'}%'
-                    // 测速只作参考：没测出更快的也照常允许启用。
-                    : '${top.ip}（${top.origin}）最快，与直连相近',
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  fontWeight: FontWeight.w600,
-                  color: worth ? palette.ink : palette.muted,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            // 直连基准单独一行，作为比较的锚点。
             if (base != null)
               _ipRow(
                 palette,
@@ -783,7 +669,6 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
         : muted
         ? palette.faint
         : palette.muted;
-    // 用一条横条直观表示相对快慢（越短越快）。
     final ratio = (ms == null || slowestMs <= 0)
         ? 1.0
         : (ms / slowestMs).clamp(0.0, 1.0);
@@ -818,13 +703,18 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: FractionallySizedBox(
-                widthFactor: ratio.clamp(0.02, 1.0),
-                child: Container(
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: highlight ? palette.accent : palette.borderStrong,
-                    borderRadius: BorderRadius.circular(2),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: ratio.clamp(0.02, 1.0)),
+                duration: Motion.slow,
+                curve: Motion.emphasized,
+                builder: (context, value, _) => FractionallySizedBox(
+                  widthFactor: value,
+                  child: Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: highlight ? palette.accent : palette.borderStrong,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
               ),
@@ -853,10 +743,7 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     );
   }
 
-  /// 直连 vs 加速的速度对比。
-  ///
-  /// 这一块是整个功能的说服力所在：用户要知道「开了到底有没有用」，
-  /// 而不是只有一句「已开启」。
+  /// 直连 vs 加速的速度对比：整个功能的说服力都在这块。
   Widget _speedCard(
     BuildContext context,
     AppPalette palette,
@@ -868,84 +755,50 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     final accent = worth ? palette.accent : palette.warning;
 
     return AppCard(
-      child: Padding(
-        padding: EdgeInsets.all(narrow ? 18 : 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: '速度对比',
-              trailing: Text(
-                cmp.host,
-                style: TextStyle(fontSize: 11, color: palette.faint),
-              ),
-            ),
-            const SizedBox(height: 14),
-            // 结论先说，数字再补充——用户最先想知道的是「值不值得开」。
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              decoration: BoxDecoration(
-                color: palette.surfaceAlt,
-                borderRadius: BorderRadius.circular(8),
-                border: Border(left: BorderSide(color: accent, width: 2.5)),
-              ),
-              child: Text(
-                cmp.verdict,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  fontWeight: FontWeight.w600,
-                  color: worth ? palette.ink : palette.muted,
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeader(
+            title: '速度对比',
+            subtitle: cmp.verdict,
+            trailing: QuietTag(text: cmp.host, color: accent),
+          ),
+          const SizedBox(height: 16),
+          if (narrow)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _speedRow(palette, '直连', cmp.direct, null, false),
+                const SizedBox(height: 10),
+                _speedRow(palette, '加速', cmp.accelerated, cmp, true),
+              ],
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _speedRow(palette, '直连', cmp.direct, null, false),
                 ),
-              ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _speedRow(palette, '加速后', cmp.accelerated, cmp, true),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            if (narrow)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _speedRow(palette, '直连', cmp.direct, null, false),
-                  const SizedBox(height: 10),
-                  _speedRow(palette, '加速', cmp.accelerated, cmp, true),
-                ],
-              )
-            else
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: _speedRow(palette, '直连', cmp.direct, null, false),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: _speedRow(
-                      palette,
-                      '加速后',
-                      cmp.accelerated,
-                      cmp,
-                      true,
-                    ),
-                  ),
-                ],
-              ),
-            if (cmp.improvementPercent != null) ...[
-              const SizedBox(height: 14),
-              _improvementBar(palette, cmp, accent),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              cmp.host == kSpeedTestHost
-                  ? '测速样本：${cmp.host} 上一个约 8KB 的文件'
-                  : '测速样本：${cmp.host} 上的一个请求',
-              style: TextStyle(
-                fontSize: 11.5,
-                color: palette.faint,
-                height: 1.6,
-              ),
-            ),
+          if (cmp.improvementPercent != null) ...[
+            const SizedBox(height: 14),
+            _improvementBar(palette, cmp, accent),
           ],
-        ),
+          const SizedBox(height: 12),
+          Text(
+            cmp.host == kSpeedTestHost
+                ? '测速样本：${cmp.host} 上一个约 8KB 的文件'
+                : '测速样本：${cmp.host} 上的一个请求',
+            style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.6),
+          ),
+        ],
       ),
     );
   }
@@ -966,8 +819,8 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(9),
+        color: highlight ? palette.accentWash : palette.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -999,7 +852,6 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     Color accent,
   ) {
     final value = cmp.improvementPercent!;
-    // 条形长度按提升幅度折算，±100% 封顶，负值画在左侧。
     final ratio = (value / 100).clamp(-1.0, 1.0);
     final positive = value >= 0;
     return Column(
@@ -1037,7 +889,9 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
                       borderRadius: BorderRadius.circular(3),
                     ),
                   ),
-                  Positioned(
+                  AnimatedPositioned(
+                    duration: Motion.slow,
+                    curve: Motion.emphasized,
                     left: positive ? width * 0.5 : width * 0.5 - barWidth,
                     width: barWidth,
                     top: 0,
@@ -1066,136 +920,129 @@ class _GithubAccelPageState extends State<GithubAccelPage> {
     );
   }
 
-  /// 测速结果：让用户在按下「开启」之前就看到会写进去什么。
-  Widget _previewCard(AppPalette palette, AccelController accel) {
+  /// 将要写入 / 当前生效的条目：默认收起。
+  Widget _entriesCard(
+    BuildContext context,
+    AppPalette palette,
+    AccelController accel,
+  ) {
+    final active = accel.activeEntries;
+    final candidates = accel.candidates;
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+      child: Collapsible(
+        title: active.isNotEmpty ? '当前生效的条目' : '将要写入的条目',
+        subtitle: active.isNotEmpty
+            ? '${active.length} 个域名正在走加速'
+            : '${candidates.length} 条，都做过 TLS 握手验证',
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(
-              title: '将要写入的条目',
-              trailing: Text(
-                '${accel.candidates.length} 条',
-                style: TextStyle(fontSize: 11.5, color: palette.faint),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '这些 IP 都做过 TLS 握手验证，确认可用才会写进去。'
-              '${Platform.isAndroid ? '安卓端不会逐个列出，由 VPN 统一接管。' : ''}',
-              style: TextStyle(fontSize: 12, color: palette.muted, height: 1.6),
-            ),
-            const SizedBox(height: 14),
-            for (final entry in accel.candidates.take(24))
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 130,
-                      child: Text(
-                        entry.host,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: palette.ink),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      entry.ip,
-                      style: dataStyle(
-                        size: 12,
-                        color: palette.muted,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            if (accel.candidates.length > 24)
+            if (active.isNotEmpty)
+              for (final entry in active)
+                _entryRow(palette, entry.host, entry.ip, true)
+            else
+              for (final entry in candidates.take(24))
+                _entryRow(palette, entry.host, entry.ip, false),
+            if (active.isEmpty && candidates.length > 24)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  '另有 ${accel.candidates.length - 24} 条未显示',
+                  '另有 ${candidates.length - 24} 条未显示',
                   style: TextStyle(fontSize: 11.5, color: palette.faint),
                 ),
               ),
+            const SizedBox(height: 8),
+            Text(
+              '这些 IP 都做过 TLS 握手验证，确认可用才会写进去。'
+              '${Platform.isAndroid ? '安卓端不会逐个列出，由 VPN 统一接管。' : ''}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: palette.faint,
+                height: 1.6,
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  /// 当前生效的条目。
-  Widget _activeCard(
-    BuildContext context,
-    AppPalette palette,
-    AccelController accel,
-  ) {
-    return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: '当前生效',
-              trailing: Text(
-                '${accel.activeEntries.length} 条',
-                style: TextStyle(fontSize: 11.5, color: palette.faint),
-              ),
+  Widget _entryRow(AppPalette palette, String host, String ip, bool active) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              color: active ? palette.accent : palette.borderStrong,
+              shape: BoxShape.circle,
             ),
-            const SizedBox(height: 10),
-            for (final entry in accel.activeEntries)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: palette.accent,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        entry.host,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: palette.ink),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      entry.ip,
-                      style: dataStyle(
-                        size: 12,
-                        color: palette.muted,
-                        letterSpacing: 0,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 9),
+          SizedBox(
+            width: 150,
+            child: Text(
+              host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: palette.ink),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            ip,
+            style: dataStyle(size: 12, color: palette.muted, letterSpacing: 0),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _StatusBadge extends StatelessWidget {
+/// 加速印记：一枚圆印，开启时填朱砂并亮起闪电。
+class _AccelSeal extends StatelessWidget {
   final bool enabled;
+  final bool busy;
 
-  const _StatusBadge({required this.enabled});
+  const _AccelSeal({required this.enabled, required this.busy});
 
   @override
   Widget build(BuildContext context) {
-    return QuietTag(text: enabled ? '加速中' : '未开启');
+    final palette = AppPalette.of(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: enabled ? 1 : 0),
+      duration: Motion.slow,
+      curve: Motion.emphasized,
+      builder: (context, value, _) {
+        final fill = Color.lerp(palette.surfaceAlt, palette.accent, value)!;
+        return Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: busy
+              ? Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: enabled ? palette.surface : palette.accent,
+                    ),
+                  ),
+                )
+              : Icon(
+                  Icons.bolt_rounded,
+                  size: 26,
+                  color: Color.lerp(palette.muted, palette.surface, value),
+                ),
+        );
+      },
+    );
   }
 }

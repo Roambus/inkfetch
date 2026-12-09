@@ -167,7 +167,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.1.0';
+  String currentAppVersion = '3.2.0';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -337,6 +337,9 @@ class AppController extends ChangeNotifier {
     noticeSeq++;
     _safeNotify();
   }
+
+  /// 中性提示：操作已生效（复制、删除这类不需要确认也无须担心的）。
+  void notify(String message) => _emitNotice(message);
 
   void setTab(int index) {
     if (tabIndex == index) return;

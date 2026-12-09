@@ -1,15 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/desktop_window.dart';
+import '../core/format.dart';
+import '../core/models.dart';
 import '../core/update_check.dart';
 import '../state/accel_controller.dart';
 import '../state/app_controller.dart';
-import 'downloads_hub.dart';
+import 'download_page.dart';
 import 'github_accel_page.dart';
+import 'home_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
 import 'update_dialog.dart';
 import 'widgets.dart';
 
+/// 顶级导航只有四件事，按用户真正会做的顺序排：
+/// 搜索 → 传输 → 加速 → 设置。
+///
+/// 「传输」不是新页面，而是把「进行中 / 队列 / 未完成 / 记录」收在一处：
+/// 开始下载之后用户只关心进度，不想在导航里找它。
 class AppShell extends StatefulWidget {
   final AppController controller;
   final AccelController accel;
@@ -20,11 +30,26 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   late int _lastNoticeSeq;
+
+  /// 搜索框焦点归外壳持有：Ctrl+K 这类全局快捷键要够得着它。
+  final FocusNode _searchFocus = FocusNode();
 
   /// 已经弹过更新的那次结果。用对象本身做标记，避免同一份结果反复弹。
   UpdateCheckResult? _shownUpdate;
+
+  String? _toast;
+  int _toastId = 0;
+  late final AnimationController _toastTimer =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 2800),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _toast = null);
+        }
+      });
 
   AppController get c => widget.controller;
   AccelController get accel => widget.accel;
@@ -39,6 +64,8 @@ class _AppShellState extends State<AppShell> {
   @override
   void dispose() {
     c.removeListener(_onControllerChanged);
+    _toastTimer.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -48,11 +75,44 @@ class _AppShellState extends State<AppShell> {
     _lastNoticeSeq = c.noticeSeq;
     final message = c.notice;
     if (message == null || message.isEmpty) return;
+    _showToast(message);
+  }
+
+  /// 顶部提示条。代替 SnackBar：位置固定、颜色跟着语义走。
+  void _showToast(String message) {
+    if (!mounted) return;
+    setState(() {
+      _toast = message;
+      _toastId++;
+    });
+    _toastTimer.forward(from: 0);
+  }
+
+  /// 点一下提示条立刻收起——看清了就让它走，不干等 3 秒。
+  void _dismissToast() {
+    if (_toast == null) return;
+    setState(() => _toast = null);
+    _toastTimer.stop();
+  }
+
+  /// 全局快捷键。桌面上的人会本能地找这些组合：
+  /// Ctrl+K / ⌘K 回到搜索，Ctrl+1~4 直接落到四个入口。
+  Map<ShortcutActivator, VoidCallback> get _shortcuts => {
+    SingleActivator(LogicalKeyboardKey.keyK, control: true): _focusSearch,
+    SingleActivator(LogicalKeyboardKey.keyK, meta: true): _focusSearch,
+    for (final (i, key) in const [
+      (0, LogicalKeyboardKey.digit1),
+      (1, LogicalKeyboardKey.digit2),
+      (2, LogicalKeyboardKey.digit3),
+      (3, LogicalKeyboardKey.digit4),
+    ])
+      SingleActivator(key, control: true): () => _go(i),
+  };
+
+  void _focusSearch() {
+    _go(0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(SnackBar(content: Text(message)));
+      if (mounted) _searchFocus.requestFocus();
     });
   }
 
@@ -68,12 +128,36 @@ class _AppShellState extends State<AppShell> {
     _shownUpdate = update;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      // 等首帧与可能的文件夹提示落定，再弹更新。
       await Future<void>.delayed(const Duration(milliseconds: 600));
       if (!mounted) return;
       if (c.pendingUpdate == null || c.needsInitialFolder) return;
       await showUpdateDialog(context, c, update);
     });
+  }
+
+  /// 当前所在的顶级导航。
+  ///
+  /// 控制器只认识「下载区的三个分段」和三个页签；这里把它们翻译成
+  /// 用户看到的四个入口，控制器本身不用改。
+  int get _nav {
+    if (c.tabIndex == 1) return 2;
+    if (c.tabIndex == 2) return 3;
+    return c.downloadSection == 0 ? 0 : 1;
+  }
+
+  void _go(int nav) {
+    switch (nav) {
+      case 0:
+        c.setTab(0);
+        c.setDownloadSection(0);
+      case 1:
+        c.setTab(0);
+        c.setDownloadSection(1);
+      case 2:
+        c.setTab(1);
+      case _:
+        c.setTab(2);
+    }
   }
 
   @override
@@ -90,24 +174,61 @@ class _AppShellState extends State<AppShell> {
             : LayoutBuilder(
                 builder: (context, constraints) {
                   final wide = constraints.maxWidth >= 900;
-                  return Scaffold(
-                    backgroundColor: Colors.transparent,
-                    body: AppBackground(
-                      child: SafeArea(
-                        bottom: false,
-                        child: wide
-                            ? Row(
-                                children: [
-                                  _SideBar(controller: c),
-                                  Expanded(child: _content()),
-                                ],
-                              )
-                            : _content(),
+                  final nav = _nav;
+                  return CallbackShortcuts(
+                    bindings: _shortcuts,
+                    child: Scaffold(
+                      backgroundColor: Colors.transparent,
+                      body: AppBackground(
+                        child: SafeArea(
+                          bottom: false,
+                          child: Column(
+                            children: [
+                              if (DesktopWindow.isSupported)
+                                const DesktopTitleBar(),
+                              Expanded(
+                                child: Row(
+                                  children: [
+                                    if (wide)
+                                      _Rail(
+                                        current: nav,
+                                        onTap: _go,
+                                        transferCount: _transferCount,
+                                      ),
+                                    Expanded(
+                                      child: Stack(
+                                        children: [
+                                          Column(
+                                            children: [
+                                              Expanded(child: _pages(nav)),
+                                              // 传输坞：只要有任务在跑，
+                                              // 别的页面也得看得见。
+                                              if (nav != 1)
+                                                _TransferDock(
+                                                  controller: c,
+                                                  onOpen: () => _go(1),
+                                                ),
+                                            ],
+                                          ),
+                                          _toastLayer(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
+                      bottomNavigationBar: wide
+                          ? null
+                          : _BottomBar(
+                              current: nav,
+                              onTap: _go,
+                              transferCount: _transferCount,
+                            ),
                     ),
-                    bottomNavigationBar: wide
-                        ? null
-                        : _BottomBar(controller: c),
                   );
                 },
               ),
@@ -115,166 +236,111 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  /// 只构建当前页，避免常驻四页产生大量无效语义节点。
-  Widget _content() {
-    return switch (c.tabIndex) {
-      // 下载 / 进行中 / 历史 都在 DownloadsHub 里用标签切换，
-      // 不再占用三个顶级导航位。
-      1 => GithubAccelPage(accel: accel),
-      2 => SettingsPage(controller: c),
-      _ => DownloadsHub(controller: c, accel: accel),
+  int get _transferCount => c.incompleteTasks.length + c.queuedUrls.length;
+
+  /// 只构建当前页。换页不做过渡：内容瞬间到位，比整页滑动更利落。
+  Widget _pages(int nav) {
+    final page = switch (nav) {
+      1 => TransfersPage(controller: c),
+      2 => GithubAccelPage(accel: accel),
+      3 => SettingsPage(controller: c),
+      _ => HomePage(controller: c, searchFocus: _searchFocus),
     };
+    return page;
   }
-}
 
-/// 桌面侧栏：印章 + 宋体品牌字，导航项左侧一条墨线指示当前位置。
-class _SideBar extends StatelessWidget {
-  final AppController controller;
-  const _SideBar({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Container(
-      width: 232,
-      margin: const EdgeInsets.fromLTRB(16, 16, 8, 16),
-      decoration: BoxDecoration(
-        color: palette.surface,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: palette.border),
-        boxShadow: [
-          BoxShadow(
-            color: palette.ink.withValues(alpha: 0.035),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+  Widget _toastLayer() {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 18,
+      child: AnimatedSwitcher(
+        duration: Motion.base,
+        switchInCurve: Motion.emphasized,
+        switchOutCurve: Motion.out,
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.5),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
           ),
-        ],
-      ),
-      padding: const EdgeInsets.fromLTRB(14, 24, 14, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(
-              children: [
-                const BrandMark(size: 34),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '墨取',
-                        style: displayStyle(
-                          size: 18,
-                          weight: FontWeight.w700,
-                          color: palette.ink,
-                          letterSpacing: 2,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'INKFETCH',
-                        style: TextStyle(
-                          fontFamily: kMono,
-                          fontFamilyFallback: kMonoFallback,
-                          fontSize: 8.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 2.2,
-                          color: palette.faint,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 32),
-          for (final item in _buildNavItems(controller))
-            _SideNavItem(
-              item: item,
-              selected: controller.tabIndex == item.index,
-              onTap: () => controller.setTab(item.index),
-            ),
-          const Spacer(),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Divider(color: palette.border),
-                const SizedBox(height: 14),
-                Text(
-                  '本地运行',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: palette.muted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '不上传任何数据',
-                  style: TextStyle(fontSize: 10.5, color: palette.faint),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
+        child: _toast == null
+            ? const SizedBox.shrink()
+            : _Toast(
+                key: ValueKey(_toastId),
+                message: _toast!,
+                onDismiss: _dismissToast,
+              ),
       ),
     );
   }
 }
 
-class _SideNavItem extends StatelessWidget {
-  final _NavItem item;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SideNavItem({
-    required this.item,
-    required this.selected,
-    required this.onTap,
-  });
+/// 提示条：左边一个语义色点，右边一句话。点一下就收起。
+class _Toast extends StatelessWidget {
+  final String message;
+  final VoidCallback onDismiss;
+  const _Toast({super.key, required this.message, required this.onDismiss});
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: selected
-            ? palette.accent.withValues(alpha: 0.11)
-            : Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(13, 13, 13, 13),
-            child: Row(
-              children: [
-                Icon(
-                  item.icon,
-                  size: 17,
-                  color: selected ? palette.accent : palette.faint,
+    final bad =
+        message.contains('失败') ||
+        message.contains('无法') ||
+        message.contains('错误') ||
+        message.contains('连不上');
+    final good = message.contains('完成') || message.contains('已设置');
+    final color = bad
+        ? palette.danger
+        : good
+        ? palette.positive
+        : palette.accent;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: GestureDetector(
+          onTap: onDismiss,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 20),
+            padding: const EdgeInsets.fromLTRB(14, 11, 16, 11),
+            decoration: BoxDecoration(
+              color: palette.ink,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
                 ),
-                const SizedBox(width: 11),
-                Expanded(
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
                   child: Text(
-                    item.label,
+                    message,
                     style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      letterSpacing: 0.6,
-                      color: selected ? palette.ink : palette.muted,
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: palette.background,
                     ),
                   ),
                 ),
-                if (item.badge != null)
-                  _NavBadge(count: item.badge!(context), active: selected),
               ],
             ),
           ),
@@ -284,27 +350,218 @@ class _SideNavItem extends StatelessWidget {
   }
 }
 
-class _NavBadge extends StatelessWidget {
-  final int count;
-  final bool active;
-  const _NavBadge({required this.count, required this.active});
+/// 桌面侧栏：品牌在上，四个入口居中，底部一行本地运行说明。
+class _Rail extends StatelessWidget {
+  final int current;
+  final ValueChanged<int> onTap;
+  final int transferCount;
+
+  const _Rail({
+    required this.current,
+    required this.onTap,
+    required this.transferCount,
+  });
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    if (count <= 0) return const SizedBox.shrink();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      width: 104,
+      padding: const EdgeInsets.fromLTRB(10, 18, 10, 16),
       decoration: BoxDecoration(
-        color: active ? palette.accent : palette.surfaceAlt,
-        borderRadius: BorderRadius.circular(3),
+        border: Border(right: BorderSide(color: palette.border)),
+      ),
+      child: Column(
+        children: [
+          const BrandMark(size: 40),
+          const SizedBox(height: 10),
+          Text(
+            '墨取',
+            style: displayStyle(size: 16, color: palette.ink, letterSpacing: 2),
+          ),
+          const SizedBox(height: 26),
+          for (final item in _navItems(transferCount))
+            _RailItem(
+              item: item,
+              selected: current == item.index,
+              onTap: () => onTap(item.index),
+            ),
+          const Spacer(),
+          Text(
+            '本地运行',
+            style: TextStyle(
+              fontSize: 10.5,
+              color: palette.faint,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text('不上传数据', style: TextStyle(fontSize: 10, color: palette.faint)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 侧栏入口。
+///
+/// 会话标签式：没有按钮状的色块。选中靠左侧一根朱砂竖条 +
+/// 文字变墨加重来表态；悬停只有一层几乎不可见的纸灰。
+class _RailItem extends StatefulWidget {
+  final _NavItem item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _RailItem({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  State<_RailItem> createState() => _RailItemState();
+}
+
+class _RailItemState extends State<_RailItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final item = widget.item;
+    final selected = widget.selected;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 左侧指示条：溢出到侧栏最左缘，像会话列表的当前位置标记。
+          Positioned(
+            left: -10,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: AnimatedContainer(
+                duration: Motion.quick,
+                curve: Motion.out,
+                width: 3,
+                height: selected ? 20 : 0,
+                decoration: BoxDecoration(
+                  color: selected ? palette.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+          MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            cursor: SystemMouseCursors.click,
+            child: Material(
+              color: _hovered && !selected
+                  ? palette.surfaceAlt.withValues(alpha: 0.35)
+                  : Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: widget.onTap,
+                // 底色已由外层 Material 画，InkWell 不再叠任何遮罩。
+                hoverColor: Colors.transparent,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                focusColor: Colors.transparent,
+                child: Padding(
+                  // 内容整体右移，和左侧指示条保持呼吸距离。
+                  padding: const EdgeInsets.only(left: 9, top: 10, bottom: 10),
+                  child: Column(
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            selected ? item.selectedIcon : item.icon,
+                            size: 20,
+                            color: selected
+                                ? palette.ink
+                                : _hovered
+                                ? palette.muted
+                                : palette.faint,
+                          ),
+                          if (item.badge > 0)
+                            Positioned(
+                              right: -9,
+                              top: -5,
+                              child: AnimatedSwitcher(
+                                duration: Motion.quick,
+                                switchInCurve: Motion.emphasized,
+                                transitionBuilder: (child, animation) =>
+                                    ScaleTransition(
+                                      scale: animation,
+                                      child: FadeTransition(
+                                        opacity: animation,
+                                        child: child,
+                                      ),
+                                    ),
+                                child: _Badge(
+                                  key: ValueKey('rail-${item.badge}'),
+                                  count: item.badge,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      AnimatedDefaultTextStyle(
+                        duration: Motion.quick,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: selected
+                              ? palette.ink
+                              : _hovered
+                              ? palette.muted
+                              : palette.faint,
+                        ),
+                        child: Text(item.label),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  final int count;
+  const _Badge({super.key, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+      constraints: const BoxConstraints(minWidth: 15),
+      decoration: BoxDecoration(
+        color: palette.accent,
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         '$count',
+        textAlign: TextAlign.center,
         style: dataStyle(
           size: 9.5,
-          weight: FontWeight.w600,
-          color: active ? palette.onPrimaryFill : palette.muted,
+          weight: FontWeight.w700,
+          color: palette.surface,
           letterSpacing: 0,
         ),
       ),
@@ -312,44 +569,42 @@ class _NavBadge extends StatelessWidget {
   }
 }
 
-/// 手机底部栏：选中项上方一小段墨线，比整块着色克制。
+/// 手机底部栏：选中项整块淡朱砂底。
 class _BottomBar extends StatelessWidget {
-  final AppController controller;
-  const _BottomBar({required this.controller});
+  final int current;
+  final ValueChanged<int> onTap;
+  final int transferCount;
+
+  const _BottomBar({
+    required this.current,
+    required this.onTap,
+    required this.transferCount,
+  });
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Container(
-        height: 70,
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: palette.surface.withValues(alpha: 0.96),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: palette.border),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            for (final item in _buildNavItems(controller))
-              Expanded(
-                child: _BottomTab(
-                  item: item,
-                  selected: controller.tabIndex == item.index,
-                  badge: item.badge?.call(context) ?? 0,
-                  onTap: () => controller.setTab(item.index),
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(top: BorderSide(color: palette.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              for (final item in _navItems(transferCount))
+                Expanded(
+                  child: _BottomTab(
+                    item: item,
+                    selected: current == item.index,
+                    onTap: () => onTap(item.index),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -359,51 +614,212 @@ class _BottomBar extends StatelessWidget {
 class _BottomTab extends StatelessWidget {
   final _NavItem item;
   final bool selected;
-  final int badge;
   final VoidCallback onTap;
 
   const _BottomTab({
     required this.item,
     required this.selected,
-    required this.badge,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    // 与桌面侧栏同一套「会话标签」选中态：无色块，文字变墨，
+    // 底部一根朱砂短线，两端是同一件设计。
     return Material(
-      color: selected
-          ? palette.accent.withValues(alpha: 0.11)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              selected ? item.selectedIcon : item.icon,
-              size: 21,
-              color: selected ? palette.accent : palette.faint,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              item.label,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? palette.ink : palette.faint,
+        hoverColor: palette.surfaceAlt.withValues(alpha: 0.35),
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    selected ? item.selectedIcon : item.icon,
+                    size: 21,
+                    color: selected ? palette.ink : palette.faint,
+                  ),
+                  if (item.badge > 0)
+                    Positioned(
+                      right: -9,
+                      top: -5,
+                      child: AnimatedSwitcher(
+                        duration: Motion.quick,
+                        switchInCurve: Motion.emphasized,
+                        transitionBuilder: (child, animation) =>
+                            ScaleTransition(
+                              scale: animation,
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            ),
+                        child: _Badge(
+                          key: ValueKey('tab-${item.badge}'),
+                          count: item.badge,
+                        ),
+                      ),
+                    ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                item.label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? palette.ink : palette.faint,
+                ),
+              ),
+              const SizedBox(height: 4),
+              AnimatedContainer(
+                duration: Motion.quick,
+                curve: Motion.out,
+                height: 2.5,
+                width: selected ? 18 : 0,
+                decoration: BoxDecoration(
+                  color: selected ? palette.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
+/// 传输坞：任何页面底部的一条进行中任务。
+///
+/// 点下载之后用户可能还停在搜索页，这条坞保证「点了有反应」，
+/// 并且随时能回到进度。
+class _TransferDock extends StatelessWidget {
+  final AppController controller;
+  final VoidCallback onOpen;
+
+  const _TransferDock({required this.controller, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = controller.snapshot;
+    if (snapshot == null) return const SizedBox.shrink();
+    final active =
+        controller.preparing ||
+        controller.downloading ||
+        snapshot.phase == DownloadPhase.completed ||
+        snapshot.phase == DownloadPhase.failed ||
+        snapshot.phase == DownloadPhase.cancelled ||
+        snapshot.phase == DownloadPhase.paused;
+    if (!active) return const SizedBox.shrink();
+
+    final palette = AppPalette.of(context);
+    final preparing = snapshot.phase == DownloadPhase.preparing;
+    final percent = snapshot.phase == DownloadPhase.completed
+        ? 1.0
+        : snapshot.progress;
+    final live =
+        snapshot.phase == DownloadPhase.downloading ||
+        snapshot.phase == DownloadPhase.verifying;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Appear(
+        dy: 20,
+        child: Material(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: onOpen,
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 11, 12, 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: palette.borderStrong),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      StatusChip(phase: snapshot.phase),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          snapshot.filename,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: palette.ink,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      if (live)
+                        Text(
+                          humanSpeed(snapshot.speedBps),
+                          style: dataStyle(
+                            size: 11.5,
+                            color: palette.muted,
+                            letterSpacing: 0,
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 46,
+                        child: Text(
+                          preparing
+                              ? '准备'
+                              : '${(percent * 100).toStringAsFixed(0)}%',
+                          textAlign: TextAlign.right,
+                          style: preparing
+                              ? TextStyle(fontSize: 12, color: palette.muted)
+                              : dataStyle(
+                                  size: 12,
+                                  color: palette.ink,
+                                  letterSpacing: 0,
+                                ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: palette.faint,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 9),
+                  if (preparing)
+                    const Meter(value: null, height: 4)
+                  else if (snapshot.chunkMap.isEmpty)
+                    Meter(value: percent, height: 4, animate: true)
+                  else
+                    ShardBand(chunkMap: snapshot.chunkMap, height: 6),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Android 首次启动的目录授权。挡住主界面，直到用户选好文件夹。
 class _FolderOnboarding extends StatelessWidget {
   final AppController controller;
   const _FolderOnboarding({required this.controller});
@@ -413,89 +829,97 @@ class _FolderOnboarding extends StatelessWidget {
     final palette = AppPalette.of(context);
     return AppBackground(
       child: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const BrandMark(size: 64),
-                  const SizedBox(height: 28),
-                  Text(
-                    '先选一个下载文件夹',
-                    textAlign: TextAlign.center,
-                    style: displayStyle(size: 28, color: palette.ink),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Android 需要一次文件夹授权，墨取才能把文件保存到公共目录，'
-                    '并让你通过其他应用打开文件或所在位置。',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.7,
-                      color: palette.muted,
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: palette.accent.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: palette.accent.withValues(alpha: 0.18),
+        child: Column(
+          children: [
+            if (DesktopWindow.isSupported) const DesktopTitleBar(),
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: Appear(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const BrandMark(size: 60),
+                          const SizedBox(height: 26),
+                          Text(
+                            '先选一个下载文件夹',
+                            textAlign: TextAlign.center,
+                            style: displayStyle(size: 26, color: palette.ink),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Android 需要一次文件夹授权，墨取才能把文件保存到公共目录，'
+                            '并让你通过其他应用打开文件或所在位置。',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              height: 1.7,
+                              color: palette.muted,
+                            ),
+                          ),
+                          const SizedBox(height: 26),
+                          AppCard(
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _FolderHint(
+                                  icon: Icons.folder_open_rounded,
+                                  text: '推荐选择 Download 或 Documents 中的文件夹',
+                                ),
+                                const SizedBox(height: 12),
+                                _FolderHint(
+                                  icon: Icons.lock_outline_rounded,
+                                  text: '仅访问你授权的目录，不申请全部存储权限',
+                                ),
+                                const SizedBox(height: 12),
+                                _FolderHint(
+                                  icon: Icons.restart_alt_rounded,
+                                  text: '授权会持久保存，下次启动无需重复选择',
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          FilledButton.icon(
+                            onPressed: controller.pickingFolder
+                                ? null
+                                : () => controller.pickDownloadDirectory(
+                                    initial: true,
+                                  ),
+                            icon: controller.pickingFolder
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.folder_shared_outlined),
+                            label: Text(
+                              controller.pickingFolder ? '等待系统选择…' : '选择文件夹并继续',
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: controller.pickingFolder
+                                ? null
+                                : () => controller.pickDownloadDirectory(
+                                    initial: true,
+                                  ),
+                            child: const Text('如果取消了授权，点这里重试'),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _FolderHint(
-                          icon: Icons.folder_open_rounded,
-                          text: '推荐选择 Download 或 Documents 中的文件夹',
-                        ),
-                        const SizedBox(height: 12),
-                        _FolderHint(
-                          icon: Icons.lock_outline_rounded,
-                          text: '仅访问你授权的目录，不申请全部存储权限',
-                        ),
-                        const SizedBox(height: 12),
-                        _FolderHint(
-                          icon: Icons.restart_alt_rounded,
-                          text: '授权会持久保存，下次启动无需重复选择',
-                        ),
-                      ],
-                    ),
                   ),
-                  const SizedBox(height: 28),
-                  FilledButton.icon(
-                    onPressed: controller.pickingFolder
-                        ? null
-                        : () => controller.pickDownloadDirectory(initial: true),
-                    icon: controller.pickingFolder
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.folder_shared_outlined),
-                    label: Text(
-                      controller.pickingFolder ? '等待系统选择…' : '选择文件夹并继续',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton(
-                    onPressed: controller.pickingFolder
-                        ? null
-                        : () => controller.pickDownloadDirectory(initial: true),
-                    child: const Text('如果取消了授权，点这里重试'),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -513,7 +937,7 @@ class _FolderHint extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 19, color: palette.accent),
+        Icon(icon, size: 18, color: palette.accent),
         const SizedBox(width: 10),
         Expanded(
           child: Text(
@@ -531,33 +955,36 @@ class _NavItem {
   final IconData icon;
   final IconData selectedIcon;
   final String label;
-
-  /// 导航项右侧的计数（未完成任务数），没有就不显示。
-  final int Function(BuildContext)? badge;
+  final int badge;
 
   const _NavItem(
     this.index,
     this.icon,
     this.label, {
     IconData? selectedIcon,
-    this.badge,
+    this.badge = 0,
   }) : selectedIcon = selectedIcon ?? icon;
 }
 
-/// 导航项由 shell 在使用处补上 controller 的计数。
-List<_NavItem> _buildNavItems(AppController c) => [
+List<_NavItem> _navItems(int transferCount) => [
+  const _NavItem(0, Icons.search_rounded, '搜索'),
   _NavItem(
-    0,
-    Icons.explore_outlined,
-    '发现',
-    selectedIcon: Icons.explore_rounded,
-    badge: (_) => c.incompleteTasks.length,
+    1,
+    Icons.download_outlined,
+    '传输',
+    selectedIcon: Icons.download_rounded,
+    badge: transferCount,
   ),
-  _NavItem(1, Icons.bolt_outlined, '加速', selectedIcon: Icons.bolt_rounded),
-  _NavItem(
+  const _NavItem(
     2,
-    Icons.settings_outlined,
+    Icons.bolt_outlined,
+    '加速',
+    selectedIcon: Icons.bolt_rounded,
+  ),
+  const _NavItem(
+    3,
+    Icons.tune_outlined,
     '设置',
-    selectedIcon: Icons.settings_rounded,
+    selectedIcon: Icons.tune_rounded,
   ),
 ];

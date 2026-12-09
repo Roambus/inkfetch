@@ -7,63 +7,82 @@ import '../state/app_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-class HistoryPage extends StatelessWidget {
+/// 下载记录：传输页最下面的一块，默认只露最近几条。
+///
+/// 记录是点缀——用户真正回来找的是「上次那个文件在哪」，
+/// 所以每行都能直接打开文件或所在文件夹。
+class HistorySection extends StatefulWidget {
   final AppController controller;
-  const HistoryPage({super.key, required this.controller});
+  const HistorySection({super.key, required this.controller});
 
-  AppController get c => controller;
+  @override
+  State<HistorySection> createState() => _HistorySectionState();
+}
+
+class _HistorySectionState extends State<HistorySection> {
+  static const _collapsedCount = 5;
+  bool _showAll = false;
+
+  AppController get c => widget.controller;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PageHead(
-                title: '记录',
-                subtitle: '完成、取消与失败的下载都会留在这里。',
-                trailing: c.history.isEmpty
-                    ? null
-                    : TextButton.icon(
-                        onPressed: () => _confirmClear(context),
-                        icon: const Icon(Icons.delete_sweep_outlined, size: 16),
-                        label: const Text('清空'),
-                      ),
-              ),
-              const SizedBox(height: 22),
-              if (c.history.isEmpty)
-                AppCard(
-                  child: EmptyState(
-                    icon: Icons.schedule_rounded,
-                    title: '还没有下载记录',
-                    description: '完成的下载会记录在这里，可直接打开文件或所在文件夹。',
-                    action: OutlinedButton.icon(
-                      onPressed: () => c.setTab(0),
-                      icon: const Icon(Icons.link_rounded, size: 17),
-                      label: const Text('去下载'),
-                    ),
-                  ),
-                )
-              else
-                AppCard(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < c.history.length; i++) ...[
-                        if (i > 0) Divider(height: 1, color: palette.border),
-                        _HistoryRow(controller: c, entry: c.history[i]),
-                      ],
-                    ],
-                  ),
+    final entries = c.history;
+    if (entries.isEmpty) {
+      return AppCard(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+        child: Row(
+          children: [
+            Icon(Icons.schedule_rounded, size: 18, color: palette.faint),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '还没有下载记录。完成的下载会留在这里，可以直接打开文件。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: palette.muted,
+                  height: 1.6,
                 ),
-            ],
-          ),
+              ),
+            ),
+          ],
         ),
+      );
+    }
+
+    final visible = _showAll ? entries : entries.take(_collapsedCount).toList();
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionHeader(
+            title: '下载记录',
+            subtitle: '完成、取消与失败的下载都会留在这里',
+            trailing: TextButton.icon(
+              onPressed: () => _confirmClear(context),
+              icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+              label: const Text('清空'),
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (var i = 0; i < visible.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: palette.border),
+            _HistoryRow(controller: c, entry: visible[i]),
+          ],
+          if (entries.length > _collapsedCount)
+            TextButton.icon(
+              onPressed: () => setState(() => _showAll = !_showAll),
+              icon: Icon(
+                _showAll
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                size: 17,
+              ),
+              label: Text(_showAll ? '收起' : '展开全部 ${entries.length} 条'),
+            ),
+        ],
       ),
     );
   }
@@ -110,7 +129,7 @@ class _HistoryRow extends StatelessWidget {
         : (entry.status == 'cancelled' ? '已取消' : '失败');
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -132,7 +151,7 @@ class _HistoryRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13.5,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: palette.ink,
                   ),
@@ -145,7 +164,11 @@ class _HistoryRow extends StatelessWidget {
                   children: [
                     Text(
                       statusText,
-                      style: TextStyle(fontSize: 11, color: color),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     Text(
                       '${humanBytes(entry.total)} · ${humanSpeed(entry.speedBps)}',
@@ -186,8 +209,7 @@ class _HistoryRow extends StatelessWidget {
               icon: const Icon(Icons.open_in_new_rounded, size: 17),
             ),
             // 「打开文件夹」只在完成时给：取消或失败的任务没有这个文件，
-            // 点了只会定位到一个空目录（或者干脆什么也不发生），
-            // 看起来像按钮坏了。
+            // 点了只会定位到一个空目录，看起来像按钮坏了。
             IconButton(
               tooltip: '打开文件夹',
               onPressed: () => controller.openHistoryFolder(entry),
@@ -201,9 +223,11 @@ class _HistoryRow extends StatelessWidget {
               switch (action) {
                 case 'copy':
                   await Clipboard.setData(ClipboardData(text: entry.url));
+                  controller.notify('已复制原始链接');
                   break;
                 case 'delete':
                   await controller.deleteHistoryEntry(entry);
+                  controller.notify('已删除这条记录');
                   break;
               }
             },

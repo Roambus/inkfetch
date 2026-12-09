@@ -10,6 +10,8 @@ import '../state/app_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
+/// 设置页：整页都是点缀，所以按「多久会动一次」排序——
+/// 保存位置和外观在最上面，镜像与关于放在最后并折叠。
 class SettingsPage extends StatelessWidget {
   final AppController controller;
   const SettingsPage({super.key, required this.controller});
@@ -20,62 +22,67 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 920),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PageHead(
-                title: '设置',
-                subtitle: '保存、下载和网络选项都在这里，修改后立即生效。',
-                trailing: TextButton.icon(
-                  onPressed: () async {
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('恢复下载默认设置？'),
-                        content: const Text(
-                          '连接数、探测精度、完整性校验和 API 备用通道将恢复默认；保存目录、主题和中转地址不受影响。',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('取消'),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pad = constraints.maxWidth < 600 ? 18.0 : 32.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(pad, 22, pad, 36),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kContentWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PageHead(
+                    title: '设置',
+                    subtitle: '保存、下载和网络选项都在这里，修改后立即生效。',
+                    trailing: TextButton.icon(
+                      onPressed: () async {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            title: const Text('恢复下载默认设置？'),
+                            content: const Text(
+                              '连接数、探测精度、完整性校验和 API 备用通道将恢复默认；保存目录、主题和中转地址不受影响。',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('取消'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: const Text('恢复'),
+                              ),
+                            ],
                           ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('恢复'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (confirmed == true) await c.resetDownloadSettings();
-                  },
-                  icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                  label: const Text('恢复默认'),
-                ),
+                        );
+                        if (confirmed == true) await c.resetDownloadSettings();
+                      },
+                      icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                      label: const Text('恢复默认'),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  _buildDestination(context),
+                  const SizedBox(height: 12),
+                  _buildPerformance(context),
+                  const SizedBox(height: 12),
+                  _buildDiscovery(context),
+                  const SizedBox(height: 12),
+                  _buildRelay(context),
+                  const SizedBox(height: 12),
+                  _buildAppearance(context),
+                  const SizedBox(height: 12),
+                  _buildMirrors(context),
+                  const SizedBox(height: 12),
+                  _buildAbout(context),
+                ],
               ),
-              const SizedBox(height: 22),
-              _buildDestination(context),
-              const SizedBox(height: 12),
-              _buildPerformance(context),
-              const SizedBox(height: 12),
-              _buildDiscovery(context),
-              const SizedBox(height: 12),
-              _buildRelay(context),
-              const SizedBox(height: 12),
-              _buildAppearance(context),
-              const SizedBox(height: 12),
-              _buildMirrors(context),
-              const SizedBox(height: 12),
-              _buildAbout(context),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -94,7 +101,7 @@ class SettingsPage extends StatelessWidget {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: palette.surfaceAlt,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(13),
             ),
             child: Row(
               children: [
@@ -213,7 +220,6 @@ class SettingsPage extends StatelessWidget {
           _SwitchRow(
             title: 'SHA-256 完整性校验',
             // 通用直链要单独说明：它没有官方 digest 可对，只能算出来给用户看。
-            // 不写这句的话，用户看到「校验开着」会以为连通用链接也有官方背书。
             subtitle:
                 '完成后计算哈希；Release 会与 GitHub 官方 digest 比对，'
                 '通用直链只能算出哈希供自行核对',
@@ -375,26 +381,25 @@ class SettingsPage extends StatelessWidget {
   Widget _buildMirrors(BuildContext context) {
     final lanes = ['official', 'cdn', 'proxy', 'domain'];
     return AppCard(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SectionHeader(
-            title: '镜像管理',
-            subtitle:
-                '已启用 ${c.enabledMirrorCount} / ${builtinMirrors.length} 个镜像，'
-                '关闭后会跳过该源',
-            trailing: TextButton(
-              onPressed: c.resetMirrors,
-              child: const Text('全部启用'),
-            ),
-          ),
-          const SizedBox(height: 6),
-          for (var i = 0; i < lanes.length; i++) ...[
-            if (i > 0) Divider(color: AppPalette.of(context).border),
-            _MirrorGroup(lane: lanes[i], controller: c),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 10),
+      child: Collapsible(
+        title: '镜像管理',
+        subtitle:
+            '已启用 ${c.enabledMirrorCount} / ${builtinMirrors.length} 个镜像，'
+            '关闭后会跳过该源',
+        trailing: TextButton(
+          onPressed: c.resetMirrors,
+          child: const Text('全部启用'),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < lanes.length; i++) ...[
+              if (i > 0) Divider(color: AppPalette.of(context).border),
+              _MirrorGroup(lane: lanes[i], controller: c),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -498,7 +503,6 @@ class SettingsPage extends StatelessWidget {
   /// 更新检查这一行。
   ///
   /// 显示三件事：现在是否最新、上次什么时候查过、一个可以手动重查的按钮。
-  /// 「官网」不是隐藏链接，就写在这里——用户想找下载页时不该去翻文档。
   Widget _buildUpdateRow(BuildContext context, AppPalette palette) {
     final result = c.updateResult;
     final checkedAt = c.settings.lastUpdateCheck;
@@ -586,7 +590,7 @@ class SettingsPage extends StatelessWidget {
   }
 }
 
-/// 分段式主题选择，选中项改用边框与文字颜色区分，不使用填充色块。
+/// 分段式主题选择，选中项用朱砂描边与文字颜色区分。
 class _ThemeChoice extends StatelessWidget {
   final String value;
   final ValueChanged<String> onChanged;
@@ -607,12 +611,16 @@ class _ThemeChoice extends StatelessWidget {
           if (i > 0) const SizedBox(width: 8),
           Expanded(
             child: InkWell(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(12),
               onTap: () => onChanged(options[i].$1),
-              child: Container(
-                height: 44,
+              child: AnimatedContainer(
+                duration: Motion.quick,
+                height: 46,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
+                  color: value == options[i].$1
+                      ? palette.accentWash
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: value == options[i].$1
                         ? palette.accent
@@ -660,9 +668,6 @@ class _ThemeChoice extends StatelessWidget {
 }
 
 /// 中转服务器地址的输入框。
-///
-/// 校验放在输入时就做（[relayBaseUrlError]），保存时才把尾部斜杠去掉：
-/// 让用户实时看到「还差什么」，而不是等到按了按钮才被打回。
 class _RelayUrlField extends StatefulWidget {
   final String initialValue;
   final ValueChanged<String?> onSubmitted;
@@ -708,9 +713,9 @@ class _RelayUrlFieldState extends State<_RelayUrlField> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: borderColor),
           ),
           child: Row(
@@ -821,7 +826,7 @@ class _RelayTestLine extends StatelessWidget {
                     '连不上：${result.error ?? '原因未知'}',
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: palette.muted,
+                      color: palette.danger,
                       height: 1.5,
                     ),
                   ),
@@ -913,7 +918,7 @@ class _MirrorGroupState extends State<_MirrorGroup> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() => _open = !_open),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -939,7 +944,7 @@ class _MirrorGroupState extends State<_MirrorGroup> {
                 const Spacer(),
                 AnimatedRotation(
                   turns: _open ? 0.5 : 0,
-                  duration: const Duration(milliseconds: 160),
+                  duration: Motion.quick,
                   child: Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 18,

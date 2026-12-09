@@ -211,7 +211,7 @@ void main() {
       brightness: Brightness.dark,
       repository: true,
     );
-    expect(find.text('INKFETCH'), findsOneWidget);
+    expect(find.text('墨取'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     controller.downloadSection = 1;

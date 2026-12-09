@@ -10,6 +10,7 @@
 #include "native_store.h"
 #include "proxy_channel.h"
 #include "win32_window.h"
+#include "window_channel.h"
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -38,8 +39,19 @@ class FlutterWindow : public Win32Window {
   // hosts 写入通道（带提权副作用，单独一条通道）。
   std::unique_ptr<HostsChannel> hosts_channel_;
 
+  // Flutter 视图子窗口的消息处理：只补无边框窗口的边框命中测试。
+  static LRESULT CALLBACK ChildWindowProc(HWND window,
+                                          UINT message,
+                                          WPARAM wparam,
+                                          LPARAM lparam,
+                                          UINT_PTR subclass_id,
+                                          DWORD_PTR ref_data);
+
   // Windows 系统代理（PAC）通道：只改当前用户注册表，不需要提权。
   std::unique_ptr<ProxyChannel> proxy_channel_;
+
+  // 无边框窗口的窗口操作通道：最小化 / 最大化 / 关闭 / 拖动。
+  std::unique_ptr<WindowChannel> window_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -220,7 +220,7 @@ class _ChoicePickerState extends State<ChoicePicker> {
     return Dialog(
       backgroundColor: palette.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: palette.border),
       ),
       child: ConstrainedBox(
@@ -518,7 +518,7 @@ class _ChoiceRow extends StatelessWidget {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        color: selected ? palette.accent.withValues(alpha: 0.06) : null,
+        color: selected ? palette.accentWash : null,
         child: Row(
           children: [
             // 选中标记用一条短竖线，与界面上其它「当前位置」的表达一致，

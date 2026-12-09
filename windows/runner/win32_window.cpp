@@ -144,6 +144,13 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  // 创建窗口时系统只计算了一次非客户区（标题栏与边框）。样式没变，
+  // 所以这里主动要求重算一次，让 WM_NCCALCSIZE 立刻生效，
+  // 否则要等到用户第一次缩放窗口才会变成无边框。
+  SetWindowPos(window, nullptr, 0, 0, 0, 0,
+               SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                   SWP_NOACTIVATE);
+
   UpdateTheme(window);
 
   return OnCreate();
@@ -179,6 +186,76 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    // 无边框窗口：保留 WS_OVERLAPPEDWINDOW 的样式位（贴靠、最小/最大化、
+    // 动画与 DWM 阴影都依赖它），但把非客户区压成 0，系统标题栏和边框
+    // 不再绘制，标题栏由 Flutter 自绘。
+    case WM_NCCALCSIZE:
+      if (wparam == TRUE) {
+        if (IsZoomed(hwnd)) {
+          // 最大化时系统会把窗口向外扩一个边框厚度，好让「常规客户区」
+          // 正好铺满工作区。非客户区已经被去掉，这里把多出来的部分收回来，
+          // 否则界面会越出屏幕边缘、窗口按钮被切掉一半。
+          auto* params = reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam);
+          const int border = GetSystemMetrics(SM_CXSIZEFRAME) +
+                             GetSystemMetrics(SM_CXPADDEDBORDER);
+          params->rgrc[0].left += border;
+          params->rgrc[0].right -= border;
+          params->rgrc[0].top += border;
+          params->rgrc[0].bottom -= border;
+        }
+        return 0;
+      }
+      break;
+
+    // 最大化时把窗口尺寸钉在显示器工作区，避免无边框窗口越到任务栏下面。
+    case WM_GETMINMAXINFO: {
+      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO monitor_info{};
+      monitor_info.cbSize = sizeof(monitor_info);
+      if (GetMonitorInfo(monitor, &monitor_info)) {
+        info->ptMaxPosition.x =
+            monitor_info.rcWork.left - monitor_info.rcMonitor.left;
+        info->ptMaxPosition.y =
+            monitor_info.rcWork.top - monitor_info.rcMonitor.top;
+        info->ptMaxSize.x =
+            monitor_info.rcWork.right - monitor_info.rcWork.left;
+        info->ptMaxSize.y =
+            monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+      }
+      return 0;
+    }
+
+    // 客户区已经覆盖整窗，系统的边框命中测试不再生效，这里补回四边与
+    // 四角的缩放热区，窗口仍然可以像普通窗口一样拖大拖小。
+    case WM_NCHITTEST: {
+      const LRESULT hit = DefWindowProc(hwnd, message, wparam, lparam);
+      if (hit != HTCLIENT && hit != HTNOWHERE) return hit;
+      if (IsZoomed(hwnd)) return HTCLIENT;
+
+      const POINT cursor = {static_cast<short>(LOWORD(lparam)),
+                            static_cast<short>(HIWORD(lparam))};
+      RECT rect;
+      GetWindowRect(hwnd, &rect);
+      const int border = GetSystemMetrics(SM_CXSIZEFRAME) +
+                         GetSystemMetrics(SM_CXPADDEDBORDER);
+
+      const bool left = cursor.x < rect.left + border;
+      const bool right = cursor.x >= rect.right - border;
+      const bool top = cursor.y < rect.top + border;
+      const bool bottom = cursor.y >= rect.bottom - border;
+
+      if (top && left) return HTTOPLEFT;
+      if (top && right) return HTTOPRIGHT;
+      if (bottom && left) return HTBOTTOMLEFT;
+      if (bottom && right) return HTBOTTOMRIGHT;
+      if (left) return HTLEFT;
+      if (right) return HTRIGHT;
+      if (top) return HTTOP;
+      if (bottom) return HTBOTTOM;
+      return HTCLIENT;
+    }
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

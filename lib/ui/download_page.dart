@@ -3,64 +3,79 @@ import 'package:flutter/material.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../state/app_controller.dart';
+import 'history_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-class DownloadPage extends StatelessWidget {
+/// 传输页：所有「正在发生」和「发生过」的下载都在这里。
+///
+/// 顺序按用户此刻最关心的排：当前任务 → 队列 → 未完成 → 记录。
+/// 记录放在最后并默认折叠，因为它只是点缀。
+class TransfersPage extends StatelessWidget {
   final AppController controller;
-  const DownloadPage({super.key, required this.controller});
+  const TransfersPage({super.key, required this.controller});
 
   AppController get c => controller;
 
   @override
   Widget build(BuildContext context) {
     final snapshot = c.snapshot;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(22, 26, 22, 40),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 880),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              PageHead(
-                title: '任务',
-                subtitle: snapshot == null
-                    ? '当前没有下载。在「发现」页粘贴链接即可开始。'
-                    : '进度、来源分配与分片状态。',
-                trailing: snapshot == null
-                    ? null
-                    : StatusChip(phase: snapshot.phase),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pad = constraints.maxWidth < 600 ? 18.0 : 32.0;
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(pad, 22, pad, 36),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kContentWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  PageHead(
+                    title: '传输',
+                    subtitle: snapshot == null
+                        ? '当前没有下载。回到搜索粘贴一个链接即可开始。'
+                        : '进度、来源分配与分片状态。',
+                    trailing: snapshot == null
+                        ? null
+                        : StatusChip(phase: snapshot.phase),
+                  ),
+                  const SizedBox(height: 20),
+                  if (snapshot == null)
+                    _buildEmpty(context)
+                  else ...[
+                    _buildProgress(context, snapshot),
+                    if (c.copyingToFolder) ...[
+                      const SizedBox(height: 12),
+                      _buildCopy(context),
+                    ],
+                    if (snapshot.error != null) ...[
+                      const SizedBox(height: 12),
+                      _buildNotice(
+                        context,
+                        snapshot.error!,
+                        severe: snapshot.phase == DownloadPhase.failed,
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    _buildSites(context, snapshot),
+                  ],
+                  if (c.queuedUrls.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildQueue(context),
+                  ],
+                  if (c.incompleteTasks.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildIncomplete(context),
+                  ],
+                  const SizedBox(height: 12),
+                  HistorySection(controller: c),
+                ],
               ),
-              const SizedBox(height: 24),
-              if (snapshot == null)
-                _buildEmpty(context)
-              else ...[
-                _buildProgress(context, snapshot),
-                if (c.copyingToFolder) ...[
-                  const SizedBox(height: 12),
-                  _buildCopy(context),
-                ],
-                if (snapshot.error != null &&
-                    snapshot.phase != DownloadPhase.failed) ...[
-                  const SizedBox(height: 12),
-                  _buildNotice(context, snapshot.error!),
-                ],
-                const SizedBox(height: 12),
-                _buildSites(context, snapshot),
-              ],
-              if (c.queuedUrls.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _buildQueue(context),
-              ],
-              if (c.incompleteTasks.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _buildIncomplete(context),
-              ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -70,17 +85,19 @@ class DownloadPage extends StatelessWidget {
       child: EmptyState(
         icon: Icons.south_rounded,
         title: '还没有正在进行的下载',
-        description: '在「发现」页粘贴一个 GitHub 链接开始。断掉的下载会留在这里，随时可以接着下。',
+        description: '在搜索页粘贴一个 GitHub 链接开始。断掉的下载会留在这里，随时可以接着下。',
         action: OutlinedButton(
-          onPressed: () => c.setTab(0),
-          child: const Text('去粘贴链接'),
+          onPressed: () {
+            c.setTab(0);
+            c.setDownloadSection(0);
+          },
+          child: const Text('去搜索'),
         ),
       ),
     );
   }
 
-  /// 进度区：把百分比、速度、分片带放在一张面板里，
-  /// 分数线以上的信息少而重，以下的信息多而轻。
+  /// 进度区：数字是主角，分片带是这台机器真正的样子。
   Widget _buildProgress(BuildContext context, DownloadSnapshot snapshot) {
     final palette = AppPalette.of(context);
     final percent = snapshot.phase == DownloadPhase.completed
@@ -96,39 +113,69 @@ class DownloadPage extends StatelessWidget {
         snapshot.phase == DownloadPhase.paused;
 
     return AppCard(
-      padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+      padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            snapshot.filename,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            snapshot.destPath.isEmpty
-                ? c.preparationMessage
-                : snapshot.destPath,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.5,
-              color: palette.faint,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      snapshot.filename,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      snapshot.destPath.isEmpty
+                          ? c.preparationMessage
+                          : snapshot.destPath,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: palette.faint,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (done)
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0.6, end: 1),
+                  duration: Motion.slow,
+                  curve: Motion.emphasized,
+                  builder: (context, value, child) =>
+                      Transform.scale(scale: value, child: child),
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: palette.positive.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 19,
+                      color: palette.positive,
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 22),
-          // 数字是这一页的主角：百分比巨大，速度紧跟。
-          // 窄屏时速度换到百分比下方，避免挤压。
           LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 430;
               final percentBlock = preparing
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         SizedBox(
                           width: 22,
@@ -142,7 +189,7 @@ class DownloadPage extends StatelessWidget {
                         Text(
                           '正在准备',
                           style: TextStyle(
-                            fontSize: compact ? 25 : 30,
+                            fontSize: compact ? 24 : 29,
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.6,
                             color: palette.ink,
@@ -154,15 +201,22 @@ class DownloadPage extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          (percent * 100).toStringAsFixed(1),
-                          style: TextStyle(
-                            fontSize: compact ? 44 : 52,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -1.8,
-                            height: 0.95,
-                            color: failed ? palette.danger : palette.ink,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0, end: percent),
+                          duration: Motion.base,
+                          curve: Motion.out,
+                          builder: (context, value, _) => Text(
+                            (value * 100).toStringAsFixed(1),
+                            style: TextStyle(
+                              fontSize: compact ? 44 : 54,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -1.8,
+                              height: 0.95,
+                              color: failed ? palette.danger : palette.ink,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
                         Padding(
@@ -233,8 +287,6 @@ class DownloadPage extends StatelessWidget {
             },
           ),
           const SizedBox(height: 18),
-          // 分片带：这个应用真正的样子。多镜像供给一个文件，
-          // 颜色就是供给它的源，所以图例紧贴在下面。
           if (preparing) ...[
             const SizedBox(height: 22),
             Meter(value: null, height: 10),
@@ -247,7 +299,7 @@ class DownloadPage extends StatelessWidget {
             ),
             const SizedBox(height: 18),
           ] else if (!verifying) ...[
-            ShardBand(chunkMap: snapshot.chunkMap, height: 52),
+            ShardBand(chunkMap: snapshot.chunkMap, height: 46),
             if (snapshot.sites.isNotEmpty) ...[
               const SizedBox(height: 14),
               Wrap(
@@ -256,7 +308,7 @@ class DownloadPage extends StatelessWidget {
                 children: [
                   for (var i = 0; i < snapshot.sites.length; i++)
                     LegendDot(
-                      color: siteColor(i),
+                      color: palette.site(i),
                       label: snapshot.sites[i].name,
                     ),
                   LegendDot(color: palette.danger, label: '重试中'),
@@ -265,10 +317,8 @@ class DownloadPage extends StatelessWidget {
               ),
             ],
           ] else
-            Meter(value: null, height: 52),
+            Meter(value: null, height: 46),
           const SizedBox(height: 11),
-          // 字节数与分片数在窄屏会挤，用 Wrap 让它们自然换行。
-          // 这两行含中文，不能用等宽字体（等宽字体没有中文字形，会出方块）。
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             spacing: 12,
@@ -298,7 +348,7 @@ class DownloadPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          Divider(height: 1),
+          Divider(height: 1, color: palette.border),
           const SizedBox(height: 18),
           ReadingStrip(
             items: [
@@ -445,14 +495,19 @@ class DownloadPage extends StatelessWidget {
     );
   }
 
-  Widget _buildNotice(BuildContext context, String message) {
+  Widget _buildNotice(
+    BuildContext context,
+    String message, {
+    bool severe = false,
+  }) {
     final palette = AppPalette.of(context);
+    final color = severe ? palette.danger : palette.warning;
     return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      color: palette.warning.withValues(alpha: 0.05),
+      color: color.withValues(alpha: 0.05),
       child: Row(
         children: [
-          Icon(Icons.info_outline_rounded, size: 15, color: palette.warning),
+          Icon(Icons.info_outline_rounded, size: 15, color: color),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -469,26 +524,33 @@ class DownloadPage extends StatelessWidget {
     );
   }
 
+  /// 来源分配：默认收起。想知道「谁在供给这个文件」的人点开看。
   Widget _buildSites(BuildContext context, DownloadSnapshot snapshot) {
     final palette = AppPalette.of(context);
     return AppCard(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const SectionHeader(
-            title: '来源分配',
-            subtitle: '按实测速度加权分配线程，失效源自动降权或停用',
-          ),
-          const SizedBox(height: 10),
-          if (snapshot.sites.isEmpty)
-            Text('暂无来源信息', style: TextStyle(fontSize: 12, color: palette.muted))
-          else
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+      child: Collapsible(
+        title: '来源分配',
+        subtitle: snapshot.sites.isEmpty
+            ? '暂无来源信息'
+            : '${snapshot.sites.length} 个源，按实测速度加权分配线程',
+        trailing: snapshot.sites.isEmpty
+            ? null
+            : QuietTag(text: '${snapshot.sites.length} 源'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             for (var i = 0; i < snapshot.sites.length; i++) ...[
-              if (i > 0) Divider(height: 1),
+              if (i > 0) Divider(height: 1, color: palette.border),
               SiteLaneRow(site: snapshot.sites[i], index: i),
             ],
-        ],
+            const SizedBox(height: 6),
+            Text(
+              '失效源会自动降权或停用。',
+              style: TextStyle(fontSize: 11, color: palette.faint, height: 1.6),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -510,7 +572,7 @@ class DownloadPage extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           for (var i = 0; i < c.queuedUrls.length; i++) ...[
-            if (i > 0) Divider(height: 1),
+            if (i > 0) Divider(height: 1, color: palette.border),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -623,7 +685,8 @@ class DownloadPage extends StatelessWidget {
                 ],
               ),
             ),
-            if (task != c.incompleteTasks.last) Divider(height: 1),
+            if (task != c.incompleteTasks.last)
+              Divider(height: 1, color: palette.border),
           ],
         ],
       ),

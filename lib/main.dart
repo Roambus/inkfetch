@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'core/cli.dart';
+import 'core/desktop_window.dart';
 import 'state/accel_controller.dart';
 import 'state/app_controller.dart';
 import 'ui/app_shell.dart';
@@ -27,15 +28,19 @@ Future<void> main(List<String> arguments) async {
   }
 
   WidgetsFlutterBinding.ensureInitialized();
+  // 无边框窗口的最大化状态由系统改变时需要同步按钮图标；其他平台无操作。
+  DesktopWindow.listen();
+  final controller = AppController();
+  // 加速控制器要读设置里的中转地址：以前这里没接线，设置页填了服务器
+  // 加速页也永远显示「未配置」。
+  final accel = AccelController(settingsReader: () => controller.settings);
   runZonedGuarded(
     () {
       FlutterError.onError = (details) {
         FlutterError.presentError(details);
         if (kReleaseMode) debugPrint('界面异常：${details.exception}');
       };
-      runApp(
-        InkFetchApp(controller: AppController(), accel: AccelController()),
-      );
+      runApp(InkFetchApp(controller: controller, accel: accel));
     },
     (error, stack) {
       debugPrint('未捕获异常：$error');
@@ -55,11 +60,13 @@ class InkFetchApp extends StatefulWidget {
 
 class _InkFetchAppState extends State<InkFetchApp> {
   late String _theme;
+  String? _relayUrl;
 
   @override
   void initState() {
     super.initState();
     _theme = widget.controller.settings.theme;
+    _relayUrl = widget.controller.settings.relayBaseUrl;
     widget.controller.addListener(_onControllerChanged);
     widget.controller.init();
   }
@@ -72,6 +79,12 @@ class _InkFetchAppState extends State<InkFetchApp> {
 
   /// 只有主题变化时才重建 MaterialApp，避免下载进度刷新导致整棵树反复重建。
   void _onControllerChanged() {
+    // 中转地址改了，加速页上一次的测速结论就作废。
+    final relay = widget.controller.settings.relayBaseUrl;
+    if (relay != _relayUrl) {
+      _relayUrl = relay;
+      widget.accel.onRelayBaseUrlChanged();
+    }
     final next = widget.controller.settings.theme;
     if (next == _theme) return;
     _theme = next;

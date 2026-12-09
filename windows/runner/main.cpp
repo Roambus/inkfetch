@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -82,6 +83,21 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(*project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
+  // 高 DPI 下 1280x720 逻辑像素可能比屏幕还大，无边框窗口右上角的
+  // 最小化/关闭按钮就会落到屏幕外。初始尺寸按工作区收敛，留一点边距。
+  RECT work_area{};
+  if (::SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0)) {
+    const double scale = ::GetDpiForSystem() / 96.0;
+    const int work_width =
+        static_cast<int>((work_area.right - work_area.left) / scale);
+    const int work_height =
+        static_cast<int>((work_area.bottom - work_area.top) / scale);
+    const int max_width = std::max(800, work_width - 40);
+    const int max_height = std::max(600, work_height - 40);
+    size = Win32Window::Size(
+        static_cast<unsigned int>(std::min(1280, max_width)),
+        static_cast<unsigned int>(std::min(720, max_height)));
+  }
   // Window title: "Mo Qu" (Chinese brand name), written as Unicode escapes
   // so the source stays ASCII-safe regardless of the compiler code page.
   if (!window.Create(L"\u58A8\u53D6", origin, size)) {

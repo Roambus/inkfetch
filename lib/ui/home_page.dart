@@ -5,8 +5,8 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../core/app_info.dart';
 import '../core/discovery.dart';
 import '../core/format.dart';
-import '../core/markdown_links.dart';
 import '../core/github_release.dart';
+import '../core/markdown_links.dart';
 import '../core/models.dart';
 import '../core/platform.dart';
 import '../core/site_parser.dart';
@@ -82,10 +82,18 @@ class ChoiceChain {
   }
 }
 
+/// 搜索页：整件事只有一个入口——上面那条搜索框。
+///
+/// 结果只有三种形态：仓库详情（README + Release 资产）、仓库列表、单个文件。
+/// 三种都直接给出下载动作，不让用户再去找「下一步在哪」。
 class HomePage extends StatefulWidget {
   final AppController controller;
 
-  const HomePage({super.key, required this.controller});
+  /// 搜索框焦点。由外壳传入，Ctrl+K 这类全局快捷键才能聚焦到这里；
+  /// 不传就自建一个。
+  final FocusNode? searchFocus;
+
+  const HomePage({super.key, required this.controller, this.searchFocus});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -93,7 +101,12 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final TextEditingController _text = TextEditingController();
-  final FocusNode _focus = FocusNode();
+  late final FocusNode _focus = widget.searchFocus ?? FocusNode();
+  final ScrollController _scroll = ScrollController();
+
+  /// 当前内容形态。形态一变就回到顶部：打开仓库、看搜索结果、
+  /// 回到空门面，都应该从第一行读起，而不是停在上一屏的偏移上。
+  String _mode = '';
 
   AppController get c => widget.controller;
 
@@ -109,13 +122,15 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _text.text = c.urlInput;
     c.addListener(_syncInput);
+    _focus.addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
     c.removeListener(_syncInput);
     _text.dispose();
-    _focus.dispose();
+    if (widget.searchFocus == null) _focus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -126,6 +141,24 @@ class _HomePageState extends State<HomePage> {
       text: c.urlInput,
       selection: TextSelection.collapsed(offset: c.urlInput.length),
     );
+  }
+
+  /// 形态切换时回到顶部。
+  void _syncMode() {
+    final mode = c.repositoryDetail != null
+        ? 'detail'
+        : c.searching || c.openingRepository
+        ? 'loading'
+        : c.discoveryResult != null
+        ? 'result'
+        : 'empty';
+    if (mode == _mode) return;
+    _mode = mode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      if (_scroll.offset == 0) return;
+      _scroll.jumpTo(0);
+    });
   }
 
   void _fill(String value, {bool submit = false}) {
@@ -173,42 +206,40 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
     return AnimatedBuilder(
       animation: c,
       builder: (context, _) {
+        _syncMode();
         return LayoutBuilder(
           builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 900;
+            final pad = constraints.maxWidth < 600 ? 18.0 : 32.0;
             return CustomScrollView(
+              controller: _scroll,
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      constraints.maxWidth < 600 ? 18 : 32,
-                      24,
-                      constraints.maxWidth < 600 ? 18 : 32,
-                      12,
-                    ),
+                    padding: EdgeInsets.fromLTRB(pad, 22, pad, 14),
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 1120),
+                        constraints: const BoxConstraints(
+                          maxWidth: kContentWidth,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildHeader(palette),
-                            const SizedBox(height: 18),
-                            _buildSearchBox(palette),
+                            _buildHeader(pad),
+                            const SizedBox(height: 16),
+                            _buildSearchBox(),
                             const SizedBox(height: 10),
-                            _buildDestination(palette),
+                            _buildDestination(),
                           ],
                         ),
                       ),
                     ),
                   ),
                 ),
-                ..._buildContentSlivers(context, palette, wide),
-                const SliverToBoxAdapter(child: SizedBox(height: 36)),
+                ..._buildContentSlivers(pad),
+                const SliverToBoxAdapter(child: SizedBox(height: 32)),
               ],
             );
           },
@@ -217,56 +248,32 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildHeader(AppPalette palette) {
+  Widget _buildHeader(double pad) {
+    final palette = AppPalette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final inDetail = c.repositoryDetail != null;
+    final inResult = c.discoveryResult != null;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  if (c.repositoryDetail == null &&
-                      c.discoveryResult == null &&
-                      !narrow) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.accent.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        'GITHUB DOWNLOADER',
-                        style: dataStyle(size: 9, color: palette.accent),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Flexible(
-                    child: Text(
-                      c.repositoryDetail != null
-                          ? '仓库详情'
-                          : c.discoveryResult == null
-                          ? '发现好项目，直接拿到文件'
-                          : '搜索结果',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: displayStyle(
-                        size: narrow ? 23 : 32,
-                        color: palette.ink,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 7),
               Text(
-                c.repositoryDetail != null
-                    ? 'README、源码和 Release 资产集中呈现，选择即可下载。'
+                inDetail
+                    ? '仓库详情'
+                    : inResult
+                    ? '搜索结果'
+                    : '发现好项目，直接拿到文件',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: displayStyle(size: narrow ? 23 : 29, color: palette.ink),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                inDetail
+                    ? 'README、源码和 Release 资产集中呈现，点一下就下。'
                     : '项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。',
                 style: TextStyle(
                   fontSize: 13,
@@ -277,7 +284,7 @@ class _HomePageState extends State<HomePage> {
             ],
           ),
         ),
-        if (c.repositoryDetail != null || c.discoveryResult != null)
+        if (inDetail || inResult)
           TextButton.icon(
             onPressed: c.clearSearch,
             icon: const Icon(Icons.arrow_back_rounded, size: 17),
@@ -287,49 +294,53 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildSearchBox(AppPalette palette) {
-    return Container(
+  /// 搜索框：整页最重的一块。聚焦时描边换成朱砂并带一圈淡光。
+  Widget _buildSearchBox() {
+    final palette = AppPalette.of(context);
+    final focused = _focus.hasFocus;
+    return AnimatedContainer(
+      duration: Motion.quick,
+      curve: Motion.out,
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            palette.accent.withValues(alpha: 0.12),
-            palette.cyan.withValues(alpha: 0.07),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: focused ? palette.accent : palette.borderStrong,
+          width: focused ? 1.5 : 1,
         ),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: palette.accent.withValues(alpha: 0.2)),
+        boxShadow: [
+          BoxShadow(
+            color: palette.accent.withValues(alpha: focused ? 0.14 : 0),
+            blurRadius: 22,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
-      padding: const EdgeInsets.all(7),
-      child: Container(
-        decoration: BoxDecoration(
-          color: palette.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: palette.border),
-          boxShadow: [
-            BoxShadow(
-              color: palette.accent.withValues(alpha: 0.07),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.fromLTRB(16, 3, 6, 3),
-        child: Row(
-          children: [
-            Icon(Icons.search_rounded, color: palette.accent, size: 22),
-            const SizedBox(width: 12),
-            Expanded(
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Icon(
+            Icons.search_rounded,
+            color: focused ? palette.accent : palette.faint,
+            size: 22,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: CallbackShortcuts(
+              // Esc：正在输入时把焦点交回页面，键盘收起、光晕退去。
+              bindings: {
+                const SingleActivator(LogicalKeyboardKey.escape): () =>
+                    _focus.unfocus(),
+              },
               child: TextField(
                 controller: _text,
                 focusNode: _focus,
                 onChanged: c.setUrl,
                 onSubmitted: _search,
                 textInputAction: TextInputAction.search,
-                style: const TextStyle(fontSize: 14.5),
+                style: const TextStyle(fontSize: 15),
                 decoration: const InputDecoration(
-                  hintText: '搜索项目、用户、仓库或粘贴文件链接',
+                  hintText: '搜索项目、用户、仓库，或粘贴文件链接',
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -338,44 +349,45 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
             ),
-            if (_text.text.isNotEmpty)
-              IconButton(
-                tooltip: '清空',
-                onPressed: () {
-                  _text.clear();
-                  c.clearSearch();
-                },
-                icon: const Icon(Icons.close_rounded, size: 18),
-              ),
+          ),
+          if (_text.text.isNotEmpty)
             IconButton(
-              tooltip: '粘贴并搜索',
-              onPressed: c.searching ? null : _pasteAndSearch,
-              icon: const Icon(Icons.content_paste_rounded, size: 19),
+              tooltip: '清空输入',
+              onPressed: () {
+                _text.clear();
+                c.setUrl('');
+              },
+              icon: const Icon(Icons.close_rounded, size: 18),
             ),
-            const SizedBox(width: 4),
-            FilledButton(
-              onPressed: c.searching ? null : () => _search(_text.text),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(82, 46),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
-                ),
+          IconButton(
+            tooltip: '粘贴并搜索',
+            onPressed: c.searching ? null : _pasteAndSearch,
+            icon: const Icon(Icons.content_paste_rounded, size: 19),
+          ),
+          const SizedBox(width: 4),
+          FilledButton(
+            onPressed: c.searching ? null : () => _search(_text.text),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(86, 44),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: c.searching
-                  ? const SizedBox(
-                      width: 17,
-                      height: 17,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('搜索'),
             ),
-          ],
-        ),
+            child: c.searching
+                ? const SizedBox(
+                    width: 17,
+                    height: 17,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('搜索'),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildDestination(AppPalette palette) {
+  Widget _buildDestination() {
+    final palette = AppPalette.of(context);
     return Row(
       children: [
         Icon(Icons.folder_outlined, size: 14, color: palette.faint),
@@ -402,17 +414,14 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openLink(String url) => openExternalLink(context, url);
 
-  List<Widget> _buildContentSlivers(
-    BuildContext context,
-    AppPalette palette,
-    bool wide,
-  ) {
+  List<Widget> _buildContentSlivers(double pad) {
     if (c.searching && c.discoveryResult == null) {
-      return [_padSliver(const _LoadingState(label: '正在多通道搜索…'))];
+      return [_padSliver(pad, const _SearchSkeleton())];
     }
     if (c.discoveryError != null && c.discoveryResult == null) {
       return [
         _padSliver(
+          pad,
           _ErrorState(
             message: c.discoveryError!,
             onRetry: () =>
@@ -430,15 +439,12 @@ class _HomePageState extends State<HomePage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: _pagePadding,
+            padding: EdgeInsets.symmetric(horizontal: pad),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
+                constraints: const BoxConstraints(maxWidth: kContentWidth),
                 child: _RepositoryDetail(
                   discovery: detail,
-                  wide: wide,
-                  busy: c.downloading || c.preparing || c.probing,
-                  onBack: c.closeRepository,
                   onRefresh: () =>
                       c.openRepository(detail.repository, refresh: true),
                   onDownloadArchive: () => c.downloadArchive(detail.repository),
@@ -454,7 +460,7 @@ class _HomePageState extends State<HomePage> {
     }
 
     if (c.openingRepository) {
-      return [_padSliver(const _LoadingState(label: '正在读取 README、稳定版和预览版…'))];
+      return [_padSliver(pad, const _DetailSkeleton())];
     }
 
     final result = c.discoveryResult;
@@ -462,11 +468,11 @@ class _HomePageState extends State<HomePage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: _pagePadding,
+            padding: EdgeInsets.symmetric(horizontal: pad),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
-                child: _buildEmpty(context, palette),
+                constraints: const BoxConstraints(maxWidth: kContentWidth),
+                child: _buildEmpty(),
               ),
             ),
           ),
@@ -478,20 +484,22 @@ class _HomePageState extends State<HomePage> {
       return [
         SliverToBoxAdapter(
           child: Padding(
-            padding: _pagePadding,
+            padding: EdgeInsets.symmetric(horizontal: pad),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: _DirectFileCard(
-                  parsed: result.file!,
-                  onDownload: () => c.downloadParsed(result.file!),
-                  onMoreChoices: () async {
-                    final parsed = parseSiteUrl(result.file!.original);
-                    final picked = await pickChoice(context, parsed);
-                    if (picked != null) {
-                      await c.downloadParsed(selectChoice(parsed, picked));
-                    }
-                  },
+                constraints: const BoxConstraints(maxWidth: kContentWidth),
+                child: Appear(
+                  child: _DirectFileCard(
+                    parsed: result.file!,
+                    onDownload: () => c.downloadParsed(result.file!),
+                    onMoreChoices: () async {
+                      final parsed = parseSiteUrl(result.file!.original);
+                      final picked = await pickChoice(context, parsed);
+                      if (picked != null) {
+                        await c.downloadParsed(selectChoice(parsed, picked));
+                      }
+                    },
+                  ),
                 ),
               ),
             ),
@@ -505,23 +513,37 @@ class _HomePageState extends State<HomePage> {
       if (result.warning != null)
         SliverToBoxAdapter(
           child: Padding(
-            padding: _pagePadding.copyWith(bottom: 10),
-            child: _Notice(result.warning!, icon: Icons.cloud_off_rounded),
+            padding: EdgeInsets.fromLTRB(pad, 0, pad, 10),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: kContentWidth),
+                child: _Notice(result.warning!, icon: Icons.cloud_off_rounded),
+              ),
+            ),
           ),
         ),
       SliverToBoxAdapter(
         child: Padding(
-          padding: _pagePadding.copyWith(top: 4, bottom: 12),
-          child: Text(
-            result.kind == DiscoveryKind.userRepositories
-                ? '${result.owner} 的公开仓库 · ${repos.length} 个，按 star 排序'
-                : '找到 ${repos.length} 个相关项目 · 按 star 排序',
-            style: TextStyle(fontSize: 12, color: palette.muted),
+          padding: EdgeInsets.fromLTRB(pad, 2, pad, 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: kContentWidth),
+              child: Text(
+                result.kind == DiscoveryKind.userRepositories
+                    ? '${result.owner} 的公开仓库 · ${repos.length} 个，按 star 排序'
+                    : '找到 ${repos.length} 个相关项目 · 按 star 排序',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppPalette.of(context).muted,
+                ),
+              ),
+            ),
           ),
         ),
       ),
       if (repos.isEmpty)
         _padSliver(
+          pad,
           const _EmptyState(
             icon: Icons.search_off_rounded,
             title: '没有找到公开仓库',
@@ -530,7 +552,7 @@ class _HomePageState extends State<HomePage> {
         )
       else
         SliverPadding(
-          padding: _pagePadding.copyWith(top: 0),
+          padding: EdgeInsets.symmetric(horizontal: pad),
           sliver: SliverList.separated(
             itemCount: repos.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
@@ -538,14 +560,17 @@ class _HomePageState extends State<HomePage> {
               final repo = repos[index];
               return Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1120),
-                  child: _RepoCard(
-                    repo: repo,
-                    rank: result.kind == DiscoveryKind.repositories
-                        ? index + 1
-                        : null,
-                    onTap: () => c.openRepository(repo),
-                    onDownload: () => c.downloadArchive(repo),
+                  constraints: const BoxConstraints(maxWidth: kContentWidth),
+                  child: Appear(
+                    index: index,
+                    child: _RepoCard(
+                      repo: repo,
+                      rank: result.kind == DiscoveryKind.repositories
+                          ? index + 1
+                          : null,
+                      onTap: () => c.openRepository(repo),
+                      onDownload: () => c.downloadArchive(repo),
+                    ),
                   ),
                 ),
               );
@@ -576,15 +601,13 @@ class _HomePageState extends State<HomePage> {
     ];
   }
 
-  static const _pagePadding = EdgeInsets.symmetric(horizontal: 24);
-
-  Widget _padSliver(Widget child) {
+  Widget _padSliver(double pad, Widget child) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: _pagePadding,
+        padding: EdgeInsets.symmetric(horizontal: pad),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
+            constraints: const BoxConstraints(maxWidth: kContentWidth),
             child: child,
           ),
         ),
@@ -592,87 +615,38 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildEmpty(BuildContext context, AppPalette palette) {
+  /// 没有任何查询时的门面：四个示例 + 最近打开 + 一句能力说明。
+  Widget _buildEmpty() {
+    final palette = AppPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 12),
-        Container(
-          width: double.infinity,
-          padding: EdgeInsets.all(
-            MediaQuery.sizeOf(context).width < 600 ? 20 : 30,
-          ),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                palette.accent.withValues(alpha: 0.12),
-                palette.cyan.withValues(alpha: 0.055),
-                palette.surface,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: palette.border),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: palette.surface,
-                  borderRadius: BorderRadius.circular(15),
-                  boxShadow: [
-                    BoxShadow(
-                      color: palette.accent.withValues(alpha: 0.12),
-                      blurRadius: 18,
-                      offset: const Offset(0, 7),
-                    ),
-                  ],
-                ),
-                child: Icon(
-                  Icons.auto_awesome_rounded,
-                  size: 25,
-                  color: palette.accent,
-                ),
+        const SizedBox(height: 6),
+        Text('想找什么文件？', style: displayStyle(size: 19, color: palette.ink)),
+        const SizedBox(height: 6),
+        Text(
+          '不用先找链接。输入项目名即可按 star 搜索；打开仓库后，README、源码包和最新 Release 会集中呈现。',
+          style: TextStyle(color: palette.muted, height: 1.7, fontSize: 13),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final example in _examples)
+              _QuickChip(
+                icon: example.$3,
+                label: '${example.$1}  ${example.$2}',
+                onTap: () => _fill(example.$2, submit: true),
               ),
-              const SizedBox(height: 18),
-              Text(
-                '想找什么文件？',
-                style: displayStyle(size: 22, color: palette.ink),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '不用先找链接。输入项目名即可按 star 搜索；打开仓库后，README、源码包和最新 Release 会集中呈现。',
-                style: TextStyle(
-                  color: palette.muted,
-                  height: 1.7,
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final example in _examples)
-                    ActionChip(
-                      avatar: Icon(example.$3, size: 15),
-                      label: Text('${example.$1}  ${example.$2}'),
-                      onPressed: () => _fill(example.$2, submit: true),
-                    ),
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
         if (c.recentRepositories.isNotEmpty) ...[
-          const SizedBox(height: 22),
+          const SizedBox(height: 26),
           Row(
             children: [
               Icon(Icons.history_rounded, size: 16, color: palette.accent),
-              const SizedBox(width: 6),
+              const SizedBox(width: 7),
               Text('最近打开', style: Theme.of(context).textTheme.titleMedium),
               const Spacer(),
               Text(
@@ -687,19 +661,19 @@ class _HomePageState extends State<HomePage> {
             runSpacing: 8,
             children: [
               for (final repo in c.recentRepositories.take(8))
-                ActionChip(
-                  avatar: const Icon(Icons.folder_outlined, size: 15),
-                  label: Text(repo.fullName),
-                  onPressed: () => c.openRepository(repo),
+                _QuickChip(
+                  icon: Icons.folder_outlined,
+                  label: repo.fullName,
+                  onTap: () => c.openRepository(repo),
                 ),
             ],
           ),
         ],
-        const SizedBox(height: 22),
+        const SizedBox(height: 26),
         Row(
           children: [
             Icon(Icons.bolt_rounded, size: 16, color: palette.accent),
-            const SizedBox(width: 6),
+            const SizedBox(width: 7),
             Text('下载体验', style: Theme.of(context).textTheme.titleMedium),
           ],
         ),
@@ -722,11 +696,129 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+/// 示例与最近仓库的入口：整块可点，按下有下沉反馈。
+class _QuickChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _QuickChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Pressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          color: palette.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: palette.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: palette.accent),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: palette.ink),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 搜索中的骨架：三条占位卡片，比转圈更接近「正在出结果」。
+class _SearchSkeleton extends StatelessWidget {
+  const _SearchSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        for (var i = 0; i < 3; i++) ...[
+          AppCard(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                SkeletonBox(height: 15, width: 220),
+                SizedBox(height: 12),
+                SkeletonBox(height: 11),
+                SizedBox(height: 7),
+                SkeletonBox(height: 11, width: 180),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+      ],
+    );
+  }
+}
+
+class _DetailSkeleton extends StatelessWidget {
+  const _DetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        AppCard(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              SkeletonBox(height: 20, width: 260),
+              SizedBox(height: 14),
+              SkeletonBox(height: 12),
+              SizedBox(height: 8),
+              SkeletonBox(height: 12, width: 200),
+              SizedBox(height: 20),
+              SkeletonBox(height: 40, width: 150, radius: 12),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        AppCard(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: const [
+              SkeletonBox(height: 14, width: 160),
+              SizedBox(height: 16),
+              SkeletonBox(height: 12),
+              SizedBox(height: 8),
+              SkeletonBox(height: 12),
+              SizedBox(height: 8),
+              SkeletonBox(height: 12, width: 240),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _RepositoryDetail extends StatelessWidget {
   final RepositoryDiscovery discovery;
-  final bool wide;
-  final bool busy;
-  final VoidCallback onBack;
   final VoidCallback onRefresh;
   final VoidCallback onDownloadArchive;
   final ValueChanged<GitHubReleaseAsset> onDownloadAsset;
@@ -734,9 +826,6 @@ class _RepositoryDetail extends StatelessWidget {
 
   const _RepositoryDetail({
     required this.discovery,
-    required this.wide,
-    required this.busy,
-    required this.onBack,
     required this.onRefresh,
     required this.onDownloadArchive,
     required this.onDownloadAsset,
@@ -756,9 +845,8 @@ class _RepositoryDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppCard(
-          child: Padding(
-            padding: const EdgeInsets.all(22),
+        Appear(
+          child: AppCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -766,10 +854,10 @@ class _RepositoryDetail extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Container(
-                      width: 46,
-                      height: 46,
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
-                        color: palette.accent.withValues(alpha: 0.1),
+                        color: palette.accentWash,
                         borderRadius: BorderRadius.circular(13),
                       ),
                       alignment: Alignment.center,
@@ -778,7 +866,7 @@ class _RepositoryDetail extends StatelessWidget {
                             ? repo.owner[0].toUpperCase()
                             : 'G',
                         style: TextStyle(
-                          fontSize: 20,
+                          fontSize: 19,
                           fontWeight: FontWeight.w700,
                           color: palette.accent,
                         ),
@@ -849,7 +937,7 @@ class _RepositoryDetail extends StatelessWidget {
                   runSpacing: 10,
                   children: [
                     FilledButton.icon(
-                      onPressed: busy ? null : onDownloadArchive,
+                      onPressed: onDownloadArchive,
                       icon: const Icon(Icons.archive_outlined, size: 18),
                       label: const Text('下载源码 ZIP'),
                     ),
@@ -870,25 +958,11 @@ class _RepositoryDetail extends StatelessWidget {
         ],
         const SizedBox(height: 16),
         if (releases.isNotEmpty)
-          wide
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var i = 0; i < releases.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 14),
-                      Expanded(
-                        child: _ReleaseCard(
-                          title: releases[i].title,
-                          release: releases[i].release,
-                          preview: releases[i].preview,
-                          onDownload: onDownloadAsset,
-                          busy: busy,
-                        ),
-                      ),
-                    ],
-                  ],
-                )
-              : Column(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoUp = constraints.maxWidth >= 860 && releases.length > 1;
+              if (!twoUp) {
+                return Column(
                   children: [
                     for (final item in releases) ...[
                       _ReleaseCard(
@@ -896,28 +970,43 @@ class _RepositoryDetail extends StatelessWidget {
                         release: item.release,
                         preview: item.preview,
                         onDownload: onDownloadAsset,
-                        busy: busy,
                       ),
                       const SizedBox(height: 12),
                     ],
                   ],
-                )
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < releases.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 14),
+                    Expanded(
+                      child: _ReleaseCard(
+                        title: releases[i].title,
+                        release: releases[i].release,
+                        preview: releases[i].preview,
+                        onDownload: onDownloadAsset,
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          )
         else
           AppCard(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Row(
-                children: [
-                  Icon(Icons.inventory_2_outlined, color: palette.faint),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '暂无公开 Release 资产。可以下载源码 ZIP，或在 GitHub 查看其他版本。',
-                      style: TextStyle(color: palette.muted, fontSize: 12.5),
-                    ),
+            child: Row(
+              children: [
+                Icon(Icons.inventory_2_outlined, color: palette.faint),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '暂无公开 Release 资产。可以下载源码 ZIP，或在 GitHub 查看其他版本。',
+                    style: TextStyle(color: palette.muted, fontSize: 12.5),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         const SizedBox(height: 16),
@@ -938,14 +1027,12 @@ class _ReleaseCard extends StatefulWidget {
   final String title;
   final GitHubRelease release;
   final bool preview;
-  final bool busy;
   final ValueChanged<GitHubReleaseAsset> onDownload;
 
   const _ReleaseCard({
     required this.title,
     required this.release,
     required this.preview,
-    required this.busy,
     required this.onDownload,
   });
 
@@ -958,100 +1045,125 @@ class _ReleaseCardState extends State<_ReleaseCard> {
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.title;
-    final release = widget.release;
-    final preview = widget.preview;
-    final busy = widget.busy;
-    final onDownload = widget.onDownload;
     final palette = AppPalette.of(context);
+    final release = widget.release;
     final assets = [...release.assets]
       ..sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  preview ? Icons.science_outlined : Icons.verified_outlined,
-                  size: 18,
-                  color: preview ? palette.warning : palette.accent,
-                ),
-                const SizedBox(width: 8),
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const Spacer(),
-                Flexible(child: QuietTag(text: release.tag)),
-              ],
-            ),
-            if (release.publishedAt != null) ...[
-              const SizedBox(height: 5),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                widget.preview
+                    ? Icons.science_outlined
+                    : Icons.verified_outlined,
+                size: 18,
+                color: widget.preview ? palette.warning : palette.accent,
+              ),
+              const SizedBox(width: 8),
               Text(
-                formatTime(release.publishedAt!),
-                style: TextStyle(fontSize: 11, color: palette.faint),
+                widget.title,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Spacer(),
+              Flexible(child: QuietTag(text: release.tag)),
+            ],
+          ),
+          if (release.publishedAt != null) ...[
+            const SizedBox(height: 5),
+            Text(
+              formatTime(release.publishedAt!),
+              style: TextStyle(fontSize: 11, color: palette.faint),
+            ),
+          ],
+          const Divider(height: 22),
+          if (assets.isEmpty)
+            Text('这个版本没有附带文件。', style: TextStyle(color: palette.muted))
+          else
+            for (final asset in expanded ? assets : assets.take(6))
+              _AssetRow(
+                asset: asset,
+                onDownload: () => widget.onDownload(asset),
+              ),
+          if (assets.length > 6)
+            TextButton.icon(
+              onPressed: () => setState(() => expanded = !expanded),
+              icon: Icon(
+                expanded
+                    ? Icons.expand_less_rounded
+                    : Icons.expand_more_rounded,
+                size: 17,
+              ),
+              label: Text(expanded ? '收起文件列表' : '展开全部 ${assets.length} 个文件'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一个资产一行：左边名字与体积，右边一个明确的下载按钮。
+class _AssetRow extends StatelessWidget {
+  final GitHubReleaseAsset asset;
+  final VoidCallback onDownload;
+
+  const _AssetRow({required this.asset, required this.onDownload});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    // 下载中也能点：控制器会把第二个任务排进队列，这是能力，不是冲突。
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Pressable(
+        onTap: onDownload,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          child: Row(
+            children: [
+              Icon(Icons.file_present_rounded, size: 18, color: palette.muted),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      asset.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${humanBytes(asset.size)} · ${formatCompact(asset.downloadCount)} 次下载',
+                      style: TextStyle(fontSize: 10.5, color: palette.faint),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: palette.accentWash,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.download_rounded,
+                  size: 17,
+                  color: palette.accent,
+                ),
               ),
             ],
-            const Divider(height: 22),
-            if (assets.isEmpty)
-              Text('这个版本没有附带文件。', style: TextStyle(color: palette.muted))
-            else
-              for (final asset in expanded ? assets : assets.take(6))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.file_present_rounded,
-                        size: 18,
-                        color: palette.muted,
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              asset.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${humanBytes(asset.size)} · ${formatCompact(asset.downloadCount)} 次下载',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: palette.faint,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton.filledTonal(
-                        tooltip: '下载 ${asset.name}',
-                        onPressed: busy ? null : () => onDownload(asset),
-                        icon: const Icon(Icons.download_rounded, size: 18),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                ),
-            if (assets.length > 6)
-              TextButton.icon(
-                onPressed: () => setState(() => expanded = !expanded),
-                icon: Icon(
-                  expanded
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
-                  size: 17,
-                ),
-                label: Text(expanded ? '收起文件列表' : '展开全部 ${assets.length} 个文件'),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -1075,154 +1187,144 @@ class _ReadmeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Icon(
-                    Icons.article_outlined,
-                    size: 19,
-                    color: palette.accent,
-                  ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Icon(
+                  Icons.article_outlined,
+                  size: 19,
+                  color: palette.accent,
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '项目说明',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      if (path != null) ...[
-                        const SizedBox(height: 6),
-                        QuietTag(text: path!),
-                      ],
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '项目说明',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (path != null) ...[
+                      const SizedBox(height: 6),
+                      QuietTag(text: path!),
                     ],
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                TextButton(onPressed: onOpen, child: const Text('查看原文')),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (content == null || content!.trim().isEmpty)
-              Text(
-                '暂时没有读取到 README。你仍可下载源码，或在 GitHub 查看完整说明。',
-                style: TextStyle(color: palette.muted, height: 1.7),
-              )
-            else
-              MarkdownBody(
-                data: content!,
-                selectable: true,
-                shrinkWrap: true,
-                imageBuilder: (uri, title, alt) {
-                  final resolved = resolveGitHubMarkdownUrl(
-                    reference: uri.toString(),
-                    owner: repo.owner,
-                    repo: repo.name,
-                    branch: repo.defaultBranch,
-                    readmePath: path,
-                    image: true,
-                  );
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Image.network(
-                        resolved,
-                        semanticLabel: alt,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          padding: const EdgeInsets.all(12),
-                          color: palette.surfaceAlt,
-                          child: Text(
-                            alt?.isNotEmpty == true ? alt! : '图片暂时无法加载',
-                            style: TextStyle(
-                              color: palette.faint,
-                              fontSize: 12,
-                            ),
-                          ),
+              ),
+              const SizedBox(width: 6),
+              TextButton(onPressed: onOpen, child: const Text('查看原文')),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (content == null || content!.trim().isEmpty)
+            Text(
+              '暂时没有读取到 README。你仍可下载源码，或在 GitHub 查看完整说明。',
+              style: TextStyle(color: palette.muted, height: 1.7),
+            )
+          else
+            MarkdownBody(
+              data: content!,
+              selectable: true,
+              shrinkWrap: true,
+              imageBuilder: (uri, title, alt) {
+                final resolved = resolveGitHubMarkdownUrl(
+                  reference: uri.toString(),
+                  owner: repo.owner,
+                  repo: repo.name,
+                  branch: repo.defaultBranch,
+                  readmePath: path,
+                  image: true,
+                );
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      resolved,
+                      semanticLabel: alt,
+                      errorBuilder: (context, error, stackTrace) => Container(
+                        padding: const EdgeInsets.all(12),
+                        color: palette.surfaceAlt,
+                        child: Text(
+                          alt?.isNotEmpty == true ? alt! : '图片暂时无法加载',
+                          style: TextStyle(color: palette.faint, fontSize: 12),
                         ),
                       ),
                     ),
-                  );
-                },
-                onTapLink: (text, href, title) async {
-                  if (href == null || href.isEmpty) return;
-                  final resolved = resolveGitHubMarkdownUrl(
-                    reference: href,
-                    owner: repo.owner,
-                    repo: repo.name,
-                    branch: repo.defaultBranch,
-                    readmePath: path,
-                  );
-                  if (!isSafeExternalHttpUrl(resolved)) return;
-                  final opened = await NativeBridge.openUrl(resolved);
-                  if (!opened && context.mounted) {
-                    await showCopyLinkDialog(context, resolved);
-                  }
-                },
-                styleSheet: MarkdownStyleSheet(
-                  p: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.75,
-                    color: palette.ink,
                   ),
-                  h1: displayStyle(size: 24, color: palette.ink),
-                  h2: displayStyle(size: 20, color: palette.ink),
-                  h3: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: palette.ink,
-                  ),
-                  h4: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: palette.ink,
-                  ),
-                  a: TextStyle(
-                    color: palette.accent,
-                    decoration: TextDecoration.underline,
-                  ),
-                  listBullet: TextStyle(color: palette.accent, fontSize: 13),
-                  code: dataStyle(
-                    size: 11.5,
-                    color: palette.ink,
-                  ).copyWith(backgroundColor: palette.surfaceAlt),
-                  codeblockDecoration: BoxDecoration(
-                    color: palette.background,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: palette.border),
-                  ),
-                  codeblockPadding: const EdgeInsets.all(14),
-                  blockquoteDecoration: BoxDecoration(
-                    color: palette.accent.withValues(alpha: 0.06),
-                    border: Border(
-                      left: BorderSide(color: palette.accent, width: 3),
-                    ),
-                  ),
-                  blockquotePadding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
-                  tableBorder: TableBorder.all(color: palette.border),
-                  tableCellsPadding: const EdgeInsets.all(8),
-                  horizontalRuleDecoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: palette.border)),
+                );
+              },
+              onTapLink: (text, href, title) async {
+                if (href == null || href.isEmpty) return;
+                final resolved = resolveGitHubMarkdownUrl(
+                  reference: href,
+                  owner: repo.owner,
+                  repo: repo.name,
+                  branch: repo.defaultBranch,
+                  readmePath: path,
+                );
+                if (!isSafeExternalHttpUrl(resolved)) return;
+                final opened = await NativeBridge.openUrl(resolved);
+                if (!opened && context.mounted) {
+                  await showCopyLinkDialog(context, resolved);
+                }
+              },
+              styleSheet: MarkdownStyleSheet(
+                p: TextStyle(fontSize: 13.5, height: 1.75, color: palette.ink),
+                h1: displayStyle(size: 24, color: palette.ink),
+                h2: displayStyle(size: 20, color: palette.ink),
+                h3: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+                h4: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: palette.ink,
+                ),
+                a: TextStyle(
+                  color: palette.accent,
+                  decoration: TextDecoration.underline,
+                ),
+                listBullet: TextStyle(color: palette.accent, fontSize: 13),
+                code: dataStyle(
+                  size: 11.5,
+                  color: palette.ink,
+                ).copyWith(backgroundColor: palette.surfaceAlt),
+                codeblockDecoration: BoxDecoration(
+                  color: palette.background,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: palette.border),
+                ),
+                codeblockPadding: const EdgeInsets.all(14),
+                blockquoteDecoration: BoxDecoration(
+                  color: palette.accentWash,
+                  border: Border(
+                    left: BorderSide(color: palette.accent, width: 3),
                   ),
                 ),
+                blockquotePadding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+                tableBorder: TableBorder.all(color: palette.border),
+                tableCellsPadding: const EdgeInsets.all(8),
+                horizontalRuleDecoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: palette.border)),
+                ),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _RepoCard extends StatelessWidget {
+class _RepoCard extends StatefulWidget {
   final GitHubRepository repo;
   final int? rank;
   final VoidCallback onTap;
@@ -1236,26 +1338,38 @@ class _RepoCard extends StatelessWidget {
   });
 
   @override
+  State<_RepoCard> createState() => _RepoCardState();
+}
+
+class _RepoCardState extends State<_RepoCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return AppCard(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
+    final repo = widget.repo;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
+      child: Pressable(
+        onTap: widget.onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: AppCard(
           padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
+          borderColor: _hovered ? palette.borderStrong : null,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (rank != null) ...[
+              if (widget.rank != null) ...[
                 SizedBox(
                   width: 28,
                   child: Text(
-                    '$rank'.padLeft(2, '0'),
+                    '${widget.rank}'.padLeft(2, '0'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: rank! <= 3 ? palette.accent : palette.faint,
+                      color: widget.rank! <= 3 ? palette.accent : palette.faint,
                     ),
                   ),
                 ),
@@ -1320,10 +1434,10 @@ class _RepoCard extends StatelessWidget {
               const SizedBox(width: 8),
               IconButton(
                 tooltip: '下载源码 ZIP',
-                onPressed: onDownload,
+                onPressed: widget.onDownload,
                 icon: const Icon(Icons.download_for_offline_outlined),
               ),
-              const Icon(Icons.chevron_right_rounded),
+              Icon(Icons.chevron_right_rounded, color: palette.faint),
             ],
           ),
         ),
@@ -1347,72 +1461,69 @@ class _DirectFileCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return AppCard(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: palette.accent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.insert_drive_file_outlined,
-                    color: palette.accent,
-                  ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: palette.accentWash,
+                  borderRadius: BorderRadius.circular(13),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SelectableText(
-                        parsed.filename,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        parsed.normalized,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: palette.faint),
-                      ),
-                    ],
-                  ),
+                child: Icon(
+                  Icons.insert_drive_file_outlined,
+                  color: palette.accent,
                 ),
-              ],
-            ),
-            if (parsed.note != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                parsed.note!,
-                style: TextStyle(color: palette.muted, fontSize: 12),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      parsed.filename,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      parsed.normalized,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: palette.faint),
+                    ),
+                  ],
+                ),
               ),
             ],
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: onDownload,
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('直接下载'),
-                ),
-                if (parsed.needsUserChoice || parsed.remoteChoicesPending)
-                  OutlinedButton.icon(
-                    onPressed: onMoreChoices,
-                    icon: const Icon(Icons.list_rounded),
-                    label: const Text('选择仓库文件'),
-                  ),
-              ],
+          ),
+          if (parsed.note != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              parsed.note!,
+              style: TextStyle(color: palette.muted, fontSize: 12),
             ),
           ],
-        ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: onDownload,
+                icon: const Icon(Icons.download_rounded),
+                label: const Text('直接下载'),
+              ),
+              if (parsed.needsUserChoice || parsed.remoteChoicesPending)
+                OutlinedButton.icon(
+                  onPressed: onMoreChoices,
+                  icon: const Icon(Icons.list_rounded),
+                  label: const Text('选择仓库文件'),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1456,7 +1567,7 @@ class _Notice extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
       decoration: BoxDecoration(
         color: palette.warning.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: palette.warning.withValues(alpha: 0.2)),
       ),
       child: Row(
@@ -1474,26 +1585,6 @@ class _Notice extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _LoadingState extends StatelessWidget {
-  final String label;
-
-  const _LoadingState({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 64),
-      child: Column(
-        children: [
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          Text(label, style: TextStyle(color: AppPalette.of(context).muted)),
         ],
       ),
     );
@@ -1519,6 +1610,8 @@ class _ErrorState extends StatelessWidget {
       text: '$message\n可以检查网络后重试；已缓存的仓库仍可从历史搜索重新打开。',
       action: Wrap(
         spacing: 10,
+        runSpacing: 8,
+        alignment: WrapAlignment.center,
         children: [
           FilledButton.icon(
             onPressed: onRetry,
@@ -1571,11 +1664,19 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 54, horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 20),
       child: Column(
         children: [
-          Icon(icon, size: 42, color: palette.faint),
-          const SizedBox(height: 14),
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: palette.surfaceAlt,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, size: 21, color: palette.muted),
+          ),
+          const SizedBox(height: 16),
           Text(title, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
@@ -1603,7 +1704,7 @@ class _FeatureChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: palette.border),
       ),
       child: Row(

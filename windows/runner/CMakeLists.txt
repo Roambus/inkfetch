@@ -16,6 +16,7 @@ add_executable(${BINARY_NAME} WIN32
   "proxy_channel.cpp"
   "utils.cpp"
   "win32_window.cpp"
+  "window_channel.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
   "runner.exe.manifest"
@@ -53,6 +54,8 @@ target_compile_options(${BINARY_NAME} PRIVATE "/utf-8")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+# SetWindowSubclass：在 Flutter 视图子窗口上补无边框窗口的边框命中测试。
+target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
 # Windows 自带压缩库（Compression API），用于单文件版内嵌资源。
 target_link_libraries(${BINARY_NAME} PRIVATE "cabinet.lib")
 # InternetSetOption：设置系统代理后通知系统刷新。

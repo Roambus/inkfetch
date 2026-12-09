@@ -1,26 +1,22 @@
 import 'package:flutter/material.dart';
 
 /// ─────────────────────────────────────────────────────────────
-/// 墨取的设计基调：宣纸 + 墨。
+/// 墨取的设计令牌：纸、墨、朱砂。
 ///
-/// 只用一种字音：系统无衬线（中文走系统黑体，拉丁走系统 UI 字体），
-/// 靠字重与字号建立层次，而不是靠换字体。
+/// 配色只讲一件事——这是「一张纸上的墨」。底是宣纸，字是墨，
+/// 需要被看见的那一点用朱砂。所以：
+///   · 主按钮是墨色实底，不是彩色。彩色只留给「正在发生的事」。
+///   · 朱砂只用在：当前所在位置、进行中的进度、开关打开、关键数字。
+///   · 松绿只表示「成了」，藤黄只表示「等一下」，绛红只表示「坏了」。
 ///
-/// 之前试过「标题用宋体、正文用黑体」，结果同一个界面上两种中文字体
-/// 混排，按钮与标题风格割裂，看起来又乱又土。中文字体一旦换，整套
-/// 界面的语气就断了，所以这里收回成单一字体：
-///   - 标题：同族、更重、字距收紧
-///   - 正文：同族、常规字重
-///   - 数字：等宽，只为对齐，不为风格
-///
-/// 颜色只用两族：墨（中性，从纸白到墨黑）与一点朱砂、一点松烟绿。
+/// 字体仍然只有一族（系统黑体），层次靠字重与字号；
+/// 数字走等宽，只为速度跳动时不抖。
 /// ─────────────────────────────────────────────────────────────
 
 /// 正文与标题统一使用的无衬线族。
 ///
-/// Flutter 在 Windows 上默认走 Roboto，但 Roboto 没有中文字形，
-/// 中文会逐个字回退到系统字体，导致同一段文字里粗细与字形不一致。
-/// 显式指定雅黑优先，让中英文都落在同一个族上。
+/// Flutter 在 Windows 上默认走 Roboto，而 Roboto 没有中文字形，
+/// 中文会逐字回退到系统字体，同一段文字里粗细与字形不一致。
 const String kSans = 'Microsoft YaHei UI';
 
 const List<String> kSansFallback = [
@@ -36,8 +32,7 @@ const List<String> kSansFallback = [
 const String kMono = 'Cascadia Mono';
 
 /// 关键：等宽字体不含中日韩字形。一旦有人把中文也套上 kMono，
-/// 那些字就会变成方块（「64 分片 · 4 个源」这行曾经整句是豆腐块）。
-/// 所以回退链里必须放一个中文字体，让中文自动落到它上面。
+/// 那些字就会变成方块。所以回退链里必须放一个中文字体。
 const List<String> kMonoFallback = [
   'Microsoft YaHei UI',
   'Microsoft YaHei',
@@ -48,24 +43,56 @@ const List<String> kMonoFallback = [
   'monospace',
 ];
 
-/// 朱砂：只用于失败与危险，不做装饰。
-const Color kCinnabar = Color(0xFFE25C67);
+/// 朱砂：品牌色，也是「正在进行」的信号色。
+const Color kCinnabar = Color(0xFFC8452C);
 
-/// 霓虹靛蓝是新品牌主色，旧松烟绿仅保留常量名兼容少量图表调用。
-const Color kPine = Color(0xFF635BFF);
+/// 内容列的统一最大宽度。四个页面共用同一根中轴，
+/// 切换导航时左右边缘不动，卡片的起止位置完全一致。
+const double kContentWidth = 960;
 
-/// 任务源配色：在蓝紫主调上加入青、橙和玫红，保证状态可区分。
+/// 旧松烟绿常量名保留，避免历史调用编译失败。
+const Color kPine = Color(0xFF2E7D5B);
+
+/// 任务源配色：取自国画颜料，饱和度压低，放在一起不打架。
 const List<Color> kSitePalette = [
-  Color(0xFF635BFF),
-  Color(0xFF00A6A6),
-  Color(0xFFFF9F43),
-  Color(0xFFE25C9B),
-  Color(0xFF4C8DFF),
-  Color(0xFF8B7CF6),
+  Color(0xFF2F5D8C), // 靛
+  Color(0xFF2E7D5B), // 松
+  Color(0xFFB98A1B), // 藤黄
+  Color(0xFF8C4A6B), // 绛
+  Color(0xFF2E8C93), // 青
+  Color(0xFFA65E3A), // 赭
+];
+
+const List<Color> _kSitePaletteDark = [
+  Color(0xFF6E9BC9),
+  Color(0xFF5CB894),
+  Color(0xFFD8A441),
+  Color(0xFFC583A6),
+  Color(0xFF63BFC4),
+  Color(0xFFD08A62),
 ];
 
 Color siteColor(int siteIndex) =>
     kSitePalette[siteIndex.clamp(0, kSitePalette.length - 1).toInt()];
+
+/// 动效时长与曲线。全应用只用这一套，避免各页面各写各的。
+class Motion {
+  /// 按下反馈：缩放与墨点。
+  static const Duration tap = Duration(milliseconds: 110);
+
+  /// 状态切换：开关、选中、展开。
+  static const Duration quick = Duration(milliseconds: 180);
+
+  /// 内容出现：淡入上移、页面切换。
+  static const Duration base = Duration(milliseconds: 260);
+
+  /// 大动作：加速环、进度带生长。
+  static const Duration slow = Duration(milliseconds: 520);
+
+  static const Curve out = Curves.easeOutCubic;
+  static const Curve emphasized = Curves.easeOutQuint;
+  static const Curve inOut = Curves.easeInOutCubic;
+}
 
 /// 数字统一走等宽 + 等宽数字，避免速度跳动时整行抖动。
 TextStyle dataStyle({
@@ -86,8 +113,7 @@ TextStyle dataStyle({
   );
 }
 
-/// 大标题用：同族字体、更重的字重、收紧的字距。
-/// 不再换字体，只用字重和字距做层次。
+/// 大标题：同族字体、更重的字重、收紧的字距。
 TextStyle displayStyle({
   double size = 30,
   FontWeight weight = FontWeight.w700,
@@ -104,7 +130,7 @@ TextStyle displayStyle({
   );
 }
 
-/// 一套克制的明暗色板，页面统一从这里取色。
+/// 一套明暗色板，页面统一从这里取色。
 class AppPalette {
   final bool dark;
   const AppPalette({required this.dark});
@@ -112,29 +138,39 @@ class AppPalette {
   static AppPalette of(BuildContext context) =>
       AppPalette(dark: Theme.of(context).brightness == Brightness.dark);
 
-  /// 浅色是冷雾灰，深色是近黑的靛蓝；表面采用清晰的分层卡片。
+  /// 浅色是宣纸，深色是研开的墨。
   Color get background =>
-      dark ? const Color(0xFF0B0D14) : const Color(0xFFF4F6FC);
-  Color get surface => dark ? const Color(0xFF141824) : Colors.white;
+      dark ? const Color(0xFF12110F) : const Color(0xFFF4F1EA);
+  Color get surface => dark ? const Color(0xFF1B1917) : const Color(0xFFFCFBF7);
   Color get surfaceAlt =>
-      dark ? const Color(0xFF1D2231) : const Color(0xFFEEF1F9);
-  Color get border => dark ? const Color(0xFF282F42) : const Color(0xFFE2E7F2);
+      dark ? const Color(0xFF262320) : const Color(0xFFECE7DC);
+  Color get border => dark ? const Color(0xFF34302A) : const Color(0xFFDDD6C8);
   Color get borderStrong =>
-      dark ? const Color(0xFF3A435C) : const Color(0xFFC9D1E3);
-  Color get ink => dark ? const Color(0xFFF1F3FB) : const Color(0xFF151A2D);
-  Color get muted => dark ? const Color(0xFFA0A9C0) : const Color(0xFF5E6880);
-  Color get faint => dark ? const Color(0xFF6F7891) : const Color(0xFF929BB1);
+      dark ? const Color(0xFF4A443B) : const Color(0xFFC4BBA8);
+  Color get ink => dark ? const Color(0xFFF3EFE6) : const Color(0xFF1B1A17);
+  Color get muted => dark ? const Color(0xFFABA394) : const Color(0xFF5E584D);
+  Color get faint => dark ? const Color(0xFF7B7466) : const Color(0xFF8D8676);
 
-  Color get accent => dark ? const Color(0xFF9A94FF) : const Color(0xFF5549F5);
+  Color get accent => dark ? const Color(0xFFE9654B) : kCinnabar;
   Color get positive =>
-      dark ? const Color(0xFF54D6B5) : const Color(0xFF087F6B);
-  Color get danger => dark ? const Color(0xFFFF8D96) : const Color(0xFFC73E4B);
-  Color get warning => dark ? const Color(0xFFFFC56E) : const Color(0xFF9A6100);
-  Color get cyan => dark ? const Color(0xFF65D9E8) : const Color(0xFF087E8B);
+      dark ? const Color(0xFF5CB894) : const Color(0xFF2E7D5B);
+  Color get danger => dark ? const Color(0xFFF0796B) : const Color(0xFFB3261E);
+  Color get warning => dark ? const Color(0xFFD8A441) : const Color(0xFFA9760F);
+  Color get info => dark ? const Color(0xFF6E9BC9) : const Color(0xFF2F5D8C);
 
+  /// 主按钮：墨色实底。深色下反过来用纸色，道理一样——最重的那一块。
   Color get primaryFill =>
-      dark ? const Color(0xFF746BFF) : const Color(0xFF5B50F6);
-  Color get onPrimaryFill => Colors.white;
+      dark ? const Color(0xFFF3EFE6) : const Color(0xFF1B1A17);
+  Color get onPrimaryFill =>
+      dark ? const Color(0xFF17150F) : const Color(0xFFFAF7F0);
+
+  /// 任务源色带，随明暗换一组。
+  List<Color> get sites => dark ? _kSitePaletteDark : kSitePalette;
+
+  Color site(int index) => sites[index.clamp(0, sites.length - 1).toInt()];
+
+  /// 朱砂的淡底：选中态、进行中卡片的底色。
+  Color get accentWash => accent.withValues(alpha: dark ? 0.16 : 0.10);
 }
 
 ThemeData buildAppTheme(Brightness brightness) {
@@ -145,7 +181,7 @@ ThemeData buildAppTheme(Brightness brightness) {
     primary: palette.primaryFill,
     onPrimary: palette.onPrimaryFill,
     secondary: palette.accent,
-    onSecondary: palette.onPrimaryFill,
+    onSecondary: Colors.white,
     error: palette.danger,
     onError: Colors.white,
     surface: palette.surface,
@@ -162,10 +198,6 @@ ThemeData buildAppTheme(Brightness brightness) {
     scaffoldBackgroundColor: palette.background,
     splashFactory: InkSparkle.splashFactory,
     visualDensity: VisualDensity.standard,
-    // Flutter 默认字体是 Roboto，而 Roboto 没有中文字形。
-    // 结果是中文全靠系统逐字回退：不同字重会落到不同的中文字体上，
-    // 粗细与字形对不齐，看起来就是「字体不对、很丑」。
-    // 这里显式指定中文字族，让所有中文都来自同一个字体族。
     fontFamily: kSans,
     fontFamilyFallback: kSansFallback,
   );
@@ -177,7 +209,6 @@ ThemeData buildAppTheme(Brightness brightness) {
 
   return base.copyWith(
     textTheme: text.copyWith(
-      // 页面标题：同族字体，加粗 + 收紧字距，不再换字体。
       displaySmall: displayStyle(size: 30, color: palette.ink),
       headlineMedium: displayStyle(size: 23, color: palette.ink),
       headlineSmall: displayStyle(
@@ -186,7 +217,6 @@ ThemeData buildAppTheme(Brightness brightness) {
         letterSpacing: -0.2,
         color: palette.ink,
       ),
-      // 文件名这类「有身份的内容」用无衬线加重。
       titleLarge: text.titleLarge?.copyWith(
         fontSize: 17,
         fontWeight: FontWeight.w600,
@@ -224,13 +254,12 @@ ThemeData buildAppTheme(Brightness brightness) {
       elevation: 0,
       scrolledUnderElevation: 0,
     ),
-    // 面板：只有一个层级的容器，圆角与描边克制。
     cardTheme: CardThemeData(
       elevation: 0,
       color: palette.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: palette.border),
       ),
       margin: EdgeInsets.zero,
@@ -248,12 +277,12 @@ ThemeData buildAppTheme(Brightness brightness) {
       focusedBorder: InputBorder.none,
       contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
     ),
-    // 主要动作：墨绿实底，不用通栏黑条。
+    // 主动作：墨色实底，不用通栏黑条。
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: palette.primaryFill,
         foregroundColor: palette.onPrimaryFill,
-        minimumSize: const Size(0, 48),
+        minimumSize: const Size(0, 46),
         padding: const EdgeInsets.symmetric(horizontal: 22),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         textStyle: const TextStyle(
@@ -265,10 +294,10 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 48),
+        minimumSize: const Size(0, 46),
         padding: const EdgeInsets.symmetric(horizontal: 18),
         foregroundColor: palette.ink,
-        backgroundColor: palette.surface,
+        backgroundColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: BorderSide(color: palette.borderStrong),
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
@@ -279,14 +308,14 @@ ThemeData buildAppTheme(Brightness brightness) {
         foregroundColor: palette.muted,
         minimumSize: const Size(0, 34),
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
       style: IconButton.styleFrom(
         foregroundColor: palette.muted,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     ),
     dividerTheme: DividerThemeData(
@@ -305,16 +334,14 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) {
-          return palette.accent.withValues(alpha: 0.9);
-        }
+        if (states.contains(WidgetState.selected)) return palette.accent;
         return palette.surfaceAlt;
       }),
       thumbColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.selected)) {
-          return palette.dark ? const Color(0xFF0C0E10) : Colors.white;
+          return palette.dark ? const Color(0xFF17150F) : Colors.white;
         }
-        return palette.dark ? const Color(0xFF4A5158) : Colors.white;
+        return palette.dark ? const Color(0xFF4A443B) : Colors.white;
       }),
       trackOutlineColor: WidgetStatePropertyAll(palette.border),
     ),
@@ -323,7 +350,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       height: 64,
-      indicatorColor: palette.accent.withValues(alpha: 0.12),
+      indicatorColor: palette.accentWash,
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
@@ -343,21 +370,16 @@ ThemeData buildAppTheme(Brightness brightness) {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: palette.dark
-          ? const Color(0xFF23272C)
-          : const Color(0xFF1A1D1B),
-      contentTextStyle: const TextStyle(
-        color: Color(0xFFEDEAE3),
-        fontSize: 12.5,
-      ),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      backgroundColor: palette.ink,
+      contentTextStyle: TextStyle(color: palette.background, fontSize: 12.5),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       insetPadding: const EdgeInsets.all(16),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: palette.border),
       ),
       titleTextStyle: displayStyle(
@@ -376,7 +398,7 @@ ThemeData buildAppTheme(Brightness brightness) {
       backgroundColor: palette.surface,
       surfaceTintColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -384,17 +406,17 @@ ThemeData buildAppTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: palette.border),
       ),
       textStyle: TextStyle(fontSize: 12.5, color: palette.ink),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: palette.dark ? const Color(0xFF2A2F34) : const Color(0xFF1A1D1B),
-        borderRadius: BorderRadius.circular(5),
+        color: palette.ink,
+        borderRadius: BorderRadius.circular(6),
       ),
-      textStyle: const TextStyle(fontSize: 11.5, color: Color(0xFFEDEAE3)),
+      textStyle: TextStyle(fontSize: 11.5, color: palette.background),
       waitDuration: const Duration(milliseconds: 500),
     ),
   );
@@ -402,10 +424,9 @@ ThemeData buildAppTheme(Brightness brightness) {
 
 /// 纯色画布。界面不靠渐变与光晕取悦，靠排布与留白。
 ///
-/// 注意这里必须是「撑满可用空间」的容器，而不是 ColoredBox：
-/// ColoredBox 会按子组件的尺寸绘制，一旦页面内容比屏幕矮
-/// （例如空列表、短设置页），下方就会露出窗口底色——在安卓上
-/// 表现为一条纯黑，画面被切成两半。
+/// 这里必须是「撑满可用空间」的容器，而不是 ColoredBox：
+/// ColoredBox 会按子组件的尺寸绘制，一旦页面内容比屏幕矮，
+/// 下方就会露出窗口底色——在安卓上表现为一条纯黑。
 class AppBackground extends StatelessWidget {
   final Widget child;
   const AppBackground({super.key, required this.child});
@@ -416,11 +437,7 @@ class AppBackground extends StatelessWidget {
     return SizedBox.expand(
       child: ColoredBox(
         color: palette.background,
-        child: Material(
-          // 透明 Material 提供 ink 与文字样式继承，本身不画背景。
-          type: MaterialType.transparency,
-          child: child,
-        ),
+        child: Material(type: MaterialType.transparency, child: child),
       ),
     );
   }

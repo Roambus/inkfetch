@@ -10,11 +10,12 @@ import 'package:flutter_test/flutter_test.dart';
 ///   · 首页示例链接指向已删除的文件 → 用户点了下载不到。
 void main() {
   group('品牌资产', () {
-    test('品牌符号由代码绘制，不依赖旧猫图', () {
+    test('品牌符号使用应用图标上的水墨猫', () {
       final widgets = File('lib/ui/widgets.dart').readAsStringSync();
       expect(widgets.contains('class BrandMark'), isTrue);
-      expect(widgets.contains('class _GlyphPainter'), isTrue);
-      expect(widgets.contains('Image.asset'), isFalse);
+      // 界面标记与应用图标必须是同一张水墨猫，不能换成另画的几何图形。
+      expect(widgets.contains("'assets/icon/inkfetch_mark_320.png'"), isTrue);
+      expect(widgets.contains('_GlyphPainter'), isFalse);
     });
 
     test('应用图标源文件仍保留供 Windows/Android 打包使用', () {

@@ -34,12 +34,10 @@ class _UpdateDialog extends StatelessWidget {
         final snapshot = controller.updateSnapshot;
         final downloading = controller.updateDownloading;
         final completed = snapshot?.phase == DownloadPhase.completed;
-        final failed =
-            snapshot?.phase == DownloadPhase.failed ||
+        final failed = snapshot?.phase == DownloadPhase.failed ||
             snapshot?.phase == DownloadPhase.cancelled;
         final asset = controller.availableUpdateAsset;
-        final hasVerifiedDigest =
-            asset?.digest != null &&
+        final hasVerifiedDigest = asset?.digest != null &&
             RegExp(r'^[a-f0-9]{64}$').hasMatch(asset!.digest!);
         return AlertDialog(
           titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
@@ -129,14 +127,7 @@ class _UpdateDialog extends StatelessWidget {
                   ],
                   if (controller.updateError != null) ...[
                     const SizedBox(height: 10),
-                    Text(
-                      controller.updateError!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.danger,
-                        height: 1.5,
-                      ),
-                    ),
+                    CautionNote(text: controller.updateError!, severe: true),
                   ],
                 ],
               ),
@@ -166,9 +157,10 @@ class _UpdateDialog extends StatelessWidget {
             else if (!downloading && asset != null && hasVerifiedDigest)
               FilledButton.icon(
                 onPressed: controller.downloadUpdate,
-                icon: failed
-                    ? const Icon(Icons.refresh_rounded, size: 18)
-                    : const Icon(Icons.download_rounded, size: 18),
+                icon: Icon(
+                  failed ? Icons.refresh_rounded : Icons.download_rounded,
+                  size: 18,
+                ),
                 label: Text(failed ? '重试下载' : '应用内更新'),
               )
             else if (!downloading)
@@ -197,12 +189,13 @@ class _UpdateProgress extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: LinearProgressIndicator(
-            value: preparing || progress == 0 ? null : progress,
-            minHeight: 8,
-            backgroundColor: palette.surfaceAlt,
+        TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: progress),
+          duration: Motion.base,
+          curve: Motion.out,
+          builder: (context, value, _) => Meter(
+            value: preparing || progress == 0 ? null : value,
+            height: 8,
           ),
         ),
         const SizedBox(height: 9),
