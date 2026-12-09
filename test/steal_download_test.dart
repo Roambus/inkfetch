@@ -252,6 +252,7 @@ void main() {
         60 * 1024 * 1024 + 777,
         (i) => (i * 7) % 253,
       );
+      var stealRuns = 0;
       final job = await makeJob(
         dest: dest,
         slow: true,
@@ -261,17 +262,18 @@ void main() {
           maxConcurrentSteals: 3,
           maxStealsPerChunk: 6,
         ),
+        onUpdate: (snap) => stealRuns = snap.stealRuns,
       );
       final result = await job.run();
       expect(result.success, isTrue, reason: result.error);
 
-      final duplicated = rangeHits.entries.where((e) => e.value > 1).toList();
-      // 这条断言依赖真实的时序竞争，在 CI 或多任务并行（CPU 被抢）时
-      // 监管者的 700ms 周期可能一次都没轮到。所以给它三次机会，
-      // 任意一次观察到重复下载即算通过——这仍然能抓住「监管者被误删、
-      // 判据被写死」这类回归，又不会因为机器忙而误报。
-      var observed = duplicated.isNotEmpty;
-      for (var attempt = 0; attempt < 2 && !observed; attempt++) {
+      // 判据用下载器自己报出来的「抢占出手次数」，不去数重复的 HTTP
+      // 请求：重复下载请求的是持有者**还没下到**的那一段，Range 头本来
+      // 就与持有者的不完全相同，靠 Range 头判重既脆弱又会误判。
+      //
+      // 这条断言的价值在于**发现回归**——如果哪天监管者被误删或判据写死，
+      // 它会稳定失败。
+      for (var attempt = 0; attempt < 2 && stealRuns == 0; attempt++) {
         rangeHits.clear();
         requestCount = 0;
         final retryDest = '${dir.path}${Platform.pathSeparator}r$attempt.bin';
@@ -284,16 +286,16 @@ void main() {
             maxConcurrentSteals: 3,
             maxStealsPerChunk: 6,
           ),
+          onUpdate: (snap) => stealRuns = snap.stealRuns,
         );
         final r = await retryJob.run();
         expect(r.success, isTrue, reason: r.error);
-        observed = rangeHits.values.any((n) => n > 1);
       }
       expect(
-        observed,
-        isTrue,
+        stealRuns,
+        greaterThan(0),
         reason:
-            '三次尝试都没有观察到重复下载。'
+            '慢源长时间不传数据时，抢占（重复下载）必须出手。'
             '共 ${rangeHits.length} 个不同 Range，'
             '总请求 ${rangeHits.values.fold<int>(0, (a, b) => a + b)} 次。'
             '若这里失败，先确认监管者 _StealSupervisor 是否还在启动。',

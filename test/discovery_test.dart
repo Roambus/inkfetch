@@ -190,6 +190,64 @@ void main() {
     expect(detail.archiveUrl, endsWith('/archive/HEAD.zip'));
   });
 
+  test('中文 README 在子目录里时也要优先取中文版', () async {
+    // 很多项目把多语言 README 放在子目录里（immich 的 readme_i18n/、
+    // 各类 docs/ 目录）。只看仓库根目录就永远只能拿到英文版。
+    routes['/repos/flutter/flutter'] = {
+      'full_name': 'flutter/flutter',
+      'description': 'SDK',
+      'default_branch': 'master',
+    };
+    routes['/repos/flutter/flutter/contents/'] = [
+      {'name': 'README.md', 'type': 'file', 'path': 'README.md'},
+      {'name': 'readme_i18n', 'type': 'dir', 'path': 'readme_i18n'},
+    ];
+    routes['/repos/flutter/flutter/contents/readme_i18n'] = [
+      {
+        'name': 'README_zh_CN.md',
+        'type': 'file',
+        'path': 'readme_i18n/README_zh_CN.md',
+      },
+    ];
+    routes['/repos/flutter/flutter/contents/readme_i18n/README_zh_CN.md'] = {
+      'content': base64Encode(utf8.encode('# 中文说明')),
+    };
+
+    final detail = await createDiscovery().openRepository(repo());
+    expect(detail.readme, contains('中文说明'));
+    expect(detail.readmePath, 'readme_i18n/README_zh_CN.md');
+  });
+
+  test('中文写在文件名里的 README 同样优先', () async {
+    routes['/repos/flutter/flutter'] = {
+      'full_name': 'flutter/flutter',
+      'description': 'SDK',
+      'default_branch': 'master',
+    };
+    routes['/repos/flutter/flutter/contents/'] = [
+      {'name': 'README.md', 'type': 'file', 'path': 'README.md'},
+      {
+        'name': '中文README.md',
+        'type': 'file',
+        'path': '中文README.md',
+      },
+    ];
+    routes['/repos/flutter/flutter/contents/中文README.md'] = {
+      'content': base64Encode(utf8.encode('# 中文说明')),
+    };
+    // 上面那个键是「解码后」的路径；真实请求走的是百分号编码，
+    // 两种写法都登记一下，测试桩怎么取路径都能命中。
+    routes[
+        '/repos/flutter/flutter/contents/${Uri.encodeComponent('中文README.md')}'] =
+        {
+      'content': base64Encode(utf8.encode('# 中文说明')),
+    };
+
+    final detail = await createDiscovery().openRepository(repo());
+    expect(detail.readme, contains('中文说明'));
+    expect(detail.readmePath, '中文README.md');
+  });
+
   test('API 全部失败时仓库详情仍保留 ZIP 和网页入口', () async {
     final detail = await createDiscovery(fail: true).openRepository(repo());
     expect(detail.repository.fullName, 'flutter/flutter');

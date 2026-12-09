@@ -68,6 +68,16 @@ enum UrlKind {
   githubUser,
 }
 
+/// 首段一致性校验使用的固定前缀长度（64KB）。
+///
+/// 为什么固定长度而不是「哈希整个探测样本」：不同来源的样本长度可能并不
+/// 一样——IP 源固定取 64KB，镜像源按设置取 128KB / 512KB，候选池补测
+/// 可能取更小。哈希整个样本时，同一份内容的两个源会因为样本长度不同而
+/// 算出完全不同的哈希，于是好源被误判成「内容不一致」而隔离掉。
+///
+/// 固定前缀之后，只要样本长度不小于前缀长度，哈希就一定可比。
+const int kIdentityPrefixBytes = 64 * 1024;
+
 /// 链接所属站点。
 enum SiteKind {
   github,
@@ -519,6 +529,133 @@ class SourceCandidate {
   });
 }
 
+/// 候选池里的一个下载源。
+///
+/// 候选池回答的是「开局没用上的源，等会儿能不能顶上」这个问题。
+/// 它有两种状态：
+///
+///   * [probe] 非空：探测阶段已经测过，首段哈希也与基准源比对通过，
+///     可以**立刻**启用，不需要额外的网络往返——这是最理想的候选；
+///   * [probe] 为空：长尾 / 实验源，探测阶段根本没测过，属于「储备」。
+///     需要时先补测一次，通过校验才能启用。
+///
+/// 两种状态都要过首段哈希校验这道铁律：把错误页或旧版本拼进结果，
+/// 比慢更糟。
+class PoolCandidate {
+  final String id;
+  final String name;
+  final String url;
+  final String lane;
+  final int maxConns;
+  final int priority;
+  final bool experimental;
+
+  /// 已探测的结果。为 null 表示这个源还没测过（储备状态）。
+  final SourceProbe? probe;
+
+  const PoolCandidate({
+    required this.id,
+    required this.name,
+    required this.url,
+    required this.lane,
+    required this.maxConns,
+    required this.priority,
+    required this.experimental,
+    this.probe,
+  });
+
+  /// 是否已经具备启用条件：测过了，且首段哈希与基准源一致。
+  bool get ready {
+    final result = probe;
+    if (result == null) return false;
+    if (result.status == ProbeStatus.failed) return false;
+    return result.identityOk == true;
+  }
+
+  /// 还原成探测层的候选描述，供按需补测使用。
+  SourceCandidate toCandidate() => SourceCandidate(
+    id: id,
+    name: name,
+    url: url,
+    lane: lane,
+    maxConns: maxConns,
+    priority: priority,
+    experimental: experimental,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'url': url,
+    'lane': lane,
+    'maxConns': maxConns,
+    'priority': priority,
+    'experimental': experimental,
+    'probe': probe?.toJson(),
+  };
+
+  factory PoolCandidate.fromJson(Map<String, dynamic> json) => PoolCandidate(
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    url: json['url'] as String? ?? '',
+    lane: json['lane'] as String? ?? '',
+    maxConns: json['maxConns'] as int? ?? 4,
+    priority: json['priority'] as int? ?? 100,
+    experimental: json['experimental'] as bool? ?? false,
+    probe: json['probe'] == null
+        ? null
+        : SourceProbe.fromJson(json['probe'] as Map<String, dynamic>),
+  );
+}
+
+/// 候选池：开局没被选中、但下载过程中可能顶上的备用下载源。
+///
+/// 三段划分对应三种不同的处置：
+///
+///   * [ready]：已测且已校验，坏了直接换一个，不用等网络；
+///   * [standby]：还没测过的长尾 / 实验源，需要时补测再决定；
+///   * [rejected]：测过但失败或与基准源不一致，永远不再启用。
+class CandidatePool {
+  /// 已探测且通过一致性校验，可立即启用。
+  final List<PoolCandidate> ready;
+
+  /// 未探测的长尾 / 实验源，需要时按需补测。
+  final List<PoolCandidate> standby;
+
+  /// 探测失败或与基准源不一致，不再考虑。
+  final List<PoolCandidate> rejected;
+
+  const CandidatePool({
+    this.ready = const [],
+    this.standby = const [],
+    this.rejected = const [],
+  });
+
+  /// 池子里还有没有值得一试的源。
+  bool get isEmpty => ready.isEmpty && standby.isEmpty;
+
+  /// 可用候选总数（不含已否决的）。
+  int get size => ready.length + standby.length;
+
+  Map<String, dynamic> toJson() => {
+    'ready': ready.map((c) => c.toJson()).toList(),
+    'standby': standby.map((c) => c.toJson()).toList(),
+    'rejected': rejected.map((c) => c.toJson()).toList(),
+  };
+
+  factory CandidatePool.fromJson(Map<String, dynamic> json) => CandidatePool(
+    ready: (json['ready'] as List<dynamic>? ?? [])
+        .map((e) => PoolCandidate.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    standby: (json['standby'] as List<dynamic>? ?? [])
+        .map((e) => PoolCandidate.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    rejected: (json['rejected'] as List<dynamic>? ?? [])
+        .map((e) => PoolCandidate.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
 class SourceProbe {
   final String id;
   final String name;
@@ -702,6 +839,13 @@ class ProbeReport {
   final String? expectedSha256;
   final int probedMs;
 
+  /// 候选池：开局没被选中、但下载过程中可以顶上来的备用源。
+  ///
+  /// 为什么单独存而不是让下载器自己再算一遍：探测阶段的信息（首段哈希
+  /// 校验结果、实测速度）在这里是最完整的，等下载开始再重新推导只会
+  /// 得到「哪些源没被选中」这个更弱的信息——校验结论就丢了。
+  final CandidatePool pool;
+
   const ProbeReport({
     required this.parsed,
     required this.sources,
@@ -713,6 +857,7 @@ class ProbeReport {
     required this.plan,
     required this.expectedSha256,
     required this.probedMs,
+    this.pool = const CandidatePool(),
   });
 
   Map<String, dynamic> toJson() => {
@@ -726,6 +871,7 @@ class ProbeReport {
     'plan': plan.toJson(),
     'expectedSha256': expectedSha256,
     'probedMs': probedMs,
+    'pool': pool.toJson(),
   };
 
   ProbeReport copyWith({String? expectedSha256}) => ProbeReport(
@@ -739,6 +885,7 @@ class ProbeReport {
     plan: plan,
     expectedSha256: expectedSha256 ?? this.expectedSha256,
     probedMs: probedMs,
+    pool: pool,
   );
 
   factory ProbeReport.fromJson(Map<String, dynamic> json) => ProbeReport(
@@ -754,6 +901,9 @@ class ProbeReport {
     plan: ThreadPlan.fromJson(json['plan'] as Map<String, dynamic>? ?? {}),
     expectedSha256: json['expectedSha256'] as String?,
     probedMs: json['probedMs'] as int? ?? 0,
+    pool: json['pool'] == null
+        ? const CandidatePool()
+        : CandidatePool.fromJson(json['pool'] as Map<String, dynamic>),
   );
 }
 
@@ -767,6 +917,12 @@ class SiteProgress {
   int errors;
   bool disabled;
 
+  /// 是否由候选池在下载过程中启用（不是开局的计划里就有的源）。
+  final bool promoted;
+
+  /// 还在跑，但被降权：实测速度落后于其它源，只分到少量连接。
+  final bool throttled;
+
   SiteProgress({
     required this.id,
     required this.name,
@@ -776,6 +932,8 @@ class SiteProgress {
     this.bytes = 0,
     this.errors = 0,
     this.disabled = false,
+    this.promoted = false,
+    this.throttled = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -787,6 +945,8 @@ class SiteProgress {
     'bytes': bytes,
     'errors': errors,
     'disabled': disabled,
+    'promoted': promoted,
+    'throttled': throttled,
   };
 }
 
@@ -811,6 +971,27 @@ class DownloadSnapshot {
   /// 是否已与 GitHub 官方 digest 比对通过（仅 Release 资产可能为 true）。
   final bool shaVerified;
 
+  /// 候选池里「已测好、随时能顶上」的源数量。
+  final int poolReady;
+
+  /// 候选池里「还没测、需要时再补测」的储备源数量。
+  final int poolStandby;
+
+  /// 本次下载过程中由候选池顶上来过的源数量。
+  final int promotedSites;
+
+  /// 是否检测到「整体网络变慢」（所有源同时掉速，而不是某个源慢）。
+  ///
+  /// 这时正确反应是换源 / 加备用源，而不是逐源降权——后者只会更慢。
+  final bool globalDegraded;
+
+  /// 本次下载已经发起过多少次「重复下载」（抢占）。
+  ///
+  /// 抢占是慢源的兜底：持有者长时间不传数据时，另一条连接把剩下那段
+  /// 重新拉一遍，谁先下完算谁的。这个计数让「抢占到底有没有出手」
+  /// 可观测——不靠猜，也不用去数重复的 HTTP 请求。
+  final int stealRuns;
+
   const DownloadSnapshot({
     required this.taskId,
     required this.phase,
@@ -829,6 +1010,11 @@ class DownloadSnapshot {
     required this.savedUri,
     required this.progress,
     this.shaVerified = false,
+    this.globalDegraded = false,
+    this.poolReady = 0,
+    this.poolStandby = 0,
+    this.promotedSites = 0,
+    this.stealRuns = 0,
   });
 
   DownloadSnapshot copyWith({
@@ -847,6 +1033,11 @@ class DownloadSnapshot {
     String? savedUri,
     double? progress,
     bool? shaVerified,
+    bool? globalDegraded,
+    int? poolReady,
+    int? poolStandby,
+    int? promotedSites,
+    int? stealRuns,
   }) {
     return DownloadSnapshot(
       taskId: taskId,
@@ -866,6 +1057,11 @@ class DownloadSnapshot {
       savedUri: savedUri ?? this.savedUri,
       progress: progress ?? this.progress,
       shaVerified: shaVerified ?? this.shaVerified,
+      globalDegraded: globalDegraded ?? this.globalDegraded,
+      poolReady: poolReady ?? this.poolReady,
+      poolStandby: poolStandby ?? this.poolStandby,
+      promotedSites: promotedSites ?? this.promotedSites,
+      stealRuns: stealRuns ?? this.stealRuns,
     );
   }
 }

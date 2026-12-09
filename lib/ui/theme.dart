@@ -54,6 +54,11 @@ const double kContentWidth = 960;
 const Color kPine = Color(0xFF2E7D5B);
 
 /// 任务源配色：取自国画颜料，饱和度压低，放在一起不打架。
+///
+/// 为什么是 10 个而不是 6 个：候选池机制会让「开局没用上的源」在下载
+/// 过程中被启用，在跑的源最多能到 12 个。配色不够用时后来的源会和前面
+/// 的源撞成同一个颜色，分片色带上就分不清是谁在下了——那正好毁掉了
+/// 候选池最该提供的可解释性。
 const List<Color> kSitePalette = [
   Color(0xFF2F5D8C), // 靛
   Color(0xFF2E7D5B), // 松
@@ -61,6 +66,10 @@ const List<Color> kSitePalette = [
   Color(0xFF8C4A6B), // 绛
   Color(0xFF2E8C93), // 青
   Color(0xFFA65E3A), // 赭
+  Color(0xFF6A4C93), // 黛
+  Color(0xFFD9B978), // 缃
+  Color(0xFF6F6A62), // 墨灰
+  Color(0xFF3F8C7D), // 竹青
 ];
 
 const List<Color> _kSitePaletteDark = [
@@ -70,10 +79,17 @@ const List<Color> _kSitePaletteDark = [
   Color(0xFFC583A6),
   Color(0xFF63BFC4),
   Color(0xFFD08A62),
+  Color(0xFF9E86C4),
+  Color(0xFFE8CE9C),
+  Color(0xFFA7A199),
+  Color(0xFF74BCAB),
 ];
 
+/// 按下标取源配色；超出配色表时循环取用，而不是全部压成最后一个颜色。
+///
+/// 压成最后一个颜色会让所有多出来的源长得一模一样；循环至少还能区分。
 Color siteColor(int siteIndex) =>
-    kSitePalette[siteIndex.clamp(0, kSitePalette.length - 1).toInt()];
+    kSitePalette[siteIndex % kSitePalette.length];
 
 /// 动效时长与曲线。全应用只用这一套，避免各页面各写各的。
 class Motion {
@@ -167,7 +183,7 @@ class AppPalette {
   /// 任务源色带，随明暗换一组。
   List<Color> get sites => dark ? _kSitePaletteDark : kSitePalette;
 
-  Color site(int index) => sites[index.clamp(0, sites.length - 1).toInt()];
+  Color site(int index) => sites[index % sites.length];
 
   /// 朱砂的淡底：选中态、进行中卡片的底色。
   Color get accentWash => accent.withValues(alpha: dark ? 0.16 : 0.10);

@@ -29,10 +29,15 @@ class _UpdateCancelled implements Exception {
 class AppController extends ChangeNotifier {
   final AppStore _store;
 
-  AppController({AppStore? store}) : _store = store ?? AppStore();
+  AppController({AppStore? store, ResumeStore? resume})
+    : _store = store ?? AppStore(),
+      // Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
+      // 测试可以注入文件实现，免得在测试里碰平台通道。
+      _resume = resume ?? defaultResumeStore();
 
   /// Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
-  final ResumeStore _resume = defaultResumeStore();
+  final ResumeStore _resume;
+
   bool get _registryResume => _resume is RegistryResumeStore;
 
   AppSettings settings = AppSettings();
@@ -100,6 +105,20 @@ class AppController extends ChangeNotifier {
   DateTime? _probedAt;
 
   DownloadJob? _job;
+
+  /// 正在跑的这一次下载。
+  ///
+  /// 单独留着是为了「删除任务」能等它真正收手：只调 cancel 不够，
+  /// 文件句柄还开着的时候在 Windows 上删不掉文件。
+  Future<DownloadResult>? _jobFuture;
+
+  /// 已经被用户丢弃的任务 id。
+  ///
+  /// 丢弃的流程是「先让下载停下来，再删文件」。下载那边停下来之后
+  /// 还会走一段收尾流程（写历史、刷新界面），这里用这个标记告诉它：
+  /// 这个任务已经被删了，别再把它复活到界面上。
+  String? _discardedTaskId;
+
   DownloadSnapshot? snapshot;
   bool downloading = false;
   bool _disposed = false;
@@ -173,7 +192,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.2.1';
+  String currentAppVersion = '3.3.1';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -784,8 +803,10 @@ class AppController extends ChangeNotifier {
     }
 
     DownloadResult result;
+    final running = job.run();
+    _jobFuture = running;
     try {
-      result = await job.run();
+      result = await running;
     } catch (error) {
       result = DownloadResult(
         success: false,
@@ -801,6 +822,20 @@ class AppController extends ChangeNotifier {
     } finally {
       if (isAndroid) unawaited(NativeBridge.stopDownloadNotification());
       _job = null;
+      _jobFuture = null;
+    }
+
+    // 用户在下载过程中把这个任务删掉了：不要再写历史、不要再把快照
+    // 复活——那个文件已经不存在了，界面上留着它只会显示一份已经删掉的
+    // 下载进度。
+    if (_discardedTaskId == taskId) {
+      _discardedTaskId = null;
+      downloading = false;
+      preparing = false;
+      _safeNotify();
+      await refreshIncompleteTasks();
+      unawaited(_startNextQueued());
+      return;
     }
 
     var finalPath = destPath;
@@ -1073,8 +1108,20 @@ class AppController extends ChangeNotifier {
     await startDownload();
   }
 
+  /// 删掉一个未完成任务。
+  ///
+  /// 正在下载的那个不能直接删文件——句柄还开着，Windows 上删不掉。
+  /// 这种情况改走「丢弃当前任务」：先让下载停下来，再删。
+  ///
+  /// 别的未完成任务不受下载影响，照常删。
   Future<void> deleteIncomplete(IncompleteTask task) async {
-    if (downloading) return;
+    final current = snapshot;
+    if (current != null &&
+        (downloading || preparing) &&
+        _samePath(current.destPath, task.destPath)) {
+      await discardCurrentTask();
+      return;
+    }
     try {
       await File(task.destPath).delete();
     } catch (_) {}
@@ -1083,18 +1130,76 @@ class AppController extends ChangeNotifier {
     _emitNotice('已删除未完成文件');
   }
 
-  Future<void> deleteCurrentPartial() async {
-    if (downloading) return;
+  /// 丢掉当前任务：停掉下载、删掉半成品与续传状态，界面回到「没有任务」。
+  ///
+  /// 暂停中的任务同样走这条路。暂停只是把传输停住：文件句柄还开着，
+  /// 任务也还占着界面上的位置——用户点了删除，就该真的删干净，
+  /// 而不是继续显示原来的下载进度。
+  ///
+  /// 顺序很重要：**先**让下载停下来并等它收手（关掉句柄），**再**删文件。
+  /// 反过来的话，Windows 上会删不掉（文件被占用），界面却已经显示
+  /// 「已删除」，留下一份删不掉也看不见的半成品。
+  Future<void> discardCurrentTask() async {
     final current = snapshot;
-    if (current == null || current.destPath.isEmpty) return;
+    if (current == null) return;
     final path = current.destPath;
-    try {
-      await File(path).delete();
-    } catch (_) {}
-    await _resume.remove(path);
+    if (downloading || preparing) {
+      _discardedTaskId = current.taskId;
+      await _stopActiveJob();
+    }
+    if (path.isNotEmpty) {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+      await _resume.remove(path);
+    }
+    // 任务没了，就不该还占着「在下载」——否则界面上会一直显示一个
+    // 已经删掉的任务。
+    downloading = false;
+    preparing = false;
     snapshot = null;
     await refreshIncompleteTasks();
     _emitNotice('已删除未完成文件');
+    _safeNotify();
+  }
+
+  /// 停掉当前下载，并等它真正收手。
+  ///
+  /// 只调 [DownloadJob.cancel] 是不够的：job 还在跑，文件句柄还开着，
+  /// 这时候删文件在 Windows 上会失败。必须等到 [DownloadJob.run] 返回，
+  /// 它才会关掉句柄。
+  Future<void> _stopActiveJob() async {
+    final job = _job;
+    final pending = _jobFuture;
+    if (job == null) {
+      // 还没进入下载阶段（正在准备）：把准备流程取消掉就行。
+      if (preparing) {
+        _preparationSeq++;
+        _probeSeq++;
+        preparing = false;
+        probing = false;
+        probeMessage = '';
+      }
+      return;
+    }
+    job.cancel();
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+    }
+  }
+
+  /// 两个路径是不是同一个文件。
+  bool _samePath(String a, String b) {
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    return a.replaceAll('/', '\\').toLowerCase() ==
+        b.replaceAll('/', '\\').toLowerCase();
+  }
+
+  Future<void> deleteCurrentPartial() async {
+    await discardCurrentTask();
   }
 
   Future<void> cancelFolderCopy() async {

@@ -4,10 +4,13 @@ import 'models.dart';
 
 // 每个分片请求都要先付一次 RTT 拿响应头，这段时间连接不传数据。
 // 按 2MB/s、GitHub 约 50ms 头部延迟算：256KB 片损失 28.6%，1MB 片损失 9.1%，
-// 8MB 片只剩 1.2%。所以下限抬到 1MB、上限放到 8MB，靠 chunkSizeFor 的
-// connections * 6 片数目标在大文件上自然落到 8MB。
+// 8MB 片只剩 1.2%，32MB 片几乎可以忽略。所以下限抬到 1MB、上限放到 32MB。
+//
+// 分片大小直接决定**请求数**：1GB 的文件按 1MB 分片要发 1024 个请求，
+// 每个请求都要重新建连、重新拿响应头；按 32MB 分片只要 32 个。
+// 大文件尤其吃亏——请求越碎，尾段逐片收口越慢。
 const int kMinChunk = 1024 * 1024;
-const int kMaxChunk = 8 * 1024 * 1024;
+const int kMaxChunk = 32 * 1024 * 1024;
 const int kMaxSites = 8;
 const int kMaxTotalConnections = 48;
 const int kMaxChunkCount = 8192;
@@ -23,10 +26,46 @@ int totalConnectionsFor(int size, int maxTotal) {
   return math.min(base, math.max(1, maxTotal));
 }
 
+/// 按文件大小给出的分片下限。
+///
+/// 档位不是拍脑袋定的，取舍是「请求数」与「单片重下代价」的平衡：
+///   * < 8MB：整个文件一次请求就能下完，分成几片反而多付几次往返；
+///   * 8~64MB：2MB 一片，兼顾并行度与请求数；
+///   * 64MB~512MB：4MB 一片；
+///   * 512MB~2GB：8MB 一片；
+///   * >= 2GB：16MB 一片。
+///
+/// 这一层是**下限**而不是最终值：连接数还要往上抬分片大小（见
+/// [chunkSizeFor]），两者取大。
+int chunkFloorForSize(int size) {
+  const mb = 1024 * 1024;
+  if (size < 8 * mb) return 1 * mb;
+  if (size < 64 * mb) return 2 * mb;
+  if (size < 512 * mb) return 4 * mb;
+  if (size < 2 * 1024 * mb) return 8 * mb;
+  return 16 * mb;
+}
+
+/// 初始分片大小。
+///
+/// 目标是「连接数的 2 倍分片」：
+///   * 少于连接数 → 有的连接从头到尾没活干；
+///   * 远多于连接数 → 每个分片都要付一次请求往返，尾段还要逐片收口。
+///
+/// 然后再按文件大小放大一档（大文件用小分片会让请求数成倍膨胀），
+/// 最后保证分片数不少于连接数的 1.5 倍——不然收尾时一个分片一条连接，
+/// 分片下完就没有下一片可派，尾段会明显变慢。
 int chunkSizeFor(int size, int connections) {
   if (size <= 0) return kMinChunk;
-  final targetChunks = math.max(1, connections) * 6;
+  final conns = math.max(1, connections);
+  final targetChunks = conns * 2;
   var chunk = (size + targetChunks - 1) ~/ targetChunks;
+  // 大文件放大一档：分片越大，请求数越少。
+  chunk = math.max(chunk, chunkFloorForSize(size));
+  // 分片数下限：至少连接数的 1.5 倍，留出收尾时的并行度。
+  final minChunks = (conns * 3) ~/ 2;
+  final chunkCap = (size + minChunks - 1) ~/ minChunks;
+  if (chunk > chunkCap) chunk = chunkCap;
   chunk = chunk.clamp(kMinChunk, kMaxChunk);
   final chunks = (size + chunk - 1) ~/ chunk;
   if (chunks > kMaxChunkCount) {

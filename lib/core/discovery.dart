@@ -195,6 +195,21 @@ class _CachedJson {
 /// GitHub 元数据统一入口：识别输入、搜索、用户仓库、仓库详情和 README。
 /// 所有第三方转发都只接触公开 API；下载字节仍走原有多源下载器。
 class GitHubDiscovery {
+  /// 常见存放多语言 README 的目录。
+  ///
+  /// 只在根目录没有中文版、且根目录里确实存在这些目录时才会去翻，
+  /// 所以绝大多数仓库一个额外请求都不会有。
+  static const _readmeLocaleDirs = <String>[
+    'readme_i18n',
+    'readme_i18ns',
+    'i18n',
+    'translations',
+    'translation',
+    'locales',
+    'docs',
+    'doc',
+  ];
+
   final String apiOrigin;
   final Duration timeout;
   final bool allowProxyFallback;
@@ -536,21 +551,56 @@ class GitHubDiscovery {
       final files = listing.value;
       if (files is! List) return null;
       final candidates = <Map<String, dynamic>>[];
+      final localeDirs = <String>[];
       for (final item in files) {
-        if (item is Map<String, dynamic> &&
-            item['type'] == 'file' &&
-            (item['name'] as String? ?? '').toLowerCase().startsWith(
-              'readme',
-            )) {
-          candidates.add(item);
+        if (item is! Map<String, dynamic>) continue;
+        final type = item['type'] as String? ?? '';
+        final name = item['name'] as String? ?? '';
+        if (type == 'dir') {
+          // 记下可能存放多语言 README 的目录，等下再决定要不要翻。
+          if (_readmeLocaleDirs.contains(name.toLowerCase())) {
+            localeDirs.add(name);
+          }
+          continue;
         }
+        if (type != 'file') continue;
+        if (!_looksLikeReadme(name)) continue;
+        candidates.add(item);
       }
-      if (candidates.isEmpty) return null;
-      candidates.sort(
-        (a, b) =>
-            _readmeScore(b['name'] as String? ?? '')
-                .compareTo(_readmeScore(a['name'] as String? ?? '')),
+
+      // 根目录没有中文版时，再去多语言目录里找。
+      //
+      // 很多项目把中文 README 放在子目录里（immich 的 readme_i18n/、
+      // 各类 docs/ 目录），只看根目录就永远只能拿到英文版——而中文用户
+      // 最想看的就是中文版。
+      //
+      // 这些目录是否存在，从根目录的列表里就能看出来：不存在就一个
+      // 额外请求都不会发。
+      final hasChinese = candidates.any(
+        (c) => _isChineseReadmeName(c['name'] as String? ?? ''),
       );
+      if (!hasChinese && localeDirs.isNotEmpty) {
+        // 按「最可能有中文版」的顺序翻：readme_i18n 这类专门的目录
+        // 排在 docs/doc 前面，一次请求就能命中。
+        localeDirs.sort(
+          (a, b) => _readmeLocaleDirs.indexOf(
+            a.toLowerCase(),
+          ).compareTo(_readmeLocaleDirs.indexOf(b.toLowerCase())),
+        );
+        candidates.addAll(
+          await _findLocalizedReadme(owner, repo, localeDirs, ref, refresh),
+        );
+      }
+
+      if (candidates.isEmpty) return null;
+      candidates.sort((a, b) {
+        final byScore = _readmeScore(
+          b['name'] as String? ?? '',
+        ).compareTo(_readmeScore(a['name'] as String? ?? ''));
+        if (byScore != 0) return byScore;
+        // 同分时按路径排，保证同一个仓库每次拿到的都是同一个文件。
+        return (a['path'] as String? ?? '').compareTo(b['path'] as String? ?? '');
+      });
       final chosen = candidates.first;
       final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
       final encodedPath = path.split('/').map(Uri.encodeComponent).join('/');
@@ -581,17 +631,98 @@ class GitHubDiscovery {
     }
   }
 
+  /// 到多语言目录里找 README。
+  ///
+  /// 只在根目录没有中文版、且根目录里确实存在这些目录时才调用，
+  /// 所以绝大多数仓库一个额外请求都不会有。
+  Future<List<Map<String, dynamic>>> _findLocalizedReadme(
+    String owner,
+    String repo,
+    List<String> dirs,
+    String ref,
+    bool refresh,
+  ) async {
+    final listings = await Future.wait(
+      dirs.take(4).map((dir) async {
+        try {
+          final encoded = dir.split('/').map(Uri.encodeComponent).join('/');
+          final listing = await _getJson(
+            '/repos/$owner/$repo/contents/$encoded$ref',
+            ttl: const Duration(hours: 6),
+            refresh: refresh,
+          );
+          return listing.value;
+        } catch (_) {
+          // 目录读不到就跳过：没有中文版也只是回到英文版，不该因此报错。
+          return null;
+        }
+      }),
+    );
+    final found = <Map<String, dynamic>>[];
+    for (final files in listings) {
+      if (files is! List) continue;
+      for (final item in files) {
+        if (item is! Map<String, dynamic>) continue;
+        if ((item['type'] as String? ?? '') != 'file') continue;
+        if (!_looksLikeReadme(item['name'] as String? ?? '')) continue;
+        found.add(item);
+      }
+    }
+    return found;
+  }
+
+  /// 这个文件名像不像 README。
+  ///
+  /// 原来要求名字以 readme 开头，把「中文README.md」「README中文.md」
+  /// 这类中文项目常见的命名全漏掉了。
+  bool _looksLikeReadme(String name) {
+    final lower = name.toLowerCase();
+    if (lower.startsWith('readme')) return true;
+    if (!lower.endsWith('.md') && !lower.endsWith('.markdown')) return false;
+    // 名字里带中文、又提到 readme 的，也当 README 候选。
+    return lower.contains('readme') && _hasChineseChars(name);
+  }
+
+  /// 名字里有没有「这是中文版」的标记。
+  ///
+  /// 覆盖两类写法：语言/地区代码（zh、zh-CN、zh_CN、cn、chinese…），
+  /// 以及直接写中文（中文、简体、繁体）。
+  bool _isChineseReadmeName(String name) {
+    final lower = name.toLowerCase();
+    if (lower.contains('zh-cn') ||
+        lower.contains('zh_cn') ||
+        lower.contains('zh-hans') ||
+        lower.contains('zh-hant') ||
+        lower.contains('zh-tw') ||
+        lower.contains('chinese') ||
+        lower.contains('hans') ||
+        lower.contains('hant')) {
+      return true;
+    }
+    if (lower.contains('zh') || lower.contains('cn')) return true;
+    return _hasChineseChars(name);
+  }
+
+  /// 字符串里有没有中日韩统一表意文字。
+  bool _hasChineseChars(String value) {
+    for (final rune in value.runes) {
+      // CJK 统一表意文字：U+4E00–U+9FFF
+      if (rune >= 0x4E00 && rune <= 0x9FFF) return true;
+      // CJK 扩展 A：U+3400–U+4DBF
+      if (rune >= 0x3400 && rune <= 0x4DBF) return true;
+    }
+    return false;
+  }
+
+  /// README 的优先级打分：分高的先选。
+  ///
+  /// 中文版排在最前面——这是中文用户最想看到的那一份。
   int _readmeScore(String name) {
     final lower = name.toLowerCase();
     if (!lower.endsWith('.md') && !lower.endsWith('.markdown')) return 0;
     var score = 1;
-    if (lower.contains('zh-cn') ||
-        lower.contains('zh_cn') ||
-        lower.contains('zh-hans') ||
-        lower.contains('chinese')) {
+    if (_isChineseReadmeName(name)) {
       score += 100;
-    } else if (lower.contains('zh') || lower.contains('cn')) {
-      score += 80;
     }
     if (lower == 'readme.md') score += 10;
     return score;

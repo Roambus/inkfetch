@@ -8,12 +8,35 @@ import 'package:crypto/crypto.dart';
 
 import 'adaptive_scheduler.dart';
 import 'models.dart';
+import 'probe.dart';
 import 'resume_store.dart';
 import 'scheduler.dart';
 import 'steal_policy.dart';
 
 const int _maxAttempts = 9;
 const int _maxSiteErrors = 4;
+// 同一分片在同一个源上重试多少次后才换源。
+//
+// 旧实现只有一个「分片全局重试次数」（9 次），失败的分片又插回队首，
+// 于是同一个坏源能反复抢到同一片，把 9 次机会全耗光，最后整场下载
+// 直接失败。记下「谁在这片上失败过」并优先换源之后，单个坏源就拖不
+// 垮整场下载了。
+const int _maxSiteChunkAttempts = 3;
+// 源退位后多久可以重新上场。
+//
+// 不立刻放回来是因为坏源往往还在限流/超时，立刻重试只是再失败一次；
+// 但也不能太久，否则线路明明恢复了却白白空着名额。
+const Duration _siteRetryDelay = Duration(seconds: 8);
+// 候选池一次补测几个储备源。
+const int _poolProbeBatch = 4;
+// 两次后台补测之间的最小间隔。补测要花真实带宽，不能跟下载抢。
+const Duration _poolProbeInterval = Duration(seconds: 12);
+// 候选池里攒够几个「随时能顶」的源就停止补测。
+const int _poolReadyTarget = 3;
+// 储备源补测的样本大小：刚好够算出身份哈希。
+const int _poolProbeBytes = 64 * 1024;
+// 最多同时在跑的源数（初始计划 8 个，加上候选池顶上来的一些）。
+const int _maxActiveSites = 12;
 // 分片可以一直拆到这么小。结尾时连接数会从几十条掉到一两条，
 // 靠「抢尾」把最后几个分片继续摊给所有空闲连接。
 //
@@ -22,6 +45,21 @@ const int _maxSiteErrors = 4;
 // 最后 25KB 只能由一条连接慢慢走，而它一旦停滞就要等 35 秒流超时，
 // 于是整体就「卡住一会儿」。
 const int _minTailPart = 4 * 1024;
+
+// 一般路径上分片不再往下拆的下限。
+//
+// 拆分的意义是「把一份活分给更多连接并行下」。但每个分片都要先付一次
+// RTT 拿响应头，这段时间连接不传数据：10MB 的片几乎无感，100KB 的片
+// 要损失掉大半个请求时间。
+//
+// 旧实现没有这个下限，队列长度又被拆分本身喂满（取走一片、插回半片，
+// 长度不变），于是「队列比连接数短」这个条件几乎永远成立，每个分片
+// 都被反复对半切，一路切到几 KB。请求数因此翻十几倍、尾段全是碎请求
+// ——正是「下载到最后越来越慢」的根源。
+//
+// 现在这个下限只在「活不够分」时才会被用到（见 [_takePart]）：那时把
+// 分片切细确实能换来并行度，值这个请求往返。
+const int _splitFloor = 16 * 1024;
 // 一条分片流多久没有新字节就判定为停滞，主动放弃并让别的连接接手。
 // 原来只靠 35 秒的整体超时，尾部只剩几十 KB 时等 35 秒太久了。
 const Duration _stallTimeout = Duration(seconds: 8);
@@ -65,7 +103,16 @@ class _Part {
   int get remaining => end - start + 1 - written;
 
   /// 还没写的那段是否够长，值得再对半切给空闲线程。
-  bool get canSplit => remaining > 2 * _minTailPart;
+  ///
+  /// 下限是 [_splitFloor] 而不是「越小越好」：切得太碎之后，每个分片
+  /// 都要重新付一次请求往返，尾段会因此反而更慢。
+  bool get canSplit => remaining > 2 * _splitFloor;
+
+  /// 抢尾时的可拆阈值，比 [canSplit] 宽松得多。
+  ///
+  /// 走到抢尾这一步说明已经没有别的活可干了，剩下的字节宁可切碎一点，
+  /// 也要让所有空闲连接一起下——多发几个请求，总比一条连接慢慢磨强。
+  bool get canStealTail => remaining > 2 * _minTailPart;
 
   /// 这一片被「重复下载」抢过几次。
   ///
@@ -158,6 +205,26 @@ class _WorkerState {
   _WorkerState(this.siteIndex, this.site);
 
   int get written => activeWritten;
+}
+
+/// 一个连接槽位。
+///
+/// 槽位与「源」是解耦的：槽位长期存在，绑定到哪个源由当前配额决定。
+///
+/// 旧模型是「每个源起 N 个 worker」，配额一变就得把 worker 全部拆掉
+/// 重建，于是配额调整只能落在轮次边界（队列排空）——整场下载里几乎
+/// 只生效一次，「后期降速」正是在这段冻结期里发生的。槽位模型让配额
+/// 可以随时调整：正在下分片的槽位下完这一片就换绑定。
+class _Slot {
+  final int index;
+
+  /// 当前绑定的源下标，-1 表示未绑定。
+  int siteIndex = -1;
+
+  /// 正在下载中。重新分配绑定时不能动正在跑的槽位。
+  bool busy = false;
+
+  _Slot(this.index);
 }
 
 /// 一次「重复下载」：某个连接正在把一段数据重新下一遍。
@@ -404,6 +471,31 @@ class DownloadJob {
   final Set<_Part> _inFlight = {};
   final List<int> _attempts = [];
 
+  /// 每个源累计写入的字节数（连续计数，不是分片完成时才更新）。
+  ///
+  /// 为什么不能直接用 SiteProgress.bytes：那个数只在**一个分片下完**时才
+  /// 增长。一个 1MB 的分片在慢镜像上要好几秒，采样窗口只有 1.5 秒——
+  /// 于是源看起来「整整三个窗口零吞吐」，被判成死源停用掉。
+  ///
+  /// 这不是理论问题：自适应配权改成窗口级之后，这个误判会真实发生，
+  /// 表现是慢源被反复停用 10 秒、下载速度掉到只剩一条连接。
+  ///
+  /// 按写入块连续计数才是真实吞吐：窗口里有字节就有字节。
+  final Map<int, int> _siteBytes = {};
+
+  /// 每个源当前在途的分片数。
+  ///
+  /// 用来区分「这个源不传数据」和「这个源根本没活干」。尾段时分片
+  /// 不够分，所有源都会闲着——把「闲着」当成「停滞」，于是最后几十
+  /// KB 之前所有源就被判停用，下载再也收不了尾。
+  final Map<int, int> _siteInFlight = {};
+
+  /// 本窗口内每个源拿到过分片的次数（窗口结算后清零）。
+  ///
+  /// 窗口里一次都没拿到过分片的源，说明它这一窗没有活干，而不是它
+  /// 传不出数据。
+  final Map<int, int> _siteAssigned = {};
+
   final List<SiteAllocation> _sites = [];
   final List<SiteProgress> _siteProgress = [];
   final Map<int, SiteProgress> _progressByIndex = {};
@@ -417,18 +509,13 @@ class DownloadJob {
   //   * 采样 timer 只**采集**观测（窗口字节数、窗口吞吐、连续零字节窗口数），
   //     **不做决策**——timer 改不了正在跑的 worker，在那里改配额只会让
   //     「账面上的配额」和「实际在跑的连接数」脱节。
-  //   * 决策只在 pass 边界做（_planPassWorkers）：那一刻上一批 worker 已经
-  //     全部退出，配额和实际连接数必然一致。
+  //   * 决策在每个观测窗口结算之后做（[_replan]）：槽位在分片边界换绑定，
+  //     所以「账面配额」与「实际连接数」最多差一个分片的距离。
   final Map<int, int> _windowBytes = {};
   final Map<int, int> _windowBps = {};
   final Map<int, int> _prevWindowBps = {};
   final Map<int, int> _prevQuota = {};
 
-  /// 本轮（pass）开始时的配额。在下一个 pass 边界转存到 [_prevQuota]，
-  /// 这正是 `SourceObservation.previousQuota` 要的「上一窗口**开始时**的配额」。
-  /// 写反成「上一窗口结束后的配额」会让每个稳定源都被判成「加了没效果」，
-  /// 开局把全部源锁死。
-  final Map<int, int> _passQuota = {};
   final Map<int, int> _zeroStreak = {};
   final Map<int, int> _peakBps = {};
   final Map<int, bool> _locked = {};
@@ -436,16 +523,6 @@ class DownloadJob {
   final List<int> _recentWindowTotals = [];
   int _windowTicks = 0;
   int _windowStartMs = 0;
-
-  /// 引擎停用的源（跨 pass 保持）。
-  ///
-  /// 为什么不直接复用 `progress.disabled`：每个 pass 开头都会把它重置成
-  /// false（否则上一轮被 reactively 停用的源永远回不来），引擎的判据一旦
-  /// 写在那里就会被同一个重置冲掉——刚停用下一轮立刻复活，判据白做。
-  /// 注意：这与 `_passErrors` 那套「本轮错误太多就停用」是两套独立机制，
-  /// 两者取并集，谁也不覆盖谁。
-  final Set<int> _engineDisabled = {};
-  final Map<int, int> _engineDisabledAtPass = {};
 
   /// 全局劣化标志：只观测、不自动处理。
   ///
@@ -459,11 +536,73 @@ class DownloadJob {
   /// 只读观测：上层可据此提示「网络整体变慢，建议重新探测」。
   bool get globalDegraded => _globalDegraded;
 
-  /// 已进入第几个 pass（从 0 起）。
+  // ── 槽位池（连接名额与源解耦） ──────────────────────────────────────
+  //
+  // 槽位数量 = 本场的连接预算。每个槽位在每一轮「找活 → 绑源 → 下分片」
+  // 之间自由流动，绑定哪个源由 [_targetQuota] 决定。
+  //
+  // 这样配额就能在运行期随时改：引擎算出新配额 → 槽位下完当前分片就
+  // 换绑定。旧模型必须等整轮队列排空才能重配，等于整场下载都在用开局的
+  // 那份配额，源之间的速度差在后期会被固化下来。
+  List<_Slot> _slots = [];
+
+  /// 每个源当前应该分到的连接数（源下标 → 连接数）。
+  final Map<int, int> _targetQuota = {};
+
+  /// 每个源当前已经绑定的槽位数。
+  final Map<int, int> _siteBound = {};
+
+  /// 当前被停用的源（错误退位或引擎停用）。
+  final Set<int> _siteDisabled = {};
+
+  /// 停用解除的时间。源退位不是永久的：线路会恢复，永久排除等于让这个
+  /// 源本次下载再也上不了场。
+  final Map<int, DateTime> _siteDisabledUntil = {};
+
+  /// 分片 → 源 → 在这个分片上失败过几次。用于错源回避。
   ///
-  /// 用来给引擎停用的源记一个时间点：刚停用的源不该在紧接着的下一轮就被
-  /// 复活，但也不该永久排除。记 pass 号比记绝对时间简单，且不受时钟回拨影响。
-  int _passSeq = 0;
+  /// 既是「谁在这片上不行」的名单，也是次数统计：同一个源失败够多次
+  /// 之后就不再往它身上派这片了。
+  final Map<int, Map<int, int>> _chunkSiteFailures = {};
+
+  /// 已经被判定为「当前所有源都下不动」的分片。
+  ///
+  /// 这些分片不立刻让整场下载失败：候选池里可能还有没试过的源，换一个
+  /// 说不定就成了。真的没有替补时才在收尾阶段报错。
+  final Set<int> _poisonedChunks = {};
+
+  /// 毒化分片被救回时的候选池启用计数（用来判断「有没有新源进来过」）。
+  int _poisonRescueMark = 0;
+
+  // ── 候选池 ─────────────────────────────────────────────────────────
+  //
+  // 「开局没被启用的那一部分」在这里变成可执行的东西：
+  //   * ready：已测且通过首段校验，启用不需要任何额外网络往返；
+  //   * standby：没测过的长尾 / 实验源，下载过程中后台补测；
+  //   * rejected：测过但失败或内容对不上，永远不再考虑。
+  final List<PoolCandidate> _poolReady = [];
+  final List<PoolCandidate> _poolStandby = [];
+  final List<PoolCandidate> _poolRejected = [];
+
+  /// 本次下载期间由候选池顶上来的次数。
+  int _promotedCount = 0;
+
+  /// 后台补测是否正在进行。
+  bool _poolProbeRunning = false;
+
+  /// 上一次后台补测的时间。
+  DateTime _lastPoolProbe = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 本次下载已经发起过多少次「重复下载」（抢占）。
+  int _stealRuns = 0;
+
+  /// 已经重配过多少个窗口。
+  ///
+  /// 用来定期给「被锁定」的源一次重新试探的机会：锁定是「加了连接没换来
+  /// 吞吐就别再加」的临时结论，不是判死刑。线路、限流策略、时段都可能
+  /// 变了，隔一阵再试一次才不至于让一个其实已经变快的源永远缩在一条
+  /// 连接上。
+  int _replanCount = 0;
 
   /// ETA 指数平滑，只用于展示（见 _emit）。
   final EtaSmoother _etaSmoother = EtaSmoother();
@@ -539,14 +678,32 @@ class DownloadJob {
     _windowBps.clear();
     _prevWindowBps.clear();
     _prevQuota.clear();
-    _passQuota.clear();
     _windowBytes.clear();
+    _siteBytes.clear();
+    _siteInFlight.clear();
+    _siteAssigned.clear();
     _recentWindowTotals.clear();
-    _engineDisabled.clear();
-    _engineDisabledAtPass.clear();
+    _stealRuns = 0;
     _globalDegraded = false;
     _windowTicks = 0;
     _etaSmoother.reset();
+
+    // 槽位与候选池是每场下载独有的，不能跨场沿用。
+    _slots = [];
+    _targetQuota.clear();
+    _siteBound.clear();
+    _siteDisabled.clear();
+    _siteDisabledUntil.clear();
+    _chunkSiteFailures.clear();
+    _poisonedChunks.clear();
+    _poisonRescueMark = 0;
+    _poolReady.clear();
+    _poolStandby.clear();
+    _poolRejected.clear();
+    _promotedCount = 0;
+    _poolProbeRunning = false;
+    _lastPoolProbe = DateTime.fromMillisecondsSinceEpoch(0);
+    _replanCount = 0;
 
     final plan = report.plan;
     _total = report.totalSize ?? 0;
@@ -567,7 +724,10 @@ class DownloadJob {
       );
       _siteProgress.add(progress);
       _progressByIndex[i] = progress;
+      // 开局的配额就是探测阶段算出来的那一份，之后由自适应引擎随时改。
+      _targetQuota[i] = _sites[i].connections;
     }
+    _initPool();
 
     _emit(DownloadPhase.downloading);
 
@@ -688,88 +848,47 @@ class DownloadJob {
     }
 
     _client = _createClient();
+    // 槽位要先于采样定时器建好：定时器一开就可能结算第一个窗口并重配配额，
+    // 那时槽位必须已经存在，否则配额无处安放。
+    final budget = math.max(1, report.plan.totalConnections);
+    _slots = List.generate(budget, (index) => _Slot(index));
     _startSampling();
     _startSidecarTimer();
-
-    final alive = <int>{for (var i = 0; i < _sites.length; i++) i};
 
     var pass = 0;
     // pass 上限：每一轮都在实际下载（不是重试），上限只防主循环永不退出。
     //
-    // 为什么不能太小：大文件分片数可以达到几百（1GB → 576 片），一轮里只要
-    // 有源因错误/限流退出，剩余分片就要靠后续轮次补。上限太小会让「其实
-    // 还能下完」的任务被判「还剩 N 个分片未能完成」，用户看到的就是反复重试。
-    // 4 轮对早年的「一轮=整场下载」够用，但现在一轮的边界不可预期，需要放宽。
-    //
-    // 同时**必须**保留 `_queue.isEmpty` 退出条件：正常情况下第一轮就会把队列
-    // 下空，多出的轮数不会被用到，所以放宽上限没有副作用。
+    // 正常情况下第一轮就把队列下空，多出的轮数不会被用到。这个上限真正
+    // 兜住的是「毒化分片等新源来救」的场景：候选池每送来一个新源，才
+    // 多给那些分片一次机会。
     while (pass < _maxPasses && _queue.isNotEmpty && !_abort) {
-      _passSeq = pass;
-      // 每轮重新启用所有源，并按本轮实测速度重新分配连接数。
-      //
-      // 注意这里必须遍历「全部源」而不是 alive：上一轮被停用的源已经从
-      // alive 里移除了，只重置 alive 会让它们永远停在“已停用”状态——
-      // 界面上一片灰色但下载还在跑，正是这个原因。
-      //
-      // 但引擎停用（_engineDisabled）是跨 pass 的判据，不能被这次重置复活：
-      // 刚因为连续零字节被停用、下一轮立刻重开的源，等于判据白做。所以
-      // 这里跳过它们（坑 A）。
-      //
-      // 同时给它们一个「刑满释放」的机会：隔了两个 pass 之后重新纳入试跑。
-      // 永久排除是不对的——网络状况会变，一个源在开头 1.5 秒里没出数，
-      // 不代表它整场都不可用。只有持续零字节（由引擎重新判定）才会再被停。
-      final released = <int>[];
-      for (final index in _engineDisabled) {
-        final at = _engineDisabledAtPass[index] ?? 0;
-        if (_passSeq - at >= 2) released.add(index);
-      }
-      for (final index in released) {
-        _engineDisabled.remove(index);
-        _engineDisabledAtPass.remove(index);
-        _zeroStreak[index] = 0;
-      }
-      for (var index = 0; index < _sites.length; index++) {
-        final progress = _progressByIndex[index];
-        if (progress != null) {
-          progress.disabled = _engineDisabled.contains(index);
-        }
-      }
       _passErrors.clear();
-      alive.addAll([for (var i = 0; i < _sites.length; i++) i]);
-      // 坑 B：两套停用机制取并集。错误数超限的源已在上一轮从 activeSites
-      // 里移除（下一轮照旧会给它机会）；引擎停用的源在这里继续排除。
-      alive.removeAll(_engineDisabled);
-      final workerSites = _planPassWorkers(alive, allowReexplore: pass >= 1);
-      if (workerSites.isEmpty) break;
-      final workerCount = workerSites.length;
+      // 注意这里**不能**清 _siteBound：槽位在轮次之间是同一个对象，
+      // 它们的绑定要延续下去。清了计数却留着绑定，两者就对不上了，
+      // 配额也就没法正确落到实际连接数上。
+
+      // 开局的配额来自探测阶段；之后每个观测窗口都会重算一次。
+      _replan(allowReexplore: pass >= 1);
+
       final workers = <Future<void>>[];
-      final activeSites = <int>{...alive};
       final stealCtx = _StealContext(policy: stealPolicy);
       _stealCtx = stealCtx;
-      for (final siteIndex in workerSites) {
+      for (final slot in _slots) {
         if (_abort) break;
-        workers.add(_workerLoop(siteIndex, activeSites, workerCount));
+        workers.add(_slotLoop(slot));
       }
+
       // 起一个独立的监管者：它不管分片怎么分配，只负责发现
       // 「某条连接一直很慢」然后复制那一段给空闲连接去并行抢。
       //
       // 为什么不能只靠 worker 自己发起：12 条连接对应几十个分片时，
-      // worker 几乎从不空闲，`_claimDuplicate()` 永远等不到机会。
+      // worker 几乎从不空闲，_claimDuplicate() 永远等不到机会。
       // 而抢占的价值恰恰在于「有连接慢得离谱」这种时候——
       // 必须从一个不参与下载的视角去观察。
       final supervisor = _StealSupervisor(this, stealCtx);
       supervisor.start();
 
       // 等本轮所有 worker 自然退出（队列下空、或确认没活可干）。
-      //
-      // 这里刻意**不做**中途重规划。尝试过「下完当前分片就收手、带新配额
-      // 重开一轮」的软检查点，结果与 [_takePart] 的「队列不够就二分」互相
-      // 放大：每次重入都再拆一次队列里的后半段，分片被反复二分、请求数
-      // 暴涨（实测 40MB 文件从应有 40 个请求涨到 106 个），表现为小文件
-      // 反复重下、大文件进度到 100% 却迟迟不结束。
-      //
-      // 配额调整因此落在 pass 的自然边界：一个 pass 跑到队列清空。大文件
-      // 中途会自然经历多轮（队列清空本身会反复发生），小文件则完全不被打断。
       await _awaitPassCompletion(workers);
       // 必须 await：停抢占之前可能还有一次 tick 正在写文件，
       // 不等它就会和后面的 closeSync 撞上（见 _StealSupervisor._inflight）。
@@ -778,16 +897,20 @@ class DownloadJob {
       stealCtx.cancelAll();
       _stealCtx = null;
       if (_abort) break;
-      // 队列里剩下的分片原样带进下一轮。
-      //
-      // 这里刻意**不**重建队列、也不动 _chunkDoneBytes：队列里的 part 都
-      // 是干净的待下载区间。曾经的写法是「把未完成分片整片重排并清零进度」，
-      // 那会与 _takePart 的拆分产生冲突（同一分片被拆成两段各自统计），
-      // 最终算错完成度、产出空洞文件。
-      alive
-        ..clear()
-        ..addAll(activeSites);
       pass++;
+
+      // 被毒化的分片：候选池里如果来了新源，就再给它们一次机会。
+      //
+      // 「所有源都在这上面失败过」不等于「这个分片下不下来」——新源可能
+      // 就是那个能下的人。所以这里不直接判失败，而是等候选池补人。
+      if (_poisonedChunks.isNotEmpty) {
+        if (_promotedCount > _poisonRescueMark) {
+          _poisonRescueMark = _promotedCount;
+          _rescuePoisonedChunks();
+          continue;
+        }
+        break;
+      }
     }
 
     // 收尾 flush 也要排进写入队列。
@@ -808,6 +931,13 @@ class DownloadJob {
     // 而文件内容是对的（实测 same=true）。
     //
     // 所以唯一可靠的判据还是「队列空了 + 总进度达标」，与改造前一致。
+    if (_poisonedChunks.isNotEmpty) {
+      throw _ChunkFailure(
+        _fatalError ??
+            '有 ${_poisonedChunks.length} 个分片在所有可用下载源上都失败了'
+                '（可能是镜像限流或文件损坏），请稍后重试',
+      );
+    }
     if (_queue.isNotEmpty && !_cancelled) {
       throw _ChunkFailure(
         _fatalError ?? '还剩 ${_queue.length} 个分片未能完成，可能是镜像限流，请稍后重试',
@@ -820,40 +950,59 @@ class DownloadJob {
     }
   }
 
-  /// 等本轮所有 worker 自然退出（把队列下空、或确认没活可干）。
+  /// 等本轮所有槽位自然退出（把队列下空、或确认没活可干）。
   ///
-  /// 这里**不做**中途重规划：它会和 [_takePart] 的「队列不够就二分」互相
-  /// 放大，导致分片被反复拆分、同一段被重复下载。配额调整统一放在 pass
-  /// 边界发生——队列清空本身就是天然的分界点，大文件会自然经历多轮。
+  /// 配额调整不在这里做，也不该在这里做：槽位在分片边界换绑定，所以
+  /// 窗口结算后重算的配额会在下一个分片边界生效，不需要打断下载。
   Future<void> _awaitPassCompletion(List<Future<void>> workers) async {
     if (workers.isEmpty) return;
     await Future.wait(workers);
   }
 
-  Future<void> _workerLoop(
-    int siteIndex,
-    Set<int> activeSites,
-    int workerCount,
-  ) async {
-    final worker = _WorkerState(siteIndex, _sites[siteIndex]);
+  /// 槽位主循环：找活 → 认领源 → 下分片 → 继续。
+  ///
+  /// 与旧版的 worker 循环相比，槽位不跟某个源绑死：绑定由当前配额决定，
+  /// 于是配额可以在任意时刻调整——引擎算出新配额，解绑 / 绑定的槽位在
+  /// 下一个分片边界就换到新的源上。
+  ///
+  /// 绑定是持久的：槽位空闲时也不释放它的源，这样它在需要抢尾、接管
+  /// 停滞分片时随时有路可走。配额降下来时才解除绑定。
+  Future<void> _slotLoop(_Slot slot) async {
     while (!_abort) {
       if (_paused) {
         await _idleWhilePaused();
         continue;
       }
-      // 队列里没有待下的分片时先试着从别人手里抢一条尾巴，
-      // 抢不到才退出——否则结尾只剩一两条连接在啃最后几百 KB。
-      //
-      // 注意「抢不到」不等于「没活了」：别的连接手里的分片正在不断变小，
-      // 过一会儿就可能变得可拆。所以这里要短暂等待再试几次，
-      // 而不是立刻 return——否则最容易在最后几十 KB 时留下一条
-      // 慢连接孤独收尾，表现为进度卡在 99.x% 不动。
-      var part = _queue.isNotEmpty ? _takePart(workerCount) : _stealTail();
-      if (part == null) {
+
+      _Part? part;
+      if (_queue.isNotEmpty) {
+        // 先确保自己有源，再取分片。反过来的话，「取了分片却拿不到源」
+        // 会把分片放回队列，下一轮再取一次、再二分一次，分片会被切碎
+        // （旧实现踩过这个坑：请求数从应有 40 个涨到 106 个）。
+        if (slot.siteIndex < 0 && !_claimSourceFor(slot)) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          continue;
+        }
+        part = _takePart(_slots.length);
+      } else {
+        if (_inFlight.isEmpty) {
+          // 队列空、在途也空：这一场真的没有活可干了。
+          return;
+        }
+        // 抢之前同样要确保自己有源：抢尾会把持有者的可写上界压下来，
+        // 抢来的那一段**必须**有人下，否则那段就永远缺了。
+        if (slot.siteIndex < 0 && !_claimSourceFor(slot)) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          continue;
+        }
+        // 队列空但在途还有分片：等它们变小或停滞，抢一段下来。
+        //
+        // 注意「抢不到」不等于「没活了」：别的连接手里的分片正在不断变小，
+        // 过一会儿就可能变得可拆。所以这里要短暂等待再试几次，而不是立刻
+        // return——否则最容易在最后几十 KB 时留下一条慢连接孤独收尾，
+        // 表现为进度卡在 99.x% 不动。
         var waited = 0;
         while (!_abort && !_cancelled && waited < 40 && _queue.isEmpty) {
-          // 还有别的分片在下载，就再等一轮，给它变小的机会。
-          if (_inFlight.isEmpty) break;
           await Future<void>.delayed(const Duration(milliseconds: 50));
           waited++;
           part = _stealTail();
@@ -873,7 +1022,7 @@ class DownloadJob {
           // 那就有资格去抢。等太久只会让闲连接空转。
           final dup = _claimDuplicate();
           if (dup != null) {
-            await _runDuplicate(worker, dup);
+            await _runDuplicateFor(slot, dup);
             break;
           }
         }
@@ -882,83 +1031,301 @@ class DownloadJob {
           // 停在这里太浪费，而慢源可能还要磨很久。
           final dup = _claimDuplicate();
           if (dup != null) {
-            await _runDuplicate(worker, dup);
+            await _runDuplicateFor(slot, dup);
             continue;
           }
-          return;
+          // 抢不到就再等一轮：别的槽位可能刚好失败，把分片放回了队列。
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          continue;
         }
       }
-      final chunkIndex = part.chunk;
-      final attempts = _attempts[chunkIndex];
-      if (attempts >= _maxAttempts) {
-        _fatalError = '分片 #$chunkIndex 重试次数过多，下载失败';
-        _abort = true;
-        return;
-      }
-      worker.activeChunk = chunkIndex;
-      worker.activeWritten = 0;
-      worker.currentStart = part.start;
-      part.ownerSite = siteIndex;
-      part.lastProgressAt = DateTime.now();
-      _chunkMap[chunkIndex] = siteIndex + 1;
-      _inFlight.add(part);
-      try {
-        final written = await _downloadChunk(worker, part);
-        _inflightBytes = math.max(0, _inflightBytes - written);
-        // 只计入「本次新增」的字节：part.written 里可能已经有上一轮的进度。
-        _completedBytes += written;
-        _sessionBytes += written;
-        _chunkDoneBytes[chunkIndex] += written;
-        _chunkMap[chunkIndex] = siteIndex + 1;
-        final progress = _progressByIndex[siteIndex]!;
-        progress.bytes += written;
-        worker.activeChunk = -1;
-        worker.activeWritten = 0;
-        if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
-          _completedChunkSet.add(chunkIndex);
+
+      await _runPart(slot, part);
+    }
+  }
+
+  /// 用一个槽位把一个分片下完。
+  ///
+  /// 源的选择放在这里而不是取分片之前：分片级错源回避要知道「这个分片上
+  /// 谁失败过」，而那要等分片到手才清楚。所以先看绑定的源在这片上是不是
+  /// 已经失败过，是的话就换一个。
+  Future<void> _runPart(_Slot slot, _Part part) async {
+    final chunkIndex = part.chunk;
+    // 绑定的源可能刚被判退位：那就先换人。
+    if (slot.siteIndex >= 0 && _siteDisabled.contains(slot.siteIndex)) {
+      _bindSlot(slot, -1);
+    }
+    if (slot.siteIndex < 0) {
+      final picked = _claimSource(-1, requireHeadroom: true);
+      if (picked >= 0) _bindSlot(slot, picked);
+    }
+    // 错源回避：绑定的源在这片上失败过，就换一个没失败过的。
+    final failedTimes = _chunkSiteFailures[chunkIndex]?[slot.siteIndex] ?? 0;
+    if (failedTimes > 0) {
+      final alt = _claimSource(chunkIndex, exclude: {slot.siteIndex});
+      if (alt >= 0) {
+        _bindSlot(slot, alt);
+      } else {
+        // 没有别的源有空位时，宁可继续用这个源，也不要把分片晾着——
+        // 晾着只会被挂起，整场下载作废。
+        final any = _claimSource(chunkIndex);
+        if (any >= 0 && any != slot.siteIndex) {
+          _bindSlot(slot, any);
         }
-      } on _PauseSignal {
-        _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
-        // 暂停前已经落盘的字节也要记账：重试/继续时会从 part.written 接着下，
-        // 不再重下这一段，若不在这里入账，总进度会永远差一截。
-        _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
-        _queue.insert(0, part);
-        worker.activeChunk = -1;
-        worker.activeWritten = 0;
-        await _idleWhilePaused();
-      } on _AbortSignal {
-        return;
-      } catch (error) {
-        _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
-        // 同理：这次失败前写进文件的字节是有效的，要先记上。
-        _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
-        worker.activeChunk = -1;
-        worker.activeWritten = 0;
-        _attempts[chunkIndex] += 1;
-        _chunkMap[chunkIndex] = -1 - siteIndex;
-        final progress = _progressByIndex[siteIndex]!;
-        progress.errors += 1;
-        progress.speedBps = 0;
-        final passErrors = (_passErrors[siteIndex] ?? 0) + 1;
-        _passErrors[siteIndex] = passErrors;
-        // 只在本轮内停用，下一轮会重新启用并按实测速度重新配权。
-        if (passErrors >= _maxSiteErrors) {
-          progress.disabled = true;
-          activeSites.remove(siteIndex);
-          _queue.insert(0, part);
-          return;
-        }
-        if (_attempts[chunkIndex] >= _maxAttempts) {
-          _fatalError = '分片 #$chunkIndex 重试次数过多：${_friendly(error)}';
-          _abort = true;
-          return;
-        }
-        _queue.insert(0, part);
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      } finally {
-        _inFlight.remove(part);
       }
     }
+    final siteIndex = slot.siteIndex;
+    if (siteIndex < 0) {
+      // 实在没有源可用：把分片放回去，等配权重算。
+      _queue.insert(0, part);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      return;
+    }
+    final worker = _WorkerState(siteIndex, _sites[siteIndex]);
+    slot.busy = true;
+    try {
+      await _downloadPart(worker, part);
+    } finally {
+      slot.busy = false;
+    }
+  }
+
+  /// 下载一个分片并记账。
+  Future<void> _downloadPart(_WorkerState worker, _Part part) async {
+    final chunkIndex = part.chunk;
+    final siteIndex = worker.siteIndex;
+    if (_attempts[chunkIndex] >= _maxAttempts) {
+      // 这个分片已经耗尽重试次数：挂起它，等候选池送来新源再救。
+      _poisonChunk(chunkIndex);
+      return;
+    }
+    worker.activeChunk = chunkIndex;
+    worker.activeWritten = 0;
+    worker.currentStart = part.start;
+    part.ownerSite = siteIndex;
+    part.lastProgressAt = DateTime.now();
+    _chunkMap[chunkIndex] = siteIndex + 1;
+    _inFlight.add(part);
+    // 记账：这个源这一窗拿到过分片、在途也有一片。
+    // 窗口结算时靠它区分「真停滞」与「没活干」。
+    _siteInFlight[siteIndex] = (_siteInFlight[siteIndex] ?? 0) + 1;
+    _siteAssigned[siteIndex] = (_siteAssigned[siteIndex] ?? 0) + 1;
+    try {
+      final written = await _downloadChunk(worker, part);
+      _inflightBytes = math.max(0, _inflightBytes - written);
+      // 只计入「本次新增」的字节：part.written 里可能已经有上一轮的进度。
+      _completedBytes += written;
+      _sessionBytes += written;
+      _chunkDoneBytes[chunkIndex] += written;
+      _chunkMap[chunkIndex] = siteIndex + 1;
+      worker.activeChunk = -1;
+      worker.activeWritten = 0;
+      if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
+        _completedChunkSet.add(chunkIndex);
+      }
+    } on _PauseSignal {
+      _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
+      // 暂停前已经落盘的字节也要记账：重试/继续时会从 part.written 接着下，
+      // 不再重下这一段，若不在这里入账，总进度会永远差一截。
+      _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
+      _queue.insert(0, part);
+      worker.activeChunk = -1;
+      worker.activeWritten = 0;
+      await _idleWhilePaused();
+    } on _AbortSignal {
+      return;
+    } catch (error) {
+      _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
+      // 同理：这次失败前写进文件的字节是有效的，要先记上。
+      _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
+      worker.activeChunk = -1;
+      worker.activeWritten = 0;
+      _attempts[chunkIndex] += 1;
+      _chunkMap[chunkIndex] = -1 - siteIndex;
+      final progress = _progressByIndex[siteIndex]!;
+      progress.errors += 1;
+      progress.speedBps = 0;
+      // 记下「谁在这片上失败过」：重派时优先换源。
+      //
+      // 旧实现只记分片的全局重试次数，失败的分片又插回队首，于是同一个
+      // 坏源能反复抢到同一片，把次数全耗光后整场下载直接失败。
+      final failures = _chunkSiteFailures.putIfAbsent(chunkIndex, () => {});
+      failures[siteIndex] = (failures[siteIndex] ?? 0) + 1;
+      final passErrors = (_passErrors[siteIndex] ?? 0) + 1;
+      _passErrors[siteIndex] = passErrors;
+      if (passErrors >= _maxSiteErrors) {
+        // 这个源连续出错：让它退位，把名额让给别的源。
+        _disableSite(siteIndex, _siteRetryDelay, fatalIfLast: true);
+        // 立刻从候选池补一个上来，不要等下一个观测窗口。
+        //
+        // 等窗口是有代价的：窗口是 1.5 秒，而坏源在这 1.5 秒里会把
+        // 分片的重试次数（9 次）耗光，分片被挂起、整场下载直接判失败。
+        // 「源一挂就换人」必须即时发生，候选池的价值才体现得出来。
+        _topUpFromPool();
+        _rebindSlots();
+      }
+      if (_attempts[chunkIndex] >= _maxAttempts) {
+        // 这个分片在所有源上都试够了：挂起它，别让整场下载作废。
+        _poisonChunk(chunkIndex);
+      } else {
+        _queue.insert(0, part);
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    } finally {
+      _inFlight.remove(part);
+      _siteInFlight[siteIndex] = math.max(0, (_siteInFlight[siteIndex] ?? 1) - 1);
+    }
+  }
+
+  /// 挑一个源。
+  ///
+  /// 偏好：配额还有缺口的源 > 实测更快的源 > 在这个分片上没失败过的源。
+  ///
+  /// [chunkIndex] 传 -1 表示还不知道是哪个分片（此时不考虑错源回避）。
+  /// [exclude] 里的源被排除，用于「绑定的源在这片上失败过，换一个」。
+  /// [requireHeadroom] 为 true 时只挑还有名额的源（用于给空闲槽位派活）；
+  /// 为 false 时允许挑「名额已满」的源（用于换源）。
+  ///
+  /// 换源为什么不要求有空位：换源不增加连接总数——槽位是从一个源挪到另一个
+  /// 源，原来的源正好空出一个名额。所以「没有空位」不是不能换的理由，
+  /// 只是「不如有空位的那个」。
+  int _claimSource(
+    int chunkIndex, {
+    Set<int> exclude = const {},
+    bool requireHeadroom = false,
+  }) {
+    int? best;
+    int bestRank = -1 << 30;
+    for (final entry in _targetQuota.entries) {
+      final site = entry.key;
+      if (entry.value <= 0) continue;
+      if (_siteDisabled.contains(site)) continue;
+      if (exclude.contains(site)) continue;
+      final bound = _siteBound[site] ?? 0;
+      if (requireHeadroom && bound >= entry.value) continue;
+      final failures = chunkIndex >= 0 ? _chunkSiteFailures[chunkIndex] : null;
+      final failedTimes = failures?[site] ?? 0;
+      if (failedTimes >= _maxSiteChunkAttempts) {
+        // 在这个分片上已经失败够多次了，再派它过去只是浪费一轮。
+        continue;
+      }
+      var rank = _siteRank(site);
+      if (bound >= entry.value) {
+        // 名额已满：降权但仍可被选中。
+        rank -= 1 << 10;
+      }
+      if (failedTimes > 0) {
+        // 失败过的源排到最后，但不直接排除：所有源都失败过时还是得挑一个。
+        rank -= 1 << 20;
+      }
+      if (rank > bestRank) {
+        bestRank = rank;
+        best = site;
+      }
+    }
+    return best ?? -1;
+  }
+
+  /// 给槽位认领一个源并绑定。
+  bool _claimSourceFor(_Slot slot) {
+    final site = _claimSource(-1, requireHeadroom: true);
+    if (site < 0) return false;
+    _bindSlot(slot, site);
+    return true;
+  }
+
+  /// 改槽位的绑定，并维护每个源已绑定的槽位数。
+  void _bindSlot(_Slot slot, int site) {
+    if (slot.siteIndex == site) return;
+    if (slot.siteIndex >= 0) {
+      final n = (_siteBound[slot.siteIndex] ?? 1) - 1;
+      _siteBound[slot.siteIndex] = n < 0 ? 0 : n;
+    }
+    slot.siteIndex = site;
+    if (site >= 0) {
+      _siteBound[site] = (_siteBound[site] ?? 0) + 1;
+    }
+  }
+
+  /// 让槽位的绑定跟上新的配额。
+  ///
+  /// 配额降下来的源，多绑的槽位解绑（下一个分片边界就会去别处）；
+  /// 配额升上去的源，把空闲槽位绑过去。
+  ///
+  /// 正在下载的槽位不动：换绑定会让「账面配额」和「实际在跑的连接数」
+  /// 对不上，还可能打断正在传输的那一片。差一个分片的距离是可以接受的
+  /// ——分片本身只有几秒。
+  void _rebindSlots() {
+    for (final site in _siteBound.keys.toList()) {
+      final keep = _targetQuota[site] ?? 0;
+      var over = (_siteBound[site] ?? 0) - keep;
+      if (over <= 0) continue;
+      for (final slot in _slots) {
+        if (over <= 0) break;
+        if (slot.siteIndex == site && !slot.busy) {
+          _bindSlot(slot, -1);
+          over--;
+        }
+      }
+    }
+    final wanted = _targetQuota.entries
+        .where((e) => e.value > 0 && !_siteDisabled.contains(e.key))
+        .toList()
+      ..sort((a, b) => _siteRank(b.key).compareTo(_siteRank(a.key)));
+    for (final entry in wanted) {
+      final site = entry.key;
+      var have = _siteBound[site] ?? 0;
+      if (have >= entry.value) continue;
+      for (final slot in _slots) {
+        if (have >= entry.value) break;
+        if (slot.siteIndex < 0 && !slot.busy) {
+          _bindSlot(slot, site);
+          have++;
+        }
+      }
+    }
+  }
+
+  /// 源的排名分：实测窗口吞吐优先，没有数据时用探测阶段的速度兜底。
+  ///
+  /// 兜底值乘 0.4 是刻意的：它得比「有实测数据的源」低，否则刚顶上来
+  /// 的源永远抢不到连接（它还没产出第一个窗口的数据）；但也不能等于探测
+  /// 值，否则一个已经停摆的源会一直占着名额。
+  int _siteRank(int site) {
+    final observed = _windowBps[site] ?? 0;
+    if (observed > 0) return observed;
+    return (_sites[site].speedBps * 0.4).round();
+  }
+
+  /// 当前实测最快的可用源（不占配额名额）。
+  ///
+  /// 用于抢占：目的就是「换条更快的路」，沿用原来的源等于什么都没改变。
+  int _fastestEnabledSite() {
+    var best = -1;
+    var bestSpeed = -1;
+    for (var i = 0; i < _sites.length; i++) {
+      if (_siteDisabled.contains(i)) continue;
+      final speed = _windowBps[i] ?? _sites[i].speedBps;
+      if (speed > bestSpeed) {
+        bestSpeed = speed;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /// 用空闲槽位重复下载某一段。
+  Future<void> _runDuplicateFor(_Slot slot, _DuplicateRun run) async {
+    var site = slot.siteIndex;
+    if (site < 0 || _siteDisabled.contains(site)) {
+      site = _fastestEnabledSite();
+    }
+    if (site < 0) {
+      _stealCtx?.finish(run.target.chunk, run);
+      return;
+    }
+    final worker = _WorkerState(site, _sites[site]);
+    await _runDuplicate(worker, run);
   }
 
   /// 把「已经写进文件、但本次请求还没成功结束」的字节计入总进度。
@@ -972,8 +1339,8 @@ class DownloadJob {
       _chunkLength(chunkIndex),
       _chunkDoneBytes[chunkIndex] + bytes,
     );
-    final progress = _progressByIndex[siteIndex];
-    if (progress != null) progress.bytes += bytes;
+    // 各源的字节数由 [_siteBytes] 连续记账（见那里的说明），
+    // 这里不再重复累加，否则界面上的分源字节会翻倍。
     if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
       _completedChunkSet.add(chunkIndex);
     }
@@ -999,6 +1366,7 @@ class DownloadJob {
     var best = -1;
     var bestSpeed = -1;
     for (var i = 0; i < _sites.length; i++) {
+      if (_siteDisabled.contains(i)) continue;
       final progress = _progressByIndex[i];
       final speed = progress?.speedBps ?? _sites[i].speedBps;
       if (speed > bestSpeed) {
@@ -1055,6 +1423,8 @@ class DownloadJob {
     final buffer = BytesBuilder(copy: false);
     var written = 0;
     var complete = false;
+    // 记一次「抢占出手」，让「抢占到底有没有生效」可观测。
+    _stealRuns++;
 
     try {
       final request = await _client!.getUrl(Uri.parse(worker.site.url));
@@ -1130,14 +1500,26 @@ class DownloadJob {
     if (added > 0) {
       _completedBytes += added;
       _sessionBytes += added;
-      final progress = _progressByIndex[worker.siteIndex];
-      if (progress != null) progress.bytes += added;
+      _siteBytes[worker.siteIndex] = (_siteBytes[worker.siteIndex] ?? 0) + added;
     }
   }
 
+  /// 从队列里取一片。
+  ///
+  /// 拆分的条件是「活不够分」——待分配 + 在途的分片总数少于连接数，
+  /// 说明有连接闲着，再切一半出来能让它也上工。
+  ///
+  /// 旧判据是「队列长度 < 连接数」，可队列长度会被拆分本身喂满
+  /// （取走一片、插回半片，长度不变），于是这个条件几乎永远成立，
+  /// 每个分片都被反复对半切，一路切到几 KB：请求数翻十几倍，尾段
+  /// 全是碎请求。这正是「下载到最后越来越慢」的根源。
+  ///
+  /// 现在判据换成「分片总数够不够连接数用」：够用就别拆，拆了只会把
+  /// 请求数翻倍却换不来并行度——闲着的连接本来就能从队列里直接取活。
   _Part _takePart(int workerCount) {
     final part = _queue.removeAt(0);
-    if (_queue.length < workerCount && part.canSplit) {
+    final outstanding = _queue.length + _inFlight.length + 1;
+    if (outstanding < workerCount && part.canSplit) {
       final mid = part.start + part.written + (part.remaining ~/ 2);
       _queue.insert(0, _Part(part.chunk, mid, part.end));
       // 收窄自己而不是另建一个：这样 part.written 的进度不会丢，
@@ -1158,7 +1540,7 @@ class DownloadJob {
   _Part? _stealTail() {
     _Part? donor;
     for (final part in _inFlight) {
-      if (!part.canSplit) continue;
+      if (!part.canStealTail) continue;
       if (donor == null || part.remaining > donor.remaining) donor = part;
     }
     if (donor == null) {
@@ -1265,6 +1647,8 @@ class DownloadJob {
         part.lastProgressAt = DateTime.now();
         worker.activeWritten = written;
         _inflightBytes += take.length;
+        _siteBytes[worker.siteIndex] =
+            (_siteBytes[worker.siteIndex] ?? 0) + take.length;
         _chunkMap[part.chunk] = worker.siteIndex + 1;
       }
     } on TimeoutException {
@@ -1395,17 +1779,51 @@ class DownloadJob {
     if (_abort) throw _AbortSignal();
   }
 
-  /// 规划本轮每个源开几条 worker。
+  /// 重新计算每个源应该分到几条连接。
   ///
-  /// [allowReexplore] 为 true 时，把上一轮被「加了连接没换来吞吐」锁住的源
-  /// 重新放回试探。锁是用来防止在一个 pass 里反复押注的，不是给源判死刑：
-  /// 一轮之后线路可能已经变了（换基站、限流窗口过去），永久锁死等于让这个
-  /// 源本次下载再也拿不到新连接。所以从第二个 pass 起给它们一次机会。
-  List<int> _planPassWorkers(Set<int> alive, {bool allowReexplore = false}) {
-    final indexes = alive.toList()..sort();
-    if (indexes.isEmpty) return const [];
-
+  /// 这是自适应调度的唯一决策点，也是「后期降速」的解药。
+  ///
+  /// 旧版本只能在轮次边界调用它，而轮次要等队列排空才结束——于是整场
+  /// 下载几乎都在用开局的配额跑，中途出现的「某源限流 / 某源变慢」既
+  /// 不会让它少拿连接，也不会让空闲的连接挪给别人。源与源之间的速度差
+  /// 在开局那几秒之后就彻底固化了。
+  ///
+  /// 现在它在每个观测窗口结算之后被调用（[_settleWindow]），配额因此能
+  /// 跟着实测速度随时变。
+  void _replan({bool allowReexplore = false}) {
     final now = DateTime.now();
+    _releaseExpiredSites(now);
+
+    final indexes = <int>[
+      for (var i = 0; i < _sites.length; i++)
+        if (!_siteDisabled.contains(i)) i,
+    ];
+    if (indexes.isEmpty) {
+      for (final key in _targetQuota.keys.toList()) {
+        _targetQuota[key] = 0;
+      }
+      // 所有源都退位了也不能就此放弃：候选池正是为这一刻准备的。
+      // 这里必须继续往下走（而不是直接 return），否则「源一挂就整场
+      // 失败」的老毛病会原样复现——补源的机会恰恰在最需要的时候。
+      _reviveBestSite();
+      _topUpFromPool();
+      _rebindSlots();
+      return;
+    }
+
+    // 尾段：剩下的活已经不够每条连接都分到一份。
+    //
+    // 队列排空、在途分片又少于连接数时，剩下那点字节不够分的。此时
+    // 各源的窗口吞吐不再反映「谁更快」——它只反映「谁分到了多少活」。
+    // 拿这种数字去降权、停用源，等于把收尾仅剩的帮手全停掉：进度越
+    // 到后面越慢，最后所有源都停掉。
+    //
+    // 所以尾段配额原样保留，让所有连接都留着去抢尾。
+    if (_workScarce) {
+      _topUpFromPool();
+      _rebindSlots();
+      return;
+    }
 
     // 观测必须与 indexes 同序构造：引擎返回的 quotas 是按 observations 的
     // 位置回写的，一旦顺序错位，配额就会悄悄串到别的源上——表现是某个源
@@ -1420,16 +1838,11 @@ class DownloadJob {
       final observed = _windowBps[index] ?? progress?.speedBps ?? 0;
       final previous = _prevWindowBps[index] ?? 0;
       final reexplore = allowReexplore && (_locked[index] ?? false);
-      // currentQuota 必须是「本轮**开始**时实际在跑几条」，而 previousQuota
-      // 是「上一轮开始时几条」。这两个值不能同源——写成同一个会让引擎
+      // currentQuota 必须是「本窗口**开始**时实际在跑几条」，previousQuota
+      // 是「上一窗口开始时几条」。这两个值不能同源——写成同一个会让引擎
       // 永远看到 previousQuota == currentQuota，「加了连接没换来吞吐就锁定」
       // 这条保护完全失效（永远判不出「加过」）。
-      //
-      // 所以这里读的是两个不同的历史槽位：
-      //   _passQuota  = 上一轮**结束**时定下的配额 → 也就是本轮开始时的配额
-      //   _prevQuota  = 再上一轮定下的配额          → 也就是上一轮开始时的配额
-      // 回写时整体向前挪一格，见循环后面的赋值。
-      final currentQuota = (_passQuota[index] ?? site.connections).clamp(
+      final currentQuota = (_targetQuota[index] ?? site.connections).clamp(
         1,
         cap,
       );
@@ -1456,11 +1869,10 @@ class DownloadJob {
       now: now,
     );
 
-    // 回写状态供下一轮使用：先把「本轮开始时的配额」挪进 previousQuota 槽，
-    // 再写本轮决策结果。顺序反了就会把上面那个 bug 又写回来。
+    // 回写状态供下一窗口使用：先把「本窗口开始时的配额」挪进 previousQuota
+    // 槽，再写本轮决策结果。顺序反了就会把上面那个 bug 又写回来。
     for (var i = 0; i < indexes.length; i++) {
-      final index = indexes[i];
-      _prevQuota[index] = observations[i].currentQuota;
+      _prevQuota[indexes[i]] = observations[i].currentQuota;
     }
     for (var i = 0; i < indexes.length; i++) {
       final index = indexes[i];
@@ -1468,47 +1880,392 @@ class DownloadJob {
       _locked[index] = decision.locked[i];
       final peak = decision.peakBps[index];
       if (peak != null) _peakBps[index] = peak;
-      _passQuota[index] = quota;
+      _targetQuota[index] = quota;
+      _syncProgress(index, quota, decision.reasons[index]);
       if (decision.disabled.contains(index)) {
-        _engineDisabled.add(index);
-        _engineDisabledAtPass[index] = _passSeq;
-        final progress = _progressByIndex[index];
-        if (progress != null) progress.disabled = true;
-      }
-      // 界面上每源「N 线程」显示的是 SiteProgress.connections，
-      // 它是 final 的，所以重配后要换一个新对象，否则用户看到的
-      // 一直是首次分配的数——自适应在跑，但界面像没反应。
-      final progress = _progressByIndex[index];
-      if (progress != null && progress.connections != quota) {
-        final fresh = SiteProgress(
-          id: progress.id,
-          name: progress.name,
-          lane: progress.lane,
-          connections: quota,
-          speedBps: progress.speedBps,
-          bytes: progress.bytes,
-          errors: progress.errors,
-          disabled: progress.disabled,
-        );
-        _progressByIndex[index] = fresh;
-        _siteProgress[index] = fresh;
+        _disableSite(index, const Duration(seconds: 10));
       }
     }
     _coldUntil
       ..clear()
       ..addAll(decision.coldUntil);
+
     _globalDegraded = detectGlobalDegradation(
-      predictedBps: report.plan.sites.fold<int>(
+      predictedBps: _sites.fold<int>(
         0,
         (sum, site) => sum + site.speedBps,
       ),
       recentWindows: _recentWindowTotals,
     );
 
-    return [
-      for (var i = 0; i < indexes.length; i++)
-        for (var c = 0; c < decision.quotas[i]; c++) indexes[i],
+    // 名额空着就补源：把退位的源腾出来的连接用起来。
+    _topUpFromPool();
+
+    // 配额变了，槽位的绑定也要跟着变。
+    _rebindSlots();
+  }
+
+  /// 剩下的活是不是已经不够每条连接都分到一份。
+  ///
+  /// 队列排空、在途分片又少于连接数，就是尾段：剩下那点字节不够分的，
+  /// 空闲连接只能靠抢尾来帮忙。
+  bool get _workScarce {
+    if (_slots.isEmpty) return false;
+    return _queue.isEmpty && _inFlight.length < _slots.length;
+  }
+
+  /// 这个源是不是当前唯一活着的源。
+  bool _isLastLiveSource(int index) {
+    for (var i = 0; i < _sites.length; i++) {
+      if (i == index) continue;
+      if (!_siteDisabled.contains(i)) return false;
+    }
+    return true;
+  }
+
+  /// 所有源都退位时，把之前表现最好的那个放回来。
+  ///
+  /// 退位的冷却期是 8~10 秒，而尾段往往只剩几秒——干等冷却到期等于让
+  /// 下载停在那儿。所有源都退位时，正确做法是立刻放一个回来：它多半
+  /// 只是刚被限流，再试一次常常就通了。
+  void _reviveBestSite() {
+    if (_sites.isEmpty) return;
+    var best = -1;
+    var bestBytes = -1;
+    for (var i = 0; i < _sites.length; i++) {
+      if (!_siteDisabled.contains(i)) continue;
+      final bytes = _siteBytes[i] ?? 0;
+      if (bytes > bestBytes) {
+        bestBytes = bytes;
+        best = i;
+      }
+    }
+    if (best < 0) return;
+    _siteDisabled.remove(best);
+    _siteDisabledUntil.remove(best);
+    _passErrors.remove(best);
+    _zeroStreak[best] = 0;
+    _targetQuota[best] = math.max(1, _targetQuota[best] ?? 1);
+    _syncProgress(best, _targetQuota[best]!, null);
+  }
+
+  /// 让一个源退位。
+  ///
+  /// 退位不是永久的：[_siteDisabledUntil] 记着解禁时间，线路恢复后它还能
+  /// 回来。永久排除等于让这个源本次下载再也上不了场，哪怕线路早就好了——
+  /// 而限流、镜像抽风都是会恢复的。
+  void _disableSite(int index, Duration cooldown, {bool fatalIfLast = false}) {
+    // 最后一个活着的源不能停。
+    //
+    // 停掉它就没人能下这单了：分片级的重试还能再试它几轮——慢，但
+    // 不是死；而候选池里此刻也未必有测通过的替补。宁可慢下来，也不能
+    // 把整场下载直接作废。
+    if (_isLastLiveSource(index) && _poolReady.isEmpty) {
+      _targetQuota[index] = math.max(1, _targetQuota[index] ?? 1);
+      _syncProgress(index, _targetQuota[index]!, null);
+      return;
+    }
+    _siteDisabled.add(index);
+    final until = DateTime.now().add(cooldown);
+    final existing = _siteDisabledUntil[index];
+    if (existing == null || existing.isBefore(until)) {
+      _siteDisabledUntil[index] = until;
+    }
+    _targetQuota[index] = 0;
+    _syncProgress(index, 0, TuneReason.disabled);
+
+    // 立刻解绑：还绑在这个源上的槽位必须马上换人。
+    //
+    // 不解绑的话，它们会继续往一个刚被判定为「坏了」的源上派活，
+    // 把分片的重试次数耗光，最后分片被挂起、整场下载作废——而候选池
+    // 里明明还有能用的源。解绑不影响正在传输的那一片：请求的地址在
+    // 发起时就固定了。
+    for (final slot in _slots) {
+      if (slot.siteIndex == index) {
+        _bindSlot(slot, -1);
+      }
+    }
+
+    // 所有源都退位、候选池也空了：这场下载没有指望了，立刻失败。
+    //
+    // 为什么不等冷却结束再试：刚退位的源是**连续失败**才退的，等它冷却
+    // 完再试大概率还是失败，而每个分片都要为此耗掉 9 次重试 × 150ms
+    // 退避——用户看到的是一场漫长的无效重试。直接报错至少让人知道该
+    // 重试了（断点续传会保住已下载的部分）。
+    //
+    // 候选池里还有货就另说：那才是真正的希望，后台补测会把可用源送上来。
+    if (!fatalIfLast) return;
+    if (_hasLiveSource()) return;
+    if (_poolReady.isNotEmpty || _poolStandby.isNotEmpty) return;
+    _fatalError = '所有下载源都已失效，没有可用的替补';
+    _abort = true;
+  }
+
+  /// 还有没有活着的源。
+  bool _hasLiveSource() {
+    for (var i = 0; i < _sites.length; i++) {
+      if (!_siteDisabled.contains(i)) return true;
+    }
+    return false;
+  }
+
+  /// 解禁到期的源。
+  void _releaseExpiredSites(DateTime now) {
+    if (_siteDisabledUntil.isEmpty) return;
+    final expired = <int>[
+      for (final entry in _siteDisabledUntil.entries)
+        if (!now.isBefore(entry.value)) entry.key,
     ];
+    for (final index in expired) {
+      _siteDisabledUntil.remove(index);
+      _siteDisabled.remove(index);
+      _passErrors.remove(index);
+      _zeroStreak[index] = 0;
+      _syncProgress(index, _targetQuota[index] ?? 0, null);
+    }
+  }
+
+  /// 把新的配额同步到界面上用的 SiteProgress。
+  ///
+  /// SiteProgress.connections 是 final 的，重配后要换一个新对象，否则
+  /// 用户看到的永远是首次分配的数——自适应在跑，但界面像没反应。
+  void _syncProgress(int index, int quota, TuneReason? reason) {
+    final progress = _progressByIndex[index];
+    if (progress == null) return;
+    final disabled = _siteDisabled.contains(index);
+    final throttled =
+        reason == TuneReason.starved || reason == TuneReason.halved;
+    if (progress.connections == quota &&
+        progress.disabled == disabled &&
+        progress.throttled == throttled) {
+      return;
+    }
+    final fresh = SiteProgress(
+      id: progress.id,
+      name: progress.name,
+      lane: progress.lane,
+      connections: quota,
+      speedBps: progress.speedBps,
+      bytes: progress.bytes,
+      errors: progress.errors,
+      disabled: disabled,
+      promoted: progress.promoted,
+      throttled: throttled,
+    );
+    _progressByIndex[index] = fresh;
+    _siteProgress[index] = fresh;
+  }
+
+  // ── 候选池 ─────────────────────────────────────────────────────────
+
+  /// 把探测阶段攒下的候选装进池子。
+  void _initPool() {
+    _poolReady
+      ..clear()
+      ..addAll(report.pool.ready);
+    _poolStandby
+      ..clear()
+      ..addAll(report.pool.standby);
+    _poolRejected
+      ..clear()
+      ..addAll(report.pool.rejected);
+  }
+
+  /// 名额空着就补源。
+  ///
+  /// 这就是「连接数回收再利用」：某个源退位之后，它的名额不能白放着——
+  /// 空着的名额就是白白浪费掉的带宽上限。从候选池补一个源进来，名额立刻
+  /// 有人用；它要是真不行，下一轮会被降权或退位，届时再补下一个。
+  ///
+  /// 引擎把配额发得比预算少，只可能是「所有源的连接上限加起来还不够」，
+  /// 这正是需要更多源的时候——所以这个条件不会误触发。
+  void _topUpFromPool() {
+    if (_poolReady.isEmpty) return;
+    final budget = math.max(1, report.plan.totalConnections);
+    var guard = 0;
+    while (guard < 3 &&
+        _sites.length < _maxActiveSites &&
+        _poolReady.isNotEmpty) {
+      var assigned = 0;
+      for (final quota in _targetQuota.values) {
+        assigned += quota;
+      }
+      if (assigned >= budget) {
+        // 整体网络劣化时，名额已经分满也不算数：这时候需要的是**换源**
+        // 而不是把每个源都削一遍——后者只会让总吞吐更低。
+        //
+        // 所以这里允许最多超出预算 2 条连接去换源，代价可控，收益是
+        // 「所有镜像一起变慢」时不至于彻底卡住。
+        if (!_globalDegraded) break;
+        if (assigned >= budget + 2) break;
+        if (!_promoteCandidate(1)) break;
+        guard++;
+        continue;
+      }
+      final idle = budget - assigned;
+      if (idle <= 0) break;
+      if (!_promoteCandidate(math.min(idle, 4))) break;
+      guard++;
+    }
+  }
+
+  /// 从候选池启用一个新源。
+  ///
+  /// 前提是「已经测过且通过首段校验」——储备源要先补测。这条铁律不能松：
+  /// 把错误页或旧版本拼进结果，比慢更糟。
+  bool _promoteCandidate(int connections) {
+    if (_poolReady.isEmpty) return false;
+    final candidate = _poolReady.removeAt(0);
+    final probe = candidate.probe;
+    if (probe == null ||
+        probe.identityOk != true ||
+        probe.status == ProbeStatus.failed ||
+        !probe.supportsRange) {
+      _poolRejected.add(candidate);
+      return false;
+    }
+    final index = _sites.length;
+    final quota = math.max(1, connections);
+    _sites.add(
+      SiteAllocation(
+        id: candidate.id,
+        name: candidate.name,
+        url: candidate.url,
+        lane: candidate.lane,
+        connections: quota,
+        score: probe.score,
+        speedBps: probe.speedBps,
+        maxConns: candidate.maxConns,
+      ),
+    );
+    final progress = SiteProgress(
+      id: candidate.id,
+      name: candidate.name,
+      lane: candidate.lane,
+      connections: quota,
+      promoted: true,
+    );
+    _siteProgress.add(progress);
+    _progressByIndex[index] = progress;
+    _targetQuota[index] = quota;
+    _siteBound[index] = 0;
+    _promotedCount++;
+    return true;
+  }
+
+  /// 在后台补测储备源，把候选池填起来。
+  ///
+  /// 为什么要后台做：储备源大多没测过，开局就测会拖慢「开始下载」的等待
+  /// 时间——那是最不该让人等的地方。但下载过程中一旦有源退位，替补必须
+  /// 「现成」，所以趁还在下载的时候悄悄测好，等真需要时立刻能用。
+  ///
+  /// 补测用独立客户端，不占用下载的连接池；样本也只用 64KB（刚好够算出
+  /// 身份哈希），对下载带宽的影响可以忽略。
+  Future<void> _probeStandbyCandidates() async {
+    if (_poolProbeRunning) return;
+    if (_poolStandby.isEmpty) return;
+    if (_poolReady.length >= _poolReadyTarget) return;
+    final now = DateTime.now();
+    if (now.difference(_lastPoolProbe) < _poolProbeInterval) return;
+    _lastPoolProbe = now;
+    _poolProbeRunning = true;
+    try {
+      final batch = _poolStandby.take(_poolProbeBatch).toList();
+      _poolStandby.removeRange(0, batch.length);
+      final results = await probeCandidateBatch(
+        batch.map((c) => c.toCandidate()).toList(),
+        parsed,
+        ProbeOptions(
+          probeBytes: _poolProbeBytes,
+          timeout: const Duration(seconds: 5),
+        ),
+        baselineHash: report.baselineHash,
+        baselineSize: report.totalSize,
+      );
+      for (final probe in results) {
+        final candidate = PoolCandidate(
+          id: probe.id,
+          name: probe.name,
+          url: probe.url,
+          lane: probe.lane,
+          maxConns: probe.maxConns,
+          priority: 100,
+          experimental: probe.experimental,
+          probe: probe,
+        );
+        if (probe.identityOk == true &&
+            probe.status == ProbeStatus.healthy &&
+            probe.supportsRange) {
+          _poolReady.add(candidate);
+        } else {
+          _poolRejected.add(candidate);
+        }
+      }
+      _poolReady.sort(
+        (a, b) => (b.probe?.score ?? 0).compareTo(a.probe?.score ?? 0),
+      );
+    } catch (_) {
+      // 补测失败不影响下载：储备源本来就是增强项，不是必需项。
+    } finally {
+      _poolProbeRunning = false;
+    }
+  }
+
+  /// 给毒化的分片一次重新分配的机会。
+  ///
+  /// 触发条件是「候选池里有新源进来了」——新源意味着之前失败的那些未必是
+  /// 唯一的选择。换一个源再试一次，比直接宣告失败划算。
+  void _rescuePoisonedChunks() {
+    if (_poisonedChunks.isEmpty) return;
+    final rescued = <int>[];
+    for (final chunkIndex in _poisonedChunks.toList()) {
+      final start = chunkIndex * _chunkSize;
+      final length = _chunkLength(chunkIndex);
+      final done = chunkIndex < _chunkDoneBytes.length
+          ? _chunkDoneBytes[chunkIndex].clamp(0, length)
+          : 0;
+      if (done >= length) {
+        _poisonedChunks.remove(chunkIndex);
+        continue;
+      }
+      _queue.add(_Part(chunkIndex, start + done, start + length - 1));
+      rescued.add(chunkIndex);
+    }
+    for (final chunkIndex in rescued) {
+      _poisonedChunks.remove(chunkIndex);
+      _attempts[chunkIndex] = 0;
+      _chunkSiteFailures.remove(chunkIndex);
+    }
+  }
+
+  /// 把一个「所有源都下不动」的分片挂起。
+  ///
+  /// 挂起的前提是**真有替补可等**：别的活着的源，或者候选池里的备用源。
+  /// 没有的话必须立刻失败——继续挂着只会让剩下的分片一个一个耗完重试
+  /// 次数（每片 9 次 × 150ms 退避），用户等到的不是「换个源再试」，
+  /// 而是一场漫长的无效重试。那比直接报错糟糕得多：报错至少让人知道
+  /// 该重试了。
+  ///
+  /// 有替补可等时就不立刻失败：旧实现一旦某个分片重试超次数就直接
+  /// abort，把整场已经下到 90% 的下载全部作废。现在只是把它挂起，
+  /// 等候选池送来新源再救，那时失败范围已经小到可以单独重试。
+  void _poisonChunk(int chunkIndex) {
+    _poisonedChunks.add(chunkIndex);
+    if (_hasRescueCandidate(chunkIndex)) return;
+    _fatalError = '分片 #$chunkIndex 在所有可用下载源上都失败了';
+    _abort = true;
+  }
+
+  /// 还有没有可能接手的源。
+  bool _hasRescueCandidate(int chunkIndex) {
+    if (_poolReady.isNotEmpty) return true;
+    for (var i = 0; i < _sites.length; i++) {
+      if (_siteDisabled.contains(i)) continue;
+      if ((_targetQuota[i] ?? 0) <= 0) continue;
+      final failures = _chunkSiteFailures[chunkIndex]?[i] ?? 0;
+      if (failures < _maxSiteChunkAttempts) return true;
+    }
+    return false;
   }
 
   int _chunkLength(int index) {
@@ -1623,7 +2380,8 @@ class DownloadJob {
       for (var i = 0; i < _siteProgress.length; i++) {
         final progress = _siteProgress[i];
         if (progress.disabled) continue;
-        final bytes = progress.bytes;
+        // 用连续计数而不是分片完成时的字节数：见 [_siteBytes] 的说明。
+        final bytes = _siteBytes[i] ?? 0;
         final oldBytes = _siteLastSample[i] ?? bytes;
         _siteLastSample[i] = bytes;
         final delta = math.max(0, bytes - oldBytes);
@@ -1649,9 +2407,11 @@ class DownloadJob {
 
   /// 结算一个观测窗口：把累计字节折成 bps，推进「上一窗口」与零字节计数。
   ///
-  /// 只做**观测**，不在这里做决策：这个 timer 改不了正在跑的 worker，
-  /// 在这里改配额只会让「记录的分到的连接数」和「实际在跑的连接数」
-  /// 悄悄脱节。决策统一放在 pass 边界（[_planPassWorkers]）。
+  /// 结算完立刻重算配额。这里改配额不会让「账面配额」和「实际连接数」
+  /// 脱节——槽位在分片边界换绑定，差最多一个分片的距离（几秒），
+  /// 而这正是「后期降速」需要被消掉的那段时间。
+  ///
+  /// 旧版本把决策放在轮次边界，等于整场下载都在用开局的配额跑。
   void _settleWindow() {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final elapsedMs = math.max(1, nowMs - _windowStartMs);
@@ -1661,12 +2421,23 @@ class DownloadJob {
       _prevWindowBps[i] = _windowBps[i] ?? 0;
       _windowBps[i] = bps;
       if (bps <= 0) {
-        _zeroStreak[i] = (_zeroStreak[i] ?? 0) + 1;
+        // 「这个窗口零字节」有两种完全不同的含义：
+        //   * 源拿到过分片却一个字节都没传 → 真停滞，该罚；
+        //   * 源这一窗根本没拿到分片 → 尾段没活干，不该罚。
+        //
+        // 混为一谈的话，尾段所有源都会因为「闲着」被判成停滞、接连被
+        // 停用，最后几十 KB 只能由一条连接慢慢磨——表现为越到后面越慢，
+        // 最后所有源都停掉。
+        final hadWork =
+            (_siteAssigned[i] ?? 0) > 0 || (_siteInFlight[i] ?? 0) > 0;
+        _zeroStreak[i] = hadWork ? (_zeroStreak[i] ?? 0) + 1 : 0;
       } else {
         _zeroStreak[i] = 0;
       }
       _windowBytes[i] = 0;
     }
+    // 「这一窗有没有活干」是按窗口记的，结算完就清零。
+    _siteAssigned.clear();
     // 全局劣化判据用的是**总**吞吐的逐窗口序列，不是累计值。
     _recentWindowTotals.add(_currentSpeed);
     if (_recentWindowTotals.length > 6) {
@@ -1674,6 +2445,16 @@ class DownloadJob {
     }
     _windowTicks = 0;
     _windowStartMs = nowMs;
+
+    // 窗口结算完就重算配额：这是「运行期动态配权」的落点。
+    //
+    // 慢了立刻降权，快了立刻加连接，退位的源留下的名额也能立刻给候选池
+    // 顶上来的新源。
+    _replanCount++;
+    _replan(allowReexplore: _replanCount % 10 == 0);
+
+    // 顺手把储备源补测掉，等真需要时立刻能用。
+    unawaited(_probeStandbyCandidates());
   }
 
   final Map<int, int> _siteLastSample = {};
@@ -1736,20 +2517,23 @@ class DownloadJob {
         speedBps: speed,
         etaSecs: smoothedEta,
         elapsedMs: elapsedMs,
-        sites: _siteProgress
-            .map(
-              (s) => SiteProgress(
-                id: s.id,
-                name: s.name,
-                lane: s.lane,
-                connections: s.connections,
-                speedBps: s.speedBps,
-                bytes: s.bytes,
-                errors: s.errors,
-                disabled: s.disabled,
-              ),
-            )
-            .toList(),
+        sites: [
+          for (var i = 0; i < _siteProgress.length; i++)
+            SiteProgress(
+              id: _siteProgress[i].id,
+              name: _siteProgress[i].name,
+              lane: _siteProgress[i].lane,
+              connections: _siteProgress[i].connections,
+              speedBps: _siteProgress[i].speedBps,
+              // 分源字节取连续计数的值：它是真实落盘量，不是「分片下完」
+              // 那一刻才跳一下的粗粒度数字。
+              bytes: _siteBytes[i] ?? _siteProgress[i].bytes,
+              errors: _siteProgress[i].errors,
+              disabled: _siteProgress[i].disabled,
+              promoted: _siteProgress[i].promoted,
+              throttled: _siteProgress[i].throttled,
+            ),
+        ],
         chunkMap: _chunkMap,
         chunkSize: _chunkSize,
         sha256: sha256,
@@ -1766,6 +2550,11 @@ class DownloadJob {
                 : (phase == DownloadPhase.completed ? 1.0 : 0.0),
         },
         shaVerified: _shaVerified,
+        globalDegraded: _globalDegraded,
+        poolReady: _poolReady.length,
+        poolStandby: _poolStandby.length,
+        promotedSites: _promotedCount,
+        stealRuns: _stealRuns,
       ),
     );
   }

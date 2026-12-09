@@ -30,6 +30,120 @@ class ProbeOptions {
   });
 }
 
+/// 开局探测的超时。
+///
+/// 比 [ProbeOptions.timeout] 短。开局这一段是用户点「下载」到真正开始
+/// 之间等待的全部时间：一个 128KB 样本在 4 秒里只跑出几十 KB 的源，
+/// 下载时同样快不了，不值得为它多等几秒。
+///
+/// 收紧超时是有风险的（网络很慢时可能全军覆没），所以第一段全军覆没
+/// 时会用长超时重试一次，见 [probeSources]。
+const Duration _firstProbeTimeout = Duration(seconds: 4);
+
+/// 探测总流量占文件大小的上限比例。
+const double _probeAllowanceRatio = 0.05;
+
+/// 探测总流量的下限：再小的文件也至少允许测 4 个源。
+const int _minProbeAllowanceBytes = 512 * 1024;
+
+/// 探测总流量的上限：再大的文件也最多花这么多在探测上。
+const int _maxProbeAllowanceBytes = 2 * 1024 * 1024;
+
+/// 按文件大小算出这次最多测多少个源。
+///
+/// 探测不是免费的：每个源都要下一份样本。预算算错两头都亏——测太少则
+/// 候选池太空（源一挂就没替补），测太多则小文件被探测拖垮（2MB 的文件
+/// 测 24 个源就是 3MB 采样流量，比下载本身还贵）。
+int _probeSourceBudget({
+  required int? totalSize,
+  required int probeBytes,
+  required int maxProbed,
+}) {
+  final allowance = totalSize == null || totalSize <= 0
+      ? _minProbeAllowanceBytes
+      : (totalSize * _probeAllowanceRatio)
+            .round()
+            .clamp(_minProbeAllowanceBytes, _maxProbeAllowanceBytes);
+  final byBytes = (allowance ~/ math.max(1, probeBytes)).floor();
+  return math.max(4, math.min(maxProbed, byBytes));
+}
+
+/// 复制一份探测参数，只改超时。
+///
+/// 探测分两段跑（见 [probeSources]）：开局那段用更短的超时，用户少等；
+/// 储备源补测与重试用原来的长超时。
+ProbeOptions _withTimeout(ProbeOptions options, Duration timeout) {
+  return ProbeOptions(
+    maxTotalConnections: options.maxTotalConnections,
+    probeBytes: options.probeBytes,
+    concurrency: options.concurrency,
+    timeout: timeout,
+  );
+}
+
+/// 用一次 1 字节的 Range 请求探出文件总大小。
+///
+/// 「这个文件多大」决定了探测该花多少预算。没有它就只能二选一：全测
+/// （浪费流量）或少测（候选池太空）。1 字节的请求几乎不花钱，却能把预算
+/// 算准——这是探测层唯一值得单独花一次往返的地方。
+///
+/// 试前几个候选而不是只试官方源：官方源在部分网络下根本不通，镜像反而
+/// 是通的。任何一个成功就够，拿到大小后立刻停止其余请求。
+///
+/// 超时给得很短（2 秒）：这份信息只是「用来定预算」，不是必需品。
+/// 在官方源被墙的网络里，等它超时就是白等——等待时间是用户最不该
+/// 付出的代价。拿不到就按最保守的预算走。
+Future<int?> _detectTotalSize(
+  List<SourceCandidate> candidates,
+  HttpClient client,
+) async {
+  final probes = candidates.take(3).toList();
+  if (probes.isEmpty) return null;
+  final results = await Future.wait(
+    probes.map((c) => _detectSizeOne(c, client)),
+    eagerError: false,
+  );
+  for (final size in results) {
+    if (size != null && size > 0) return size;
+  }
+  return null;
+}
+
+Future<int?> _detectSizeOne(
+  SourceCandidate candidate,
+  HttpClient client,
+) async {
+  try {
+    final request = await client
+        .getUrl(Uri.parse(candidate.url))
+        .timeout(const Duration(seconds: 2));
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
+    final response = await request.close().timeout(const Duration(seconds: 2));
+    final rangeRaw = response.headers.value(HttpHeaders.contentRangeHeader);
+    final range = rangeRaw == null ? null : parseContentRange(rangeRaw);
+    if (response.statusCode == HttpStatus.partialContent) {
+      await response.drain<void>().catchError((_) {});
+    } else {
+      // 服务器忽略了 Range、直接返回整个文件：绝不能 drain，
+      // 否则「1 字节的探测」会把整个文件拉下来。
+      final sub = response.listen((_) {}, onError: (_) {});
+      await sub.cancel();
+    }
+    if (range != null && range.$3 != null && range.$3! > 0) return range.$3;
+    if (response.statusCode == HttpStatus.ok) {
+      final length = int.tryParse(
+        response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
+      );
+      if (length != null && length > 0) return length;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
 SourceProbe _failedProbe(
   SourceCandidate candidate,
   String message, [
@@ -228,7 +342,11 @@ Future<SourceProbe> _probeOne(
     final latencyPenalty = math.min(0.5, (ttfb.inMilliseconds / 1000.0) * 0.35);
     final rangeFactor = supportsRange ? 1.0 : 0.42;
     final score = speed * (1 - latencyPenalty) * rangeFactor;
-    final firstHash = sha256.convert(body).toString();
+    // 只哈希固定前缀，不哈希整个样本：不同来源的样本长度可能不同，
+    // 哈希整个样本会让同一份内容算出不同哈希，好源会被误隔离。
+    final firstHash = sha256
+        .convert(body.take(kIdentityPrefixBytes).toList())
+        .toString();
 
     return SourceProbe(
       id: candidate.id,
@@ -393,7 +511,7 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.2.1'
+    ..userAgent = 'InkFetch/3.3.1'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
 
   const curatedLimit = 12;
@@ -428,33 +546,111 @@ Future<ProbeReport> probeSources(
     final experimental = candidates
         .where((c) => !curatedIds.contains(c.id) && c.experimental)
         .toList();
-    final tiers = [curated, standard, experimental];
+    final candidateById = {for (final c in candidates) c.id: c};
 
-    var probed = 0;
-    for (var tier = 0; tier < tiers.length; tier++) {
-      final remaining = probeBudget - probed;
-      if (remaining <= 0) break;
-      final batch = tiers[tier].take(remaining).toList();
-      if (batch.isEmpty) continue;
-      probed += batch.length;
-      onProgress?.call('正在测试镜像（第 ${tier + 1} 层，共 ${batch.length} 个）…');
+    // 大小探测与第一批**并行**跑：它只是用来决定「还要不要再多测几个」，
+    // 不该挡住第一批。旧实现先 await 它才开测，白白多花一次往返。
+    final sizeFuture = rangeImpossible
+        ? Future<int?>.value(null)
+        : _detectTotalSize(candidates, client);
+
+    // 第一段：主力镜像里最靠前的几个，超时收紧到 [_firstProbeTimeout]。
+    //
+    // 等待时间是用户最不该付出的代价。旧实现要等整批（最多 36 个源）
+    // 全部测完才返回，批里最慢的那个决定总等待时间；备用镜像还要再
+    // 串一批，又是一整个超时。实测点「下载」到真正开始要等十几秒。
+    //
+    // 现在改成两段：
+    //   * 第一段只测最靠前的几个主力镜像，绝大多数情况下它们里就有
+    //     两三个可用，下载可以立刻开始；
+    //   * 不够用才继续测第二段（标准源 → 实验源）；
+    //   * 再剩下的源一律不测，交给下载过程中的候选池后台补测——
+    //     测通了随时能顶上，而用户不用等。
+    //
+    // archive / hfRepo 这类链接根本没有 Range 源（codeload 会忽略
+    // Range 头直接返回整份文件），测多了纯属浪费：测少量确认「能下、
+    // 多快」就够了，后面交给单流下载。
+    final firstBatchSize = rangeImpossible ? 4 : 8;
+    final probedIds = <String>{};
+    final firstBatch = <SourceCandidate>[...curated, ...standard]
+        .take(firstBatchSize)
+        .toList();
+    if (firstBatch.isNotEmpty) {
+      probedIds.addAll(firstBatch.map((c) => c.id));
+      onProgress?.call('正在测试镜像（共 ${firstBatch.length} 个）…');
       sources.addAll(
         await _probeBatch(
-          batch,
+          firstBatch,
           parsed,
           client,
-          options,
+          _withTimeout(options, _firstProbeTimeout),
           onTick: (done, total) =>
-              onProgress?.call('正在测试镜像（第 ${tier + 1} 层）$done/$total…'),
+              onProgress?.call('正在测试镜像 $done/$total…'),
         ),
       );
-      final healthy = sources
-          .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
-          .length;
-      if (healthy >= enough) break;
-      // 同一批中已有两个健康源即可开始，不必等所有候选都返回。
-      // 剩余镜像只在首轮源不足时由后续层级补充。
-      if (tier == 0 && healthy >= 2 && sources.length >= 4) break;
+      if (sources.every((s) => s.status == ProbeStatus.failed)) {
+        // 第一段全军覆没：多半是超时给太紧（网络慢），换回长超时再试。
+        // 宁可多等几秒，也不能把「本来能下的源」全判死。
+        //
+        // 判据是「一个都没响应」：只要还有源连上了（哪怕它不支持
+        // Range、只能单流），就说明网络是通的，收紧超时没有伤到
+        // 好源，不必重试。
+        onProgress?.call('镜像响应较慢，正在重试…');
+        sources.clear();
+        probedIds.clear();
+        sources.addAll(
+          await _probeBatch(
+            firstBatch,
+            parsed,
+            client,
+            options,
+            onTick: (done, total) =>
+                onProgress?.call('正在测试镜像 $done/$total…'),
+          ),
+        );
+        probedIds.addAll(firstBatch.map((c) => c.id));
+      }
+    }
+    final healthySoFar = sources
+        .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
+        .length;
+    if (healthySoFar < enough) {
+      // 不够用才继续测。预算要先知道文件多大，所以这里才 await 大小探测。
+      final sizeHint = await sizeFuture;
+      // 预算不够就放宽：都走到「源不够用」这一步了，再测几个的代价
+      // （一点采样流量）远小于「开不出下载计划」的代价。
+      final sourceBudget = math.min(
+        probeBudget,
+        math.max(
+          _probeSourceBudget(
+            totalSize: sizeHint,
+            probeBytes: options.probeBytes,
+            maxProbed: probeBudget,
+          ),
+          probedIds.length + 4,
+        ),
+      );
+      final extra = <SourceCandidate>[
+        ...standard.where((c) => !probedIds.contains(c.id)),
+        ...experimental.where((c) => !probedIds.contains(c.id)),
+      ].take(math.max(0, sourceBudget - probedIds.length)).toList();
+      if (extra.isNotEmpty) {
+        probedIds.addAll(extra.map((c) => c.id));
+        onProgress?.call('正在测试备用镜像（共 ${extra.length} 个）…');
+        sources.addAll(
+          await _probeBatch(
+            extra,
+            parsed,
+            client,
+            _withTimeout(options, _firstProbeTimeout),
+            onTick: (done, total) =>
+                onProgress?.call('正在测试备用镜像 $done/$total…'),
+          ),
+        );
+      }
+    } else {
+      // 大小用不上了，但请求还在飞：让它自然收尾，别留下悬空异常。
+      unawaited(sizeFuture.then((_) {}, onError: (_) {}));
     }
 
     onProgress?.call('正在校验各镜像文件一致性…');
@@ -545,6 +741,58 @@ Future<ProbeReport> probeSources(
         .length;
     final plan = planThreads(sources, totalSize, options.maxTotalConnections);
 
+    // ── 候选池 ──────────────────────────────────────────────────────
+    //
+    // 开局没被选上的源并不是废源，只是这一轮排不上号。分两档收进池子：
+    //
+    //   * ready：已经测过、而且通过了首段哈希校验。启用它不需要任何额外
+    //     的网络往返，源一挂就能立刻顶上——这是池子最有价值的部分；
+    //   * standby：压根没测过的长尾 / 实验源。下载过程中按需补测，
+    //     测通了才算数。
+    //
+    // 池子是「开局没被启用的那一部分」的可执行形式。没有它，被选中的源
+    // 一旦限流或出错，只能靠分片重试硬扛，失败率因此居高不下。
+    final plannedIds = plan.sites.map((s) => s.id).toSet();
+    final ready = <PoolCandidate>[];
+    final rejected = <PoolCandidate>[];
+    for (final source in sources) {
+      if (plannedIds.contains(source.id)) continue;
+      final candidate = _poolCandidateFromProbe(
+        source,
+        candidateById[source.id],
+      );
+      // 只有「支持分片 + 首段校验通过」的源才可能进多源下载计划；
+      // 其余的（网页错误页、压缩响应、大小对不上）留着只会添乱。
+      if (source.status == ProbeStatus.healthy &&
+          source.supportsRange &&
+          source.identityOk == true) {
+        ready.add(candidate);
+      } else {
+        rejected.add(candidate);
+      }
+    }
+    ready.sort((a, b) => (b.probe?.score ?? 0).compareTo(a.probe?.score ?? 0));
+    final standby = <PoolCandidate>[];
+    for (final c in candidates) {
+      if (probedIds.contains(c.id)) continue;
+      standby.add(
+        PoolCandidate(
+          id: c.id,
+          name: c.name,
+          url: c.url,
+          lane: c.lane,
+          maxConns: c.maxConns,
+          priority: c.priority,
+          experimental: c.experimental,
+        ),
+      );
+    }
+    final pool = CandidatePool(
+      ready: ready,
+      standby: standby,
+      rejected: rejected,
+    );
+
     return ProbeReport(
       parsed: parsed,
       sources: sources,
@@ -556,8 +804,85 @@ Future<ProbeReport> probeSources(
       plan: plan,
       expectedSha256: expectedSha ?? parsed.expectedSha256?.toLowerCase(),
       probedMs: started.elapsed.inMilliseconds,
+      pool: pool,
     );
   } finally {
     client.close(force: true);
   }
+}
+
+/// 按需补测候选源（候选池里的储备源）。
+///
+/// 与 [probeSources] 用同一套探测逻辑与首段哈希校验，区别只有两点：
+///
+///   * 只测调用方给出的这几个候选，不做分层扫描；
+///   * 校验基准由调用方传入——下载过程中拿到的基准哈希就在
+///     ProbeReport.baselineHash 里。
+///
+/// [baselineHash] 为 null 时无从判断真假，返回结果的 identityOk 会保持
+/// null，调用方必须自行决定是否启用，不能当成「校验通过」。
+Future<List<SourceProbe>> probeCandidateBatch(
+  List<SourceCandidate> candidates,
+  ParsedUrl parsed,
+  ProbeOptions options, {
+  String? baselineHash,
+  int? baselineSize,
+  void Function(int done, int total)? onTick,
+}) async {
+  if (candidates.isEmpty) return const [];
+  final client = HttpClient()
+    ..connectionTimeout = options.timeout
+    ..autoUncompress = false
+    ..idleTimeout = const Duration(seconds: 15)
+    ..userAgent = 'InkFetch/3.3.1'
+    ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
+  try {
+    final results = await _probeBatch(
+      candidates,
+      parsed,
+      client,
+      options,
+      onTick: onTick,
+    );
+    if (baselineHash != null) {
+      for (final source in results) {
+        // 已经失败的不用再判：它失败的原因（超时 / 5xx）比「内容不一致」
+        // 更有诊断价值，别被覆盖掉。
+        if (source.status == ProbeStatus.failed) continue;
+        final sizeOk =
+            source.totalSize == null ||
+            baselineSize == null ||
+            source.totalSize == baselineSize;
+        final ok = source.firstHash == baselineHash && sizeOk;
+        source.identityOk = ok;
+        if (!ok) {
+          source.status = ProbeStatus.failed;
+          source.score = 0;
+          source.error = sizeOk
+              ? '首段内容与基准源不一致，已隔离'
+              : '文件大小与基准源不一致，已隔离';
+        }
+      }
+    }
+    return results;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// 把探测结果包成候选池成员。
+PoolCandidate _poolCandidateFromProbe(
+  SourceProbe probe,
+  SourceCandidate? origin,
+) {
+  return PoolCandidate(
+    id: probe.id,
+    name: probe.name,
+    url: probe.url,
+    lane: probe.lane,
+    maxConns: probe.maxConns,
+    priority: origin?.priority ?? 100,
+    experimental: probe.experimental,
+    probe: probe,
+  );
 }

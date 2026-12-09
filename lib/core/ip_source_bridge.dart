@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'ip_pool.dart';
 import 'ip_race.dart';
 import 'github_accel.dart';
@@ -278,7 +280,13 @@ Future<List<SourceProbe>> probeIpSources({
           if (bytes.length >= sampleBytes) break;
         }
         if (bytes.isNotEmpty) {
-          firstHash = fastHashHex(bytes);
+          // 必须与镜像源用同一套哈希算法、同一段前缀，否则 IP 源永远比不上
+          // 基准源：镜像源算的是 sha256，IP 源这里原本算的是 FNV-1a，
+          // 两者既不同算法也不同长度，结果必然对不上——于是 IP 源每次都被
+          // 判成「内容与基准源不一致」而隔离，IP 多路下载实际上从未生效。
+          firstHash = sha256
+              .convert(bytes.take(kIdentityPrefixBytes).toList())
+              .toString();
           ok = true;
         } else {
           error = '没有返回数据';

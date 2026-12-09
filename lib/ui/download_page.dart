@@ -315,6 +315,14 @@ class TransfersPage extends StatelessWidget {
                   LegendDot(color: palette.surfaceAlt, label: '待下载'),
                 ],
               ),
+              if (snapshot.poolReady > 0 || snapshot.poolStandby > 0) ...[
+                const SizedBox(height: 11),
+                _poolStrip(context, snapshot),
+              ],
+              if (snapshot.globalDegraded) ...[
+                const SizedBox(height: 8),
+                _degradedNotice(context),
+              ],
             ],
           ] else
             Meter(value: null, height: 46),
@@ -413,12 +421,19 @@ class TransfersPage extends StatelessWidget {
             icon: const Icon(Icons.pause_rounded, size: 15),
             label: const Text('暂停'),
           ),
-        if (running && snapshot.phase == DownloadPhase.paused)
+        if (running && snapshot.phase == DownloadPhase.paused) ...[
           FilledButton.icon(
             onPressed: c.resumeDownload,
             icon: const Icon(Icons.play_arrow_rounded, size: 15),
             label: const Text('继续'),
           ),
+          // 暂停的任务也要能删：暂停只是把传输停住，任务还占着位置。
+          // 不给这个入口的话，用户只能先取消、再删，多绕一步。
+          TextButton(
+            onPressed: c.deleteCurrentPartial,
+            child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
+          ),
+        ],
         if (running && snapshot.phase != DownloadPhase.preparing)
           OutlinedButton.icon(
             onPressed: c.cancelDownload,
@@ -527,13 +542,16 @@ class TransfersPage extends StatelessWidget {
   /// 来源分配：默认收起。想知道「谁在供给这个文件」的人点开看。
   Widget _buildSites(BuildContext context, DownloadSnapshot snapshot) {
     final palette = AppPalette.of(context);
+    final promoted =
+        snapshot.sites.where((s) => s.promoted).length;
     return AppCard(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
       child: Collapsible(
         title: '来源分配',
         subtitle: snapshot.sites.isEmpty
             ? '暂无来源信息'
-            : '${snapshot.sites.length} 个源，按实测速度加权分配线程',
+            : '${snapshot.sites.length} 个源，按实测速度加权分配线程'
+                  '${promoted > 0 ? ' · $promoted 个来自候选池' : ''}',
         trailing: snapshot.sites.isEmpty
             ? null
             : QuietTag(text: '${snapshot.sites.length} 源'),
@@ -544,14 +562,86 @@ class TransfersPage extends StatelessWidget {
               if (i > 0) Divider(height: 1, color: palette.border),
               SiteLaneRow(site: snapshot.sites[i], index: i),
             ],
-            const SizedBox(height: 6),
-            Text(
-              '失效源会自动降权或停用。',
-              style: TextStyle(fontSize: 11, color: palette.faint, height: 1.6),
-            ),
+            const SizedBox(height: 8),
+            _poolNote(context, snapshot),
           ],
         ),
       ),
+    );
+  }
+
+  /// 候选池状态条：让「还有多少人能顶上」一眼可见。
+  ///
+  /// 这条信息以前根本不存在——用户只能看到当前在跑的几个源，某个源一挂
+  /// 就只能干等重试。现在把待命 / 储备 / 已启用三档摆在明面上，下载过程
+  /// 才是可解释的。
+  Widget _poolStrip(BuildContext context, DownloadSnapshot snapshot) {
+    final palette = AppPalette.of(context);
+    return Row(
+      children: [
+        Icon(Icons.layers_outlined, size: 13, color: palette.faint),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            '候选池 ${snapshot.poolReady} 个待命 · ${snapshot.poolStandby} 个储备'
+            '${snapshot.promotedSites > 0 ? ' · 已启用 ${snapshot.promotedSites} 个替补' : ''}',
+            style: TextStyle(fontSize: 11, color: palette.faint, height: 1.5),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 整体网络变慢的提示。
+  ///
+  /// 这个信号以前算了但没人消费——用户只看到「变慢了」却不知道为什么，
+  /// 也不知道程序在做什么。现在它既驱动候选池换源，也在这里把原因讲清楚。
+  Widget _degradedNotice(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Row(
+      children: [
+        Icon(Icons.trending_down_rounded, size: 13, color: palette.warning),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            '整体网络变慢，已启用备用源顶替',
+            style: TextStyle(
+              fontSize: 11,
+              color: palette.warning,
+              height: 1.5,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 展开后的候选池说明。
+  Widget _poolNote(BuildContext context, DownloadSnapshot snapshot) {
+    final palette = AppPalette.of(context);
+    final ready = snapshot.poolReady;
+    final standby = snapshot.poolStandby;
+    final promoted = snapshot.promotedSites;
+    if (ready == 0 && standby == 0 && promoted == 0) {
+      return Text(
+        '失效源会自动降权或停用。',
+        style: TextStyle(fontSize: 11, color: palette.faint, height: 1.6),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '候选池：$ready 个待命 · $standby 个储备'
+          '${promoted > 0 ? ' · 已启用 $promoted 个' : ''}',
+          style: TextStyle(fontSize: 11, color: palette.muted, height: 1.6),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          '待命源已经测过并校验过内容，随时可以顶上；储备源会在后台测速备用。',
+          style: TextStyle(fontSize: 11, color: palette.faint, height: 1.6),
+        ),
+      ],
     );
   }
 

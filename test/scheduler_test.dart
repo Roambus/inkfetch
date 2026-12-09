@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkfetch/core/mirrors.dart';
 import 'package:inkfetch/core/models.dart';
@@ -90,23 +92,30 @@ void main() {
       expect(plan.sites, isEmpty);
     });
 
-    test('分片大小落在 1MB–8MB 区间', () {
+    test('分片大小随文件大小放大，大文件请求数明显减少', () {
       // 每个分片请求都要先发 range 拿响应头，这段时间连接不传数据：
-      // 256KB 片在 2MB/s 下损失 28.6%，1MB 片 9.1%，8MB 片只剩 1.2%。
-      // 所以区间是 1MB–8MB，下面钉住几个具体档位，避免有人把下限调回去。
+      // 256KB 片在 2MB/s 下损失 28.6%，1MB 片 9.1%，32MB 片几乎可以忽略。
+      //
+      // 分片大小同时决定请求数：1GB 按 1MB 分片要发 1024 个请求，
+      // 按 32MB 分片只要 32 个。大文件尤其怕请求太碎。
       const mb = 1024 * 1024;
 
-      // 2MB 小文件：connections * 6 = 12 个目标分片算出来不到 1MB，被下限抬到 1MB。
+      // 小文件：整个文件一次请求就能下完，分片不低于 1MB。
       expect(chunkSizeFor(2000000, 2), 1 * mb);
-      // 100MB / 32 连接：192 个目标分片算出来仍不足 1MB，同样落在下限。
-      expect(chunkSizeFor(100000000, 32), 1 * mb);
+      // 100MB / 32 连接：目标 64 片，但「分片数不少于 1.5 倍连接数」
+      // 这条下限把分片压到约 2MB —— 比旧的 1MB 少一半请求。
+      expect(chunkSizeFor(100000000, 32), greaterThan(1 * mb));
+      expect(chunkSizeFor(100000000, 32), lessThan(4 * mb));
       // 小文件分片仍然小于大文件分片。
       expect(chunkSizeFor(2000000, 2), lessThan(chunkSizeFor(2000000000, 16)));
 
-      // 5GB / 48 连接：288 个目标分片算出来超过 8MB，被上限压到 8MB。
-      expect(chunkSizeFor(5000000000, 48), 8 * mb);
-      // 2GB / 16 连接：96 个目标分片，同样顶在上限。
-      expect(chunkSizeFor(2000000000, 16), 8 * mb);
+      // 2GB / 16 连接与 5GB / 48 连接都顶到上限。
+      expect(chunkSizeFor(2000000000, 16), kMaxChunk);
+      expect(chunkSizeFor(5000000000, 48), kMaxChunk);
+      expect(kMaxChunk, 32 * mb);
+
+      // 大文件的请求数被压得很低：5GB 只需要 150 个分片。
+      expect((5000000000 + kMaxChunk - 1) ~/ kMaxChunk, lessThan(200));
 
       // 再大的文件也不会让分片数超过 kMaxChunkCount。
       final huge = chunkSizeFor(20000000000, 16);
@@ -115,6 +124,43 @@ void main() {
         (20000000000 + huge - 1) ~/ huge,
         lessThanOrEqualTo(kMaxChunkCount),
       );
+    });
+
+    test('分片数既够并行、又不至于把请求切得太碎', () {
+      const sizes = [
+        20 * 1024 * 1024,
+        100 * 1024 * 1024,
+        500 * 1024 * 1024,
+        2 * 1024 * 1024 * 1024,
+      ];
+      for (final size in sizes) {
+        for (final conns in [8, 16, 32, 48]) {
+          final chunk = chunkSizeFor(size, conns);
+          final count = (size + chunk - 1) ~/ chunk;
+          // 下界：分片数要够每条连接分到一份（收尾时才有并行度）。
+          // 小文件受「分片不小于 1MB」的限制，切不出更多片，这是上限。
+          final minChunks = math.min(
+            (conns * 3) ~/ 2,
+            (size + kMinChunk - 1) ~/ kMinChunk,
+          );
+          expect(
+            count,
+            greaterThanOrEqualTo(minChunks),
+            reason: '$size 字节 / $conns 连接只切出 $count 片，收尾会没有并行度',
+          );
+          // 上界：请求数不能太多。大文件受「分片不大于 32MB」的限制，
+          // 切不出更少的片，这也是下限。
+          final maxChunks = math.max(
+            conns * 2 + 2,
+            (size + kMaxChunk - 1) ~/ kMaxChunk,
+          );
+          expect(
+            count,
+            lessThanOrEqualTo(maxChunks),
+            reason: '$size 字节 / $conns 连接切出 $count 片，请求太碎',
+          );
+        }
+      }
     });
 
     test('过滤明显过慢的源，避免拖慢尾段', () {

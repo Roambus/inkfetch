@@ -1261,9 +1261,30 @@ class SiteLaneRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final color = site.disabled ? palette.faint : palette.site(index);
+    // 「这个源现在的处境」单独占一行。
+    //
+    // 为什么不挤在同一行：窄屏上「名称 + 线程 + 状态 + 速度」加起来会
+    // 超出可用宽度，Flutter 会直接报溢出。状态标记是次要信息，让它换行
+    // 比让布局崩掉划算。没有状态标记时版面与原来完全一致。
+    final statusTags = <Widget>[
+      // 三种「这个源现在的处境」，各给一个轻量标记。
+      // 有了它们，用户扫一眼就知道谁在干活、谁在凑数、谁是被临时拉上来
+      // 救场的——不用去猜线程数为什么忽高忽低。
+      if (site.promoted) QuietTag(text: '候选顶替', color: palette.accent),
+      if (site.throttled && !site.disabled)
+        QuietTag(text: '已降权', color: palette.warning),
+      if (site.errors > 0)
+        QuietTag(text: '${site.errors} 次失败', color: palette.danger),
+      if (site.disabled)
+        Text(
+          '已停用',
+          style: TextStyle(fontSize: 10.5, color: palette.danger),
+        ),
+    ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 3,
@@ -1275,27 +1296,34 @@ class SiteLaneRow extends StatelessWidget {
           ),
           const SizedBox(width: 11),
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Flexible(
-                  child: Text(
-                    site.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: site.disabled ? palette.faint : palette.ink,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        site.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          color: site.disabled ? palette.faint : palette.ink,
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    QuietTag(text: '${site.connections} 线程'),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                QuietTag(text: '${site.connections} 线程'),
-                if (site.disabled) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    '已停用',
-                    style: TextStyle(fontSize: 10.5, color: palette.danger),
+                if (statusTags.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: statusTags,
                   ),
                 ],
               ],
