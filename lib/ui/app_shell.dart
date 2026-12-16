@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/desktop_window.dart';
-import '../core/format.dart';
 import '../core/models.dart';
 import '../core/update_check.dart';
 import '../state/accel_controller.dart';
@@ -11,7 +9,9 @@ import 'download_page.dart';
 import 'github_accel_page.dart';
 import 'home_page.dart';
 import 'settings_page.dart';
+import 'shortcuts.dart';
 import 'theme.dart';
+import 'transfer_dock.dart';
 import 'update_dialog.dart';
 import 'widgets.dart';
 
@@ -95,20 +95,6 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     _toastTimer.stop();
   }
 
-  /// 全局快捷键。桌面上的人会本能地找这些组合：
-  /// Ctrl+K / ⌘K 回到搜索，Ctrl+1~4 直接落到四个入口。
-  Map<ShortcutActivator, VoidCallback> get _shortcuts => {
-    SingleActivator(LogicalKeyboardKey.keyK, control: true): _focusSearch,
-    SingleActivator(LogicalKeyboardKey.keyK, meta: true): _focusSearch,
-    for (final (i, key) in const [
-      (0, LogicalKeyboardKey.digit1),
-      (1, LogicalKeyboardKey.digit2),
-      (2, LogicalKeyboardKey.digit3),
-      (3, LogicalKeyboardKey.digit4),
-    ])
-      SingleActivator(key, control: true): () => _go(i),
-  };
-
   void _focusSearch() {
     _go(0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -165,73 +151,115 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
     final media = MediaQuery.of(context);
     return ListenableBuilder(
       listenable: c,
-      builder: (context, _) => MediaQuery(
-        data: media.copyWith(
-          textScaler: media.textScaler.clamp(maxScaleFactor: 1.3),
-        ),
-        child: c.needsInitialFolder
-            ? _FolderOnboarding(controller: c)
-            : LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 900;
-                  final nav = _nav;
-                  return CallbackShortcuts(
-                    bindings: _shortcuts,
-                    child: Scaffold(
-                      backgroundColor: Colors.transparent,
-                      body: AppBackground(
-                        child: SafeArea(
-                          bottom: false,
-                          child: Column(
-                            children: [
-                              if (DesktopWindow.isSupported)
-                                const DesktopTitleBar(),
-                              Expanded(
-                                child: Row(
-                                  children: [
-                                    if (wide)
-                                      _Rail(
-                                        current: nav,
-                                        onTap: _go,
-                                        transferCount: _transferCount,
-                                      ),
-                                    Expanded(
-                                      child: Stack(
-                                        children: [
-                                          Column(
-                                            children: [
-                                              Expanded(child: _pages(nav)),
-                                              // 传输坞：只要有任务在跑，
-                                              // 别的页面也得看得见。
-                                              if (nav != 1)
-                                                _TransferDock(
-                                                  controller: c,
-                                                  onOpen: () => _go(1),
+      builder: (context, _) => ReduceMotionScope(
+        enabled: c.settings.reduceMotion,
+        child: MediaQuery(
+          data: media.copyWith(
+            textScaler: media.textScaler.clamp(maxScaleFactor: 1.3),
+          ),
+          child: c.needsInitialFolder
+              ? _FolderOnboarding(controller: c)
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 900;
+                    final nav = _nav;
+                    final selected = c.selectedTask;
+                    final selectedSnapshot = selected?.snapshot;
+                    return AppShortcuts(
+                      focusSearch: _focusSearch,
+                      goTo: _go,
+                      openSettings: () => _go(3),
+                      togglePlayback: nav != 1 || selected == null
+                          ? null
+                          : () {
+                              if (selected.snapshot?.phase ==
+                                  DownloadPhase.paused) {
+                                c.resumeTask(selected.taskId);
+                              } else if (selected.isRunning) {
+                                c.pauseTask(selected.taskId);
+                              }
+                            },
+                      retryTransfer:
+                          nav == 1 && selected != null && selected.canRetry
+                          ? () => c.retryTask(selected.taskId)
+                          : null,
+                      requestDeleteConfirmation:
+                          nav == 1 &&
+                              selected != null &&
+                              !selected.isRunning &&
+                              selectedSnapshot != null
+                          ? () => confirmDeletePartialTask(
+                              context,
+                              c,
+                              selectedSnapshot,
+                            )
+                          : null,
+                      child: Scaffold(
+                        backgroundColor: Colors.transparent,
+                        body: AppBackground(
+                          child: SafeArea(
+                            bottom: false,
+                            child: Column(
+                              children: [
+                                if (DesktopWindow.isSupported)
+                                  const DesktopTitleBar(),
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      if (wide)
+                                        _Rail(
+                                          current: nav,
+                                          onTap: _go,
+                                          transferCount: _transferCount,
+                                        ),
+                                      Expanded(
+                                        child: Stack(
+                                          children: [
+                                            Column(
+                                              children: [
+                                                Expanded(
+                                                  child: ListenableBuilder(
+                                                    listenable: c,
+                                                    builder: (context, _) =>
+                                                        _pages(nav),
+                                                  ),
                                                 ),
-                                            ],
-                                          ),
-                                          _toastLayer(),
-                                        ],
+                                                // 传输坞：只要有任务在跑，
+                                                // 别的页面也得看得见。
+                                                if (nav != 1)
+                                                  ListenableBuilder(
+                                                    listenable: c,
+                                                    builder: (context, _) =>
+                                                        TransferDock(
+                                                          controller: c,
+                                                          onOpen: () => _go(1),
+                                                        ),
+                                                  ),
+                                              ],
+                                            ),
+                                            _toastLayer(),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
+                        bottomNavigationBar: wide
+                            ? null
+                            : _BottomBar(
+                                current: nav,
+                                onTap: _go,
+                                transferCount: _transferCount,
+                              ),
                       ),
-                      bottomNavigationBar: wide
-                          ? null
-                          : _BottomBar(
-                              current: nav,
-                              onTap: _go,
-                              transferCount: _transferCount,
-                            ),
-                    ),
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
+        ),
       ),
     );
   }
@@ -255,7 +283,7 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       right: 0,
       bottom: 18,
       child: AnimatedSwitcher(
-        duration: Motion.base,
+        duration: Motion.durationOf(context, Motion.base),
         switchInCurve: Motion.emphasized,
         switchOutCurve: Motion.out,
         transitionBuilder: (child, animation) => FadeTransition(
@@ -302,46 +330,60 @@ class _Toast extends StatelessWidget {
         : palette.accent;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
-        child: GestureDetector(
-          onTap: onDismiss,
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 20),
-            padding: const EdgeInsets.fromLTRB(14, 11, 16, 11),
-            decoration: BoxDecoration(
-              color: palette.ink,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.18),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
+        constraints: const BoxConstraints(maxWidth: 520, minHeight: 48),
+        child: Tooltip(
+          message: '关闭提示',
+          excludeFromSemantics: true,
+          child: Semantics(
+            button: true,
+            label: '通知：$message',
+            onTap: onDismiss,
+            child: ExcludeSemantics(
+              child: InkWell(
+                onTap: onDismiss,
+                borderRadius: BorderRadius.circular(14),
+                focusColor: palette.accent.withValues(alpha: 0.2),
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 20),
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.fromLTRB(14, 11, 16, 11),
                   decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
+                    color: palette.ink,
+                    borderRadius: BorderRadius.circular(14),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          message,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.5,
+                            color: palette.background,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(
-                    message,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.5,
-                      color: palette.background,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),
@@ -433,109 +475,130 @@ class _RailItemState extends State<_RailItem> {
     final selected = widget.selected;
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // 左侧指示条：溢出到侧栏最左缘，像会话列表的当前位置标记。
-          Positioned(
-            left: -10,
-            top: 0,
-            bottom: 0,
-            child: Center(
-              child: AnimatedContainer(
-                duration: Motion.quick,
-                curve: Motion.out,
-                width: 3,
-                height: selected ? 20 : 0,
-                decoration: BoxDecoration(
-                  color: selected ? palette.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-          ),
-          MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            cursor: SystemMouseCursors.click,
-            child: Material(
-              color: _hovered && !selected
-                  ? palette.surfaceAlt.withValues(alpha: 0.35)
-                  : Colors.transparent,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: widget.onTap,
-                // 底色已由外层 Material 画，InkWell 不再叠任何遮罩。
-                hoverColor: Colors.transparent,
-                splashColor: Colors.transparent,
-                highlightColor: Colors.transparent,
-                focusColor: Colors.transparent,
-                child: Padding(
-                  // 内容整体右移，和左侧指示条保持呼吸距离。
-                  padding: const EdgeInsets.only(left: 9, top: 10, bottom: 10),
-                  child: Column(
-                    children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Icon(
-                            selected ? item.selectedIcon : item.icon,
-                            size: 20,
-                            color: selected
-                                ? palette.ink
-                                : _hovered
-                                ? palette.muted
-                                : palette.faint,
-                          ),
-                          if (item.badge > 0)
-                            Positioned(
-                              right: -9,
-                              top: -5,
-                              child: AnimatedSwitcher(
-                                duration: Motion.quick,
-                                switchInCurve: Motion.emphasized,
-                                transitionBuilder: (child, animation) =>
-                                    ScaleTransition(
-                                      scale: animation,
-                                      child: FadeTransition(
-                                        opacity: animation,
-                                        child: child,
-                                      ),
-                                    ),
-                                child: _Badge(
-                                  key: ValueKey('rail-${item.badge}'),
-                                  count: item.badge,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      AnimatedDefaultTextStyle(
-                        duration: Motion.quick,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: selected
-                              ? palette.ink
-                              : _hovered
-                              ? palette.muted
-                              : palette.faint,
-                        ),
-                        child: Text(item.label),
-                      ),
-                    ],
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: item.badge > 0 ? '${item.label}，${item.badge} 个任务' : item.label,
+        onTap: widget.onTap,
+        child: ExcludeSemantics(
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 左侧指示条：溢出到侧栏最左缘，像会话列表的当前位置标记。
+              Positioned(
+                left: -10,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: Motion.durationOf(context, Motion.quick),
+                    curve: Motion.out,
+                    width: 3,
+                    height: selected ? 20 : 0,
+                    decoration: BoxDecoration(
+                      color: selected ? palette.accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
               ),
-            ),
+              MouseRegion(
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                cursor: SystemMouseCursors.click,
+                child: Material(
+                  color: _hovered && !selected
+                      ? palette.surfaceAlt.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: widget.onTap,
+                    // 悬停由外层 Material 表达；按压与键盘焦点仍需清晰可见。
+                    hoverColor: Colors.transparent,
+                    splashColor: palette.ink.withValues(alpha: 0.06),
+                    highlightColor: palette.ink.withValues(alpha: 0.08),
+                    focusColor: palette.accent.withValues(alpha: 0.14),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        // 内容整体右移，和左侧指示条保持呼吸距离。
+                        padding: const EdgeInsets.only(
+                          left: 9,
+                          top: 10,
+                          bottom: 10,
+                        ),
+                        child: Column(
+                          children: [
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(
+                                  selected ? item.selectedIcon : item.icon,
+                                  size: 20,
+                                  color: selected
+                                      ? palette.ink
+                                      : _hovered
+                                      ? palette.muted
+                                      : palette.faint,
+                                ),
+                                if (item.badge > 0)
+                                  Positioned(
+                                    right: -9,
+                                    top: -5,
+                                    child: AnimatedSwitcher(
+                                      duration: Motion.durationOf(
+                                        context,
+                                        Motion.quick,
+                                      ),
+                                      switchInCurve: Motion.emphasized,
+                                      transitionBuilder: (child, animation) =>
+                                          ScaleTransition(
+                                            scale: animation,
+                                            child: FadeTransition(
+                                              opacity: animation,
+                                              child: child,
+                                            ),
+                                          ),
+                                      child: _Badge(
+                                        key: ValueKey('rail-${item.badge}'),
+                                        count: item.badge,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            AnimatedDefaultTextStyle(
+                              duration: Motion.durationOf(
+                                context,
+                                Motion.quick,
+                              ),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected
+                                    ? palette.ink
+                                    : _hovered
+                                    ? palette.muted
+                                    : palette.faint,
+                              ),
+                              child: Text(item.label),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -627,189 +690,87 @@ class _BottomTab extends StatelessWidget {
     final palette = AppPalette.of(context);
     // 与桌面侧栏同一套「会话标签」选中态：无色块，文字变墨，
     // 底部一根朱砂短线，两端是同一件设计。
-    return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: palette.surfaceAlt.withValues(alpha: 0.35),
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Icon(
-                    selected ? item.selectedIcon : item.icon,
-                    size: 21,
-                    color: selected ? palette.ink : palette.faint,
-                  ),
-                  if (item.badge > 0)
-                    Positioned(
-                      right: -9,
-                      top: -5,
-                      child: AnimatedSwitcher(
-                        duration: Motion.quick,
-                        switchInCurve: Motion.emphasized,
-                        transitionBuilder: (child, animation) =>
-                            ScaleTransition(
-                              scale: animation,
-                              child: FadeTransition(
-                                opacity: animation,
-                                child: child,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.badge > 0 ? '${item.label}，${item.badge} 个任务' : item.label,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: palette.surfaceAlt.withValues(alpha: 0.35),
+            splashColor: palette.ink.withValues(alpha: 0.06),
+            highlightColor: palette.ink.withValues(alpha: 0.08),
+            focusColor: palette.accent.withValues(alpha: 0.14),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Icon(
+                          selected ? item.selectedIcon : item.icon,
+                          size: 21,
+                          color: selected ? palette.ink : palette.faint,
+                        ),
+                        if (item.badge > 0)
+                          Positioned(
+                            right: -9,
+                            top: -5,
+                            child: AnimatedSwitcher(
+                              duration: Motion.durationOf(
+                                context,
+                                Motion.quick,
+                              ),
+                              switchInCurve: Motion.emphasized,
+                              transitionBuilder: (child, animation) =>
+                                  ScaleTransition(
+                                    scale: animation,
+                                    child: FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    ),
+                                  ),
+                              child: _Badge(
+                                key: ValueKey('tab-${item.badge}'),
+                                count: item.badge,
                               ),
                             ),
-                        child: _Badge(
-                          key: ValueKey('tab-${item.badge}'),
-                          count: item.badge,
-                        ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      item.label,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: selected ? palette.ink : palette.faint,
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                item.label,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? palette.ink : palette.faint,
+                    const SizedBox(height: 4),
+                    AnimatedContainer(
+                      duration: Motion.durationOf(context, Motion.quick),
+                      curve: Motion.out,
+                      height: 2.5,
+                      width: selected ? 18 : 0,
+                      decoration: BoxDecoration(
+                        color: selected ? palette.accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 4),
-              AnimatedContainer(
-                duration: Motion.quick,
-                curve: Motion.out,
-                height: 2.5,
-                width: selected ? 18 : 0,
-                decoration: BoxDecoration(
-                  color: selected ? palette.accent : Colors.transparent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 传输坞：任何页面底部的一条进行中任务。
-///
-/// 点下载之后用户可能还停在搜索页，这条坞保证「点了有反应」，
-/// 并且随时能回到进度。
-class _TransferDock extends StatelessWidget {
-  final AppController controller;
-  final VoidCallback onOpen;
-
-  const _TransferDock({required this.controller, required this.onOpen});
-
-  @override
-  Widget build(BuildContext context) {
-    final snapshot = controller.snapshot;
-    if (snapshot == null) return const SizedBox.shrink();
-    final active =
-        controller.preparing ||
-        controller.downloading ||
-        snapshot.phase == DownloadPhase.completed ||
-        snapshot.phase == DownloadPhase.failed ||
-        snapshot.phase == DownloadPhase.cancelled ||
-        snapshot.phase == DownloadPhase.paused;
-    if (!active) return const SizedBox.shrink();
-
-    final palette = AppPalette.of(context);
-    final preparing = snapshot.phase == DownloadPhase.preparing;
-    final percent = snapshot.phase == DownloadPhase.completed
-        ? 1.0
-        : snapshot.progress;
-    final live =
-        snapshot.phase == DownloadPhase.downloading ||
-        snapshot.phase == DownloadPhase.verifying;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Appear(
-        dy: 20,
-        child: Material(
-          color: palette.surface,
-          borderRadius: BorderRadius.circular(16),
-          child: InkWell(
-            onTap: onOpen,
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(14, 11, 12, 12),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: palette.borderStrong),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      StatusChip(phase: snapshot.phase),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          snapshot.filename,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: palette.ink,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      if (live)
-                        Text(
-                          humanSpeed(snapshot.speedBps),
-                          style: dataStyle(
-                            size: 11.5,
-                            color: palette.muted,
-                            letterSpacing: 0,
-                          ),
-                        ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 46,
-                        child: Text(
-                          preparing
-                              ? '准备'
-                              : '${(percent * 100).toStringAsFixed(0)}%',
-                          textAlign: TextAlign.right,
-                          style: preparing
-                              ? TextStyle(fontSize: 12, color: palette.muted)
-                              : dataStyle(
-                                  size: 12,
-                                  color: palette.ink,
-                                  letterSpacing: 0,
-                                ),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: palette.faint,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 9),
-                  if (preparing)
-                    const Meter(value: null, height: 4)
-                  else if (snapshot.chunkMap.isEmpty)
-                    Meter(value: percent, height: 4, animate: true)
-                  else
-                    ShardBand(chunkMap: snapshot.chunkMap, height: 6),
-                ],
               ),
             ),
           ),

@@ -16,14 +16,14 @@
 - **闲置源抢占**：慢源攥着分片不放时，空闲连接会把那段重新拉一遍，谁先完成算谁的；输的一方丢弃缓冲，不影响最终文件
 - **IP 池入源**：同一域名的不同 IP 当作独立源，靠连接工厂拨号到指定 IP 而 Host/SNI 不变；池子为空时静默退回系统解析
 - **动态配权**：按实测速度重新分配连接，被限流的源不会永久作废
-- **断点续传**：状态记在注册表（Windows）或 sidecar 文件（其他平台），取消或退出后可继续
-- **SHA-256 校验**：完成后计算哈希；Release 资产与 GitHub 官方 digest 比对，Hugging Face 的 LFS 文件用 `lfs.oid` 直接核对
+- **断点续传**：状态记在目标文件旁的 `.octopart`（命令行与桌面端一致；桌面端另有一份应用数据目录副本），取消或退出后可继续；预分配完立刻落一次记录，强杀重启也能接着下，不会另存成 `xxx (1)`
+- **SHA-256 校验**：完成后计算哈希；Release 资产与 GitHub 官方 digest 比对，Hugging Face 走仓库文件树下载时用 `lfs.oid` 核对（直接给文件直链时拿不到远端摘要，只记录本地 SHA-256）
 - **统一搜索式发现**：项目名按 star 搜索；用户/组织页列出公开仓库与简介；仓库页集中显示中文优先 README、源码 ZIP、最新稳定版和预览版资产
 - **弱网元数据**：GitHub API 直连与公共转发并发竞速，成功结果短期缓存；API 不可用时仍保留仓库 ZIP、原网页和可识别的文件直链
 - **直接下载**：搜索结果中的文件点击即创建下载任务，不必先运行完整镜像测速；特殊仓库/HF 文件树仍可继续选择
 - **镜像识别**：粘贴已收录镜像站的链接会自动剥离前缀（支持多层）还原成原始链接
 - **Hugging Face**：支持单个模型文件与整个仓库的文件列表；LFS 大文件经 CDN 重定向后仍可 Range 分片
-- **命令行**：`--url` / `--probe` / `--list` / `--list-mirrors` / `--version`，`--json` 输出便于脚本与 AI 调用
+- **命令行**：`--url` / `--probe` / `--list` / `--list-mirrors` / `--version`，`--json` 输出便于脚本与 AI 调用（stdout 只有一行 JSON，进度与日志走 stderr）
 - **下载队列与重启恢复**：队列持久化，启动时可一键继续未完成任务
 - **实时可视化**：分片热力图、实时速度 / 剩余时间、每个源的线程与流量统计
 - **无需全部存储权限**：Android 首次启动选择并授权一个文件夹，之后下载到该目录，也可在设置中更改；持久化授权便于外部应用打开文件
@@ -43,6 +43,24 @@ InkFetch.exe --version
 
 `--json` 时 stdout 只有一行合法 JSON，进度与日志走 stderr。
 退出码：`0` 成功、`1` 参数错误、`2` 下载失败、`3` 校验失败。
+
+Windows 上的 exe 是 GUI 子系统（双击不弹黑框），所以 PowerShell / cmd
+**不会等待**它：`$v = & InkFetch.exe --version --json` 会立刻返回空值，
+管道被关掉后程序自己也拿不到输出。脚本里请用下面任一方式拿 stdout：
+
+```powershell
+# 方式一：重定向到文件（cmd 与 PowerShell 都适用）
+cmd /c "InkFetch.exe --list https://github.com/lllyasviel/Fooocus --json > out.json"
+
+# 方式二：显式等待并收集输出
+$p = Start-Process InkFetch.exe -ArgumentList '--version','--json' -NoNewWindow -Wait `
+     -PassThru -RedirectStandardOutput out.json -RedirectStandardError err.txt
+$p.ExitCode
+```
+
+管道被对面提前关闭（`... | Select-Object -First 1`）或上面那种“拿不到输出”的
+情况都不会打断下载，也不会把退出码改成 255；stderr 首行可能有一句引擎初始化
+日志（`Using the Impeller rendering backend`），解析 JSON 时只看 stdout 即可。
 
 ## 加速
 
@@ -65,12 +83,12 @@ InkFetch.exe --version
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-3.3.1-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-3.3.1-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-3.3.1-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-3.3.1-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-3.3.1-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
-| `InkFetch-3.3.1-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
+| `InkFetch-3.3.2-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.3.2-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.3.2-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.3.2-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.3.2-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.3.2-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 
@@ -79,16 +97,18 @@ InkFetch.exe --version
 单文件 EXE 把一个 Flutter 桌面应用所需的引擎 DLL 与 `data/` 全部压进 exe 尾部
 （Windows 自带 Compression API，LZMS 算法，约 2.8× 压缩），双击即用。
 
-运行时的落盘范围只有用户自己要下载的文件：
+运行时的落盘范围：
 
 - 引擎 DLL 与 `data/` 解到 `%TEMP%\InkFetch-<pid>-<计数>`（启动前先清理陈旧目录），
   程序退出后由同程序的 `--gc` 子进程删除；清理器持有原进程句柄并等待其真正退出，
   不会在应用仍运行时删除资源。正常退出和崩溃后会清理，强杀后的残留由下次启动清理。
-- 设置、下载记录、队列、断点续传状态存在注册表 `HKCU\Software\InkFetch\Store`，
-  不再写 `%APPDATA%\...\shared_preferences.json`。
+- 单文件版按「便携」处理：设置、下载记录、队列、断点续传状态写在 exe 旁边的
+  `data\inkfetch\` 里（拷走 exe 时会一起带走；想彻底清空就删这个目录）。
+  安装版和从 `Release\` 目录直接运行的开发构建用 `%APPDATA%\InkFetch`；
+  早期版本留下的注册表 `HKCU\Software\InkFetch` 只作兼容读取。
 - 断点续传状态不再以下载目录里的 `xxx.octopart` 文件形式存在，因此下载文件夹里
   只有你要下载的文件本身（Android 端仍使用 `.octopart` 文件，行为不变）。
-- exe 旁边不会解压出任何东西：把 exe 单独拷到空目录或桌面运行都可以。
+- exe 旁边不会解压出引擎资源：把 exe 单独拷到空目录或桌面运行都可以。
 
 ## 构建
 
@@ -179,18 +199,18 @@ flutter test
 ```
 lib/
 ├── core/
-│   ├── mirrors.dart      # 108 个镜像定义与候选生成
-│   ├── probe.dart        # 分层探测、首段哈希校验
+│   ├── mirrors.dart      # 112 个下载源定义与候选生成
+│   ├── probe.dart        # 分层探测、首段哈希校验、单流链接专用参数
 │   ├── scheduler.dart    # 按速度加权分配连接
 │   ├── downloader.dart   # 分片下载、断点续传、SHA-256
 │   ├── discovery.dart    # 统一搜索、仓库 README/Release、缓存与网页兜底
 │   ├── site_parser.dart  # GitHub / HF / 通用链接解析与文件名净化
 │   ├── platform.dart     # 原生通道（SAF / 前台服务 / 文件夹复制）
 │   ├── kv_store.dart     # 键值存储（Windows 注册表 / 其他平台 prefs）
-│   ├── resume_store.dart # 断点续传状态（Windows 注册表 / 其他平台 .octopart）
+│   ├── resume_store.dart # 断点续传状态（sidecar：目标文件旁 `.octopart`）
 │   └── storage.dart      # 设置、历史、队列持久化
 ├── state/app_controller.dart  # 应用状态与下载编排
-└── ui/                   # 页面与组件
+└── ui/                   # 页面与组件（transfer_dock.dart 是全局传输坞）
 
 windows/runner/
 ├── native_store.cpp      # app.inkfetch/store 方法通道（HKCU 注册表）
@@ -202,8 +222,8 @@ windows/runner/
 
 - 镜像均为第三方服务，可用性与速度会随时间变化；应用会自动跳过失效的源。
 - 本工具只做下载加速，请遵守所在地区法律与 GitHub 服务条款。
-- 卸载 / 清理：单文件版没有安装目录，删掉 exe 即可；应用状态在注册表
-  `HKCU\Software\InkFetch`，需要彻底清空时删掉该键。
+- 卸载 / 清理：单文件版没有安装目录，删掉 exe（以及它旁边的 `data\inkfetch`）即可；
+  安装版删 `%APPDATA%\InkFetch`；Windows 早期版本留下的 `HKCU\Software\InkFetch` 只作兼容读取。
 - Windows 与 Android 产物均在 GitHub Actions 上构建，本地 Linux 无法交叉编译。
 
 ## 许可证

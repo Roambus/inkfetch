@@ -432,6 +432,28 @@ void main() {
       expect(pool.raceOrder('never-seen.example'), isEmpty);
       expect(pool.fastestIp('never-seen.example'), isNull);
     });
+
+    test('网络切换使旧 IP 退出竞速但保留诊断记录', () {
+      final pool = IpPool();
+      pool.add('github.com', '10.0.0.1', latencyMs: 80);
+      expect(pool.hasFreshVerification('github.com'), isTrue);
+      pool.invalidateNetwork('wifi-to-mobile');
+      expect(pool.raceOrder('github.com'), isEmpty);
+      expect(pool.hasFreshVerification('github.com'), isFalse);
+      expect(pool.records('github.com'), hasLength(1));
+      pool.add('github.com', '10.0.0.1', latencyMs: 120);
+      expect(pool.raceOrder('github.com'), ['10.0.0.1']);
+    });
+
+    test('超过 TTL 的验证结果需要重新获取', () {
+      var now = DateTime.utc(2026, 12, 10, 12);
+      final pool = IpPool(clock: () => now);
+      pool.add('github.com', '10.0.0.1', latencyMs: 80);
+      pool.verificationTtl = const Duration(minutes: 5);
+      now = now.add(const Duration(minutes: 6));
+      expect(pool.raceOrder('github.com'), isEmpty);
+      expect(pool.hasFreshVerification('github.com'), isFalse);
+    });
   });
 
   // ── 真实外网实测（默认跳过）────────────────────────────────────────────

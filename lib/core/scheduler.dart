@@ -251,6 +251,7 @@ ThreadPlan planThreads(
             score: fallback.score,
             speedBps: fallback.speedBps,
             maxConns: fallback.maxConns,
+            latencyMs: fallback.latencyMs,
           ),
         ],
         singleStream: true,
@@ -307,6 +308,7 @@ ThreadPlan planThreads(
         score: source.score,
         speedBps: source.speedBps,
         maxConns: source.maxConns,
+        latencyMs: source.latencyMs,
       ),
     );
   }

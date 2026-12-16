@@ -235,6 +235,96 @@ class SettingsPage extends StatelessWidget {
             value: c.settings.deepProbeAll,
             onChanged: c.setDeepProbe,
           ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '移动数据下载确认',
+            subtitle: '超过设定大小或大小未知时先询问，避免后台消耗流量',
+            value: c.settings.confirmMobileDataDownload,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.confirmMobileDataDownload = value),
+          ),
+          if (c.settings.confirmMobileDataDownload)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Row(
+                children: [
+                  Text(
+                    '确认阈值',
+                    style: TextStyle(fontSize: 12, color: palette.muted),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: c.settings.mobileDataConfirmThresholdMb
+                          .clamp(0, 1024)
+                          .toDouble(),
+                      min: 0,
+                      max: 1024,
+                      divisions: 32,
+                      label: c.settings.mobileDataConfirmThresholdMb == 0
+                          ? '总是询问'
+                          : '${c.settings.mobileDataConfirmThresholdMb} MB',
+                      onChanged: (value) => c.updateSettings(
+                        (s) => s.mobileDataConfirmThresholdMb = value.round(),
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 76,
+                    child: Text(
+                      c.settings.mobileDataConfirmThresholdMb == 0
+                          ? '总是询问'
+                          : '${c.settings.mobileDataConfirmThresholdMb} MB',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '仅非计费网络自动恢复',
+            subtitle: '进程重启或网络恢复后，移动数据网络下不自动继续未完成任务',
+            value: c.settings.autoResumeUnmeteredOnly,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.autoResumeUnmeteredOnly = value),
+          ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '同时运行多个任务',
+            subtitle: '允许 1～3 个任务并行；所有任务共享总连接预算，避免镜像限流',
+            value: c.settings.maxConcurrentTasks > 1,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.maxConcurrentTasks = value ? 2 : 1),
+          ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '添加后前往传输页',
+            subtitle: '默认关闭，连续挑选 Release 资产时保留当前浏览位置',
+            value: c.settings.openTransferAfterAdd,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.openTransferAfterAdd = value),
+          ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '关闭窗口时保护下载',
+            subtitle: '有下载、校验或保存任务时询问；确认退出仍可立即结束',
+            value: c.settings.confirmCloseWithActiveTasks,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.confirmCloseWithActiveTasks = value),
+          ),
+          Divider(color: palette.border),
+          _SwitchRow(
+            title: '减少装饰动画',
+            subtitle: '保留进度和状态变化，关闭重复出现的脉冲与位移效果',
+            value: c.settings.reduceMotion,
+            onChanged: (value) =>
+                c.updateSettings((s) => s.reduceMotion = value),
+          ),
         ],
       ),
     );
@@ -610,53 +700,59 @@ class _ThemeChoice extends StatelessWidget {
         for (var i = 0; i < options.length; i++) ...[
           if (i > 0) const SizedBox(width: 8),
           Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => onChanged(options[i].$1),
-              child: AnimatedContainer(
-                duration: Motion.quick,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: value == options[i].$1
-                      ? palette.accentWash
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
+            child: Semantics(
+              button: true,
+              selected: value == options[i].$1,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => onChanged(options[i].$1),
+                hoverColor: palette.ink.withValues(alpha: 0.05),
+                focusColor: palette.accent.withValues(alpha: 0.14),
+                child: AnimatedContainer(
+                  duration: Motion.durationOf(context, Motion.quick),
+                  constraints: const BoxConstraints(minHeight: 48),
+                  decoration: BoxDecoration(
                     color: value == options[i].$1
-                        ? palette.accent
-                        : palette.border,
-                  ),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      options[i].$3,
-                      size: 16,
+                        ? palette.accentWash
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
                       color: value == options[i].$1
                           ? palette.accent
-                          : palette.muted,
+                          : palette.border,
                     ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          options[i].$2,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: value == options[i].$1
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: value == options[i].$1
-                                ? palette.ink
-                                : palette.muted,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        options[i].$3,
+                        size: 16,
+                        color: value == options[i].$1
+                            ? palette.accent
+                            : palette.muted,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            options[i].$2,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: value == options[i].$1
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: value == options[i].$1
+                                  ? palette.ink
+                                  : palette.muted,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -739,19 +835,29 @@ class _RelayUrlFieldState extends State<_RelayUrlField> {
               ),
               if (!empty) ...[
                 const SizedBox(width: 8),
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () {
-                    _controller.clear();
-                    setState(() {});
-                    widget.onSubmitted(null);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(3),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 14,
-                      color: palette.faint,
+                Tooltip(
+                  message: '清空服务器地址',
+                  child: Semantics(
+                    button: true,
+                    label: '清空服务器地址',
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () {
+                          _controller.clear();
+                          setState(() {});
+                          widget.onSubmitted(null);
+                        },
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: palette.faint,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -855,38 +961,45 @@ class _SwitchRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: palette.ink,
-                  ),
+    return Semantics(
+      container: true,
+      label: title,
+      value: value ? '已开启' : '已关闭',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: ExcludeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: palette.muted,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: palette.muted,
-                    height: 1.5,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Switch(value: value, onChanged: onChanged),
-        ],
+            const SizedBox(width: 12),
+            Switch(value: value, onChanged: onChanged),
+          ],
+        ),
       ),
     );
   }
@@ -917,41 +1030,51 @@ class _MirrorGroupState extends State<_MirrorGroup> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => setState(() => _open = !_open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
-              children: [
-                Text(
-                  laneLabel(widget.lane),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: palette.ink,
-                  ),
+        Semantics(
+          button: true,
+          expanded: _open,
+          label: '${laneLabel(widget.lane)}，$enabled / ${items.length} 条线路',
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _open = !_open),
+            hoverColor: palette.ink.withValues(alpha: 0.05),
+            focusColor: palette.accent.withValues(alpha: 0.14),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Text(
+                      laneLabel(widget.lane),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: palette.ink,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '$enabled / ${items.length}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: palette.faint,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const Spacer(),
+                    AnimatedRotation(
+                      turns: _open ? 0.5 : 0,
+                      duration: Motion.durationOf(context, Motion.quick),
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: palette.muted,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  '$enabled / ${items.length}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: palette.faint,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const Spacer(),
-                AnimatedRotation(
-                  turns: _open ? 0.5 : 0,
-                  duration: Motion.quick,
-                  child: Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: palette.muted,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
         ),

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -58,8 +59,30 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
-  if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
+  bool has_console = ::AttachConsole(ATTACH_PARENT_PROCESS) != FALSE;
+  if (!has_console && ::IsDebuggerPresent()) {
     CreateAndAttachConsole();
+    has_console = true;
+  }
+
+  // 这个 exe 是 GUI 子系统（WIN32），带参数启动当命令行用时，标准句柄
+  // 往往是空的：PowerShell 里 `$v = & InkFetch.exe --list --json` 会拿到
+  // 0 行输出。附加到父控制台后把空句柄重新绑到 CONOUT$/CONIN$；
+  // 已经有有效句柄的情况（cmd 的 `>` 重定向、管道）必须原样保留，
+  // 否则会把用户的重定向顶掉。
+  if (has_console) {
+    const auto rebind = [](DWORD which, const char *device, const char *mode) {
+      const HANDLE handle = ::GetStdHandle(which);
+      if (handle != nullptr && handle != INVALID_HANDLE_VALUE) return;
+      FILE *stream = nullptr;
+      freopen_s(&stream, device, mode,
+                which == STD_INPUT_HANDLE
+                    ? stdin
+                    : (which == STD_ERROR_HANDLE ? stderr : stdout));
+    };
+    rebind(STD_OUTPUT_HANDLE, "CONOUT$", "w");
+    rebind(STD_ERROR_HANDLE, "CONOUT$", "w");
+    rebind(STD_INPUT_HANDLE, "CONIN$", "r");
   }
 
   // Initialize COM, so that it is available for use in the library and/or

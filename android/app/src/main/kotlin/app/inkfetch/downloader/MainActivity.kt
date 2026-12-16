@@ -1,11 +1,14 @@
 package app.inkfetch.downloader
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
@@ -24,6 +27,8 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_TREE = 4201
         private const val REQUEST_VPN = 4202
         private const val REQUEST_INSTALL_UNKNOWN_SOURCES = 4203
+        private const val REQUEST_NOTIFICATIONS = 4204
+        private const val COPY_EVENT_INTERVAL_MS = 150L
         private const val MIME_APK = "application/vnd.android.package-archive"
         private const val MIME_DIRECTORY = DocumentsContract.Document.MIME_TYPE_DIR
     }
@@ -40,6 +45,8 @@ class MainActivity : FlutterActivity() {
     private var pendingInstallResult: MethodChannel.Result? = null
     private var pendingInstallIntent: Intent? = null
     private var pendingInstallUri: Uri? = null
+    private var notificationPermissionResult: MethodChannel.Result? = null
+    private val pendingNotificationActions = ArrayDeque<String>()
 
     @Volatile
     private var cancelCopy = false
@@ -55,6 +62,15 @@ class MainActivity : FlutterActivity() {
                     }
                     "getAbi" -> {
                         result.success(Build.SUPPORTED_ABIS.firstOrNull() ?: "")
+                    }
+                    "isMetered" -> {
+                        try {
+                            val manager = getSystemService(ConnectivityManager::class.java)
+                            result.success(manager?.isActiveNetworkMetered ?: true)
+                        } catch (_: Throwable) {
+                            // 无法核实时按计费处理，避免在不知情时消耗移动流量。
+                            result.success(true)
+                        }
                     }
                     "hasDirectoryAccess" -> {
                         val tree = call.argument<String>("treeUri")
@@ -103,9 +119,73 @@ class MainActivity : FlutterActivity() {
                         cancelCopy = true
                         result.success(true)
                     }
+                    "deleteSavedDocument" -> {
+                        val rawUri = call.argument<String>("uri")
+                        if (rawUri == null) {
+                            result.error("bad_args", "缺少文件 URI", null)
+                        } else {
+                            ioExecutor.execute {
+                                try {
+                                    val uri = Uri.parse(rawUri)
+                                    if (uri.scheme != "content") {
+                                        throw SecurityException("只允许删除本应用保存的文档")
+                                    }
+                                    val deleted = DocumentsContract.deleteDocument(
+                                        contentResolver,
+                                        uri
+                                    )
+                                    runOnUiThread { result.success(deleted) }
+                                } catch (error: Throwable) {
+                                    runOnUiThread {
+                                        result.error(
+                                            "delete_failed",
+                                            error.message ?: "无法删除已保存文件",
+                                            null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "getAvailableSpace" -> {
+                        val path = call.argument<String>("path")
+                        if (path == null) {
+                            result.success(null)
+                        } else {
+                            ioExecutor.execute {
+                                val available = try {
+                                    val canonical = java.io.File(path).canonicalFile
+                                    val roots = listOfNotNull(
+                                        filesDir,
+                                        cacheDir,
+                                        getExternalFilesDir(null)
+                                    )
+                                    val allowed = roots.any { root ->
+                                        val rootPath = root.canonicalFile.toPath()
+                                        canonical.toPath().startsWith(rootPath)
+                                    }
+                                    if (allowed) {
+                                        val stat = android.os.StatFs(canonical.path)
+                                        stat.availableBytes
+                                    } else {
+                                        null
+                                    }
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                runOnUiThread { result.success(available) }
+                            }
+                        }
+                    }
+                    "requestNotificationPermission" -> {
+                        requestNotificationPermission(result)
+                    }
                     "startDownloadService" -> {
-                        val title = call.argument<String>("title") ?: "正在下载"
-                        DownloadForegroundService.start(this, title)
+                        DownloadForegroundService.start(this, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
+                        result.success(true)
+                    }
+                    "updateDownloadNotification" -> {
+                        DownloadForegroundService.update(this, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
                         result.success(true)
                     }
                     "stopDownloadService" -> {
@@ -156,6 +236,8 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
+                    offerNotificationAction(intent)
+                    flushNotificationActions()
                 }
 
                 override fun onCancel(arguments: Any?) {
@@ -174,6 +256,66 @@ class MainActivity : FlutterActivity() {
                     "total" to total
                 )
             )
+        }
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 33) {
+            result.success(true)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        if (notificationPermissionResult != null) {
+            result.success(false)
+            return
+        }
+        notificationPermissionResult = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        notificationPermissionResult?.success(granted)
+        notificationPermissionResult = null
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        offerNotificationAction(intent)
+    }
+
+    private fun offerNotificationAction(intent: Intent?) {
+        val action = intent?.getStringExtra(DownloadForegroundService.EXTRA_NOTIFICATION_ACTION)
+            ?: intent?.action
+                ?.takeIf { it.startsWith("${DownloadForegroundService.NOTIFICATION_ACTION}.") }
+                ?.removePrefix("${DownloadForegroundService.NOTIFICATION_ACTION}.")
+        if (action == null) return
+        intent?.removeExtra(DownloadForegroundService.EXTRA_NOTIFICATION_ACTION)
+        intent?.action = Intent.ACTION_MAIN
+        pendingNotificationActions.addLast(action)
+        flushNotificationActions()
+    }
+
+    private fun flushNotificationActions() {
+        val sink = eventSink ?: return
+        while (pendingNotificationActions.isNotEmpty()) {
+            val action = pendingNotificationActions.removeFirst()
+            runOnUiThread {
+                sink.success(mapOf("type" to "notificationAction", "action" to action))
+            }
         }
     }
 
@@ -420,6 +562,10 @@ class MainActivity : FlutterActivity() {
                 ?: "application/octet-stream"
         }
 
+        val source = File(srcPath)
+        if (!source.isFile) {
+            throw IllegalStateException("已下载的临时文件不存在，请重新下载")
+        }
         val documentUri = DocumentsContract.createDocument(
             contentResolver,
             directoryUri,
@@ -427,36 +573,41 @@ class MainActivity : FlutterActivity() {
             name
         ) ?: throw IllegalStateException("无法在所选文件夹中创建文件")
 
-        val source = File(srcPath)
         val total = source.length()
         var done = 0L
+        var lastEmittedAt = 0L
         emitProgress(0L, total)
         try {
-            source.inputStream().use { input ->
+            source.inputStream().buffered(256 * 1024).use { input ->
                 val output = contentResolver.openOutputStream(documentUri)
                     ?: throw IllegalStateException("无法写入所选文件夹")
-                output.use { out ->
-                    val buffer = ByteArray(256 * 1024)
+                output.buffered(256 * 1024).use { out ->
+                    val buffer = ByteArray(512 * 1024)
                     while (true) {
                         if (cancelCopy) throw CopyCancelledException()
                         val read = input.read(buffer)
                         if (read <= 0) break
                         out.write(buffer, 0, read)
                         done += read
-                        emitProgress(done, total)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastEmittedAt >= COPY_EVENT_INTERVAL_MS) {
+                            lastEmittedAt = now
+                            emitProgress(done, total)
+                        }
                     }
                     out.flush()
                 }
             }
+            // 只在完整写入并 flush 后发送 100%；失败/取消不会误报完成。
+            emitProgress(total, total)
         } catch (error: Throwable) {
-            // 复制中断时删除半成品，避免在用户文件夹里留下残文件。
+            // 只删除 SAF 目标中的半成品；srcPath 是下载成功的内部源文件，
+            // 必须保留给“仅重试保存/换目录”，不能在这里删除。
             try {
                 DocumentsContract.deleteDocument(contentResolver, documentUri)
             } catch (_: Throwable) {
             }
             throw error
-        } finally {
-            emitProgress(total, total)
         }
 
         // createDocument 返回的可能是不带 tree 段的普通 document URI。

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -200,6 +201,8 @@ class _HomePageState extends State<HomePage> {
       path: asset.name,
       filename: asset.name,
       expectedSha256: asset.sha256,
+      releaseTag: tag,
+      releaseAssetIdentity: asset.resumeIdentity,
     );
     await c.downloadParsed(parsed);
   }
@@ -299,7 +302,7 @@ class _HomePageState extends State<HomePage> {
     final palette = AppPalette.of(context);
     final focused = _focus.hasFocus;
     return AnimatedContainer(
-      duration: Motion.quick,
+      duration: Motion.durationOf(context, Motion.quick),
       curve: Motion.out,
       decoration: BoxDecoration(
         color: palette.surface,
@@ -332,20 +335,24 @@ class _HomePageState extends State<HomePage> {
                 const SingleActivator(LogicalKeyboardKey.escape): () =>
                     _focus.unfocus(),
               },
-              child: TextField(
-                controller: _text,
-                focusNode: _focus,
-                onChanged: c.setUrl,
-                onSubmitted: _search,
-                textInputAction: TextInputAction.search,
-                style: const TextStyle(fontSize: 15),
-                decoration: const InputDecoration(
-                  hintText: '搜索项目、用户、仓库，或粘贴文件链接',
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  contentPadding: EdgeInsets.symmetric(vertical: 15),
+              child: Semantics(
+                textField: true,
+                label: '搜索项目、用户、仓库或文件链接',
+                child: TextField(
+                  controller: _text,
+                  focusNode: _focus,
+                  onChanged: c.setUrl,
+                  onSubmitted: _search,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(fontSize: 15),
+                  decoration: const InputDecoration(
+                    hintText: '搜索项目、用户、仓库，或粘贴文件链接',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    contentPadding: EdgeInsets.symmetric(vertical: 15),
+                  ),
                 ),
               ),
             ),
@@ -404,7 +411,7 @@ class _HomePageState extends State<HomePage> {
           onPressed: c.pickDownloadDirectory,
           style: TextButton.styleFrom(
             minimumSize: const Size(48, 30),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            tapTargetSize: MaterialTapTargetSize.padded,
           ),
           child: const Text('更改目录', style: TextStyle(fontSize: 11.5)),
         ),
@@ -451,6 +458,12 @@ class _HomePageState extends State<HomePage> {
                   onDownloadAsset: (asset) =>
                       _downloadAsset(detail.repository, asset),
                   onOpen: _openLink,
+                  onReleasesPage: (page, refresh) =>
+                      c.discovery.loadMoreReleases(
+                        detail.repository,
+                        page: page,
+                        refresh: refresh,
+                      ),
                 ),
               ),
             ),
@@ -823,6 +836,8 @@ class _RepositoryDetail extends StatelessWidget {
   final VoidCallback onDownloadArchive;
   final ValueChanged<GitHubReleaseAsset> onDownloadAsset;
   final ValueChanged<String> onOpen;
+  final Future<GitHubReleasePage> Function(int page, bool refresh)
+  onReleasesPage;
 
   const _RepositoryDetail({
     required this.discovery,
@@ -830,18 +845,13 @@ class _RepositoryDetail extends StatelessWidget {
     required this.onDownloadArchive,
     required this.onDownloadAsset,
     required this.onOpen,
+    required this.onReleasesPage,
   });
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final repo = discovery.repository;
-    final releases = <({String title, GitHubRelease release, bool preview})>[
-      if (discovery.stable != null)
-        (title: '最新稳定版', release: discovery.stable!, preview: false),
-      if (discovery.preview != null)
-        (title: '最新预览版', release: discovery.preview!, preview: true),
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -957,58 +967,13 @@ class _RepositoryDetail extends StatelessWidget {
           _Notice(discovery.warning!, icon: Icons.info_outline_rounded),
         ],
         const SizedBox(height: 16),
-        if (releases.isNotEmpty)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final twoUp = constraints.maxWidth >= 860 && releases.length > 1;
-              if (!twoUp) {
-                return Column(
-                  children: [
-                    for (final item in releases) ...[
-                      _ReleaseCard(
-                        title: item.title,
-                        release: item.release,
-                        preview: item.preview,
-                        onDownload: onDownloadAsset,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < releases.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 14),
-                    Expanded(
-                      child: _ReleaseCard(
-                        title: releases[i].title,
-                        release: releases[i].release,
-                        preview: releases[i].preview,
-                        onDownload: onDownloadAsset,
-                      ),
-                    ),
-                  ],
-                ],
-              );
-            },
-          )
-        else
-          AppCard(
-            child: Row(
-              children: [
-                Icon(Icons.inventory_2_outlined, color: palette.faint),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    '暂无公开 Release 资产。可以下载源码 ZIP，或在 GitHub 查看其他版本。',
-                    style: TextStyle(color: palette.muted, fontSize: 12.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        _ReleaseBrowser(
+          key: ValueKey('releases-${repo.fullName}'),
+          discovery: discovery,
+          onDownload: onDownloadAsset,
+          onOpenReleases: () => onOpen('${repo.htmlUrl}/releases'),
+          onReleasesPage: onReleasesPage,
+        ),
         const SizedBox(height: 16),
         _ReadmeCard(
           content: discovery.readme,
@@ -1023,32 +988,574 @@ class _RepositoryDetail extends StatelessWidget {
   }
 }
 
-class _ReleaseCard extends StatefulWidget {
-  final String title;
-  final GitHubRelease release;
-  final bool preview;
+class _ReleaseBrowser extends StatefulWidget {
+  final RepositoryDiscovery discovery;
   final ValueChanged<GitHubReleaseAsset> onDownload;
+  final VoidCallback onOpenReleases;
+  final Future<GitHubReleasePage> Function(int page, bool refresh)
+  onReleasesPage;
 
-  const _ReleaseCard({
-    required this.title,
-    required this.release,
-    required this.preview,
+  const _ReleaseBrowser({
+    super.key,
+    required this.discovery,
     required this.onDownload,
+    required this.onOpenReleases,
+    required this.onReleasesPage,
   });
 
   @override
-  State<_ReleaseCard> createState() => _ReleaseCardState();
+  State<_ReleaseBrowser> createState() => _ReleaseBrowserState();
 }
 
-class _ReleaseCardState extends State<_ReleaseCard> {
-  bool expanded = false;
+class _ReleaseBrowserState extends State<_ReleaseBrowser> {
+  final TextEditingController _versionSearch = TextEditingController();
+  final Map<String, ReleaseAssetFilter> _assetFilters = {};
+  ReleaseAssetFilter _preferredFilter = const ReleaseAssetFilter();
+  bool _preferenceTouched = false;
+  final Set<String> _expandedReleases = {};
+  late List<GitHubRelease> _history;
+  late int _nextPage;
+  late bool _hasMore;
+  bool _includePrerelease = true;
+  bool _showHistory = false;
+  bool _loadingMore = false;
+  bool _refreshing = false;
+  String? _loadError;
+  bool _retryIsRefresh = false;
+  String? _releaseNotice;
+  DateTime? _updatedAt;
+  int _releaseSequence = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _seedFromDiscovery(widget.discovery);
+    _restorePreferences();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReleaseBrowser oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.discovery;
+    final previous = oldWidget.discovery;
+    if (!identical(next, previous) &&
+        next.releases != previous.releases &&
+        next.releasePage == 1) {
+      _seedFromDiscovery(next, preserveHistory: true);
+    }
+  }
+
+  void _seedFromDiscovery(
+    RepositoryDiscovery discovery, {
+    bool preserveHistory = false,
+  }) {
+    if (!preserveHistory || _history.isEmpty) {
+      _history = _deduplicateReleases(discovery.releases);
+    } else {
+      _history = _deduplicateReleases([...discovery.releases, ..._history]);
+    }
+    final firstPageNext = discovery.releasePage + 1;
+    _nextPage = preserveHistory && _nextPage > firstPageNext
+        ? _nextPage
+        : firstPageNext;
+    _hasMore = preserveHistory
+        ? (_hasMore || discovery.releaseHasMore)
+        : discovery.releaseHasMore;
+    _updatedAt = discovery.releasesUpdatedAt ?? _updatedAt;
+  }
+
+  Future<void> _restorePreferences() async {
+    final saved = await ReleaseAssetPreferences().load();
+    if (!mounted || _preferenceTouched) return;
+    if (saved.platform == ReleaseAssetPlatform.any &&
+        saved.kind == ReleaseAssetKind.any) {
+      return;
+    }
+    setState(() => _preferredFilter = saved);
+  }
+
+  ReleaseAssetFilter _filterFor(GitHubRelease release) =>
+      _assetFilters[release.tag] ?? _preferredFilter;
+
+  void _changeAssetFilter(GitHubRelease release, ReleaseAssetFilter filter) {
+    final previous = _filterFor(release);
+    _preferenceTouched = true;
+    final preferenceChanged =
+        previous.platform != filter.platform || previous.kind != filter.kind;
+    setState(() {
+      _assetFilters[release.tag] = filter;
+      if (preferenceChanged) {
+        _preferredFilter = ReleaseAssetFilter(
+          platform: filter.platform,
+          kind: filter.kind,
+        );
+        for (final entry in _assetFilters.entries) {
+          _assetFilters[entry.key] = entry.value.copyWith(
+            platform: filter.platform,
+            kind: filter.kind,
+          );
+        }
+      }
+    });
+    if (preferenceChanged) ReleaseAssetPreferences().save(filter);
+  }
+
+  void _toggleExpanded(GitHubRelease release) {
+    setState(() {
+      if (!_expandedReleases.remove(release.tag)) {
+        _expandedReleases.add(release.tag);
+      }
+    });
+  }
+
+  List<GitHubRelease> _deduplicateReleases(Iterable<GitHubRelease> releases) {
+    final seen = <String>{};
+    return [
+      for (final release in releases)
+        if (seen.add(release.tag)) release,
+    ];
+  }
+
+  Future<void> _loadMore({bool refresh = false}) async {
+    if (_loadingMore || _refreshing) return;
+    final sequence = ++_releaseSequence;
+    setState(() {
+      if (refresh) {
+        _refreshing = true;
+      } else {
+        _loadingMore = true;
+        _showHistory = true;
+      }
+      _loadError = null;
+    });
+    try {
+      final page = refresh ? 1 : _nextPage;
+      final result = await widget.onReleasesPage(page, refresh);
+      if (!mounted || sequence != _releaseSequence) return;
+      setState(() {
+        if (refresh) {
+          // 强制刷新只替换第一页内容，已经加载的更早版本仍保留。
+          _history = _deduplicateReleases([...result.releases, ..._history]);
+          if (_nextPage < 2) _nextPage = 2;
+        } else {
+          final existingTags = _history.map((r) => r.tag).toSet();
+          _history = [
+            ..._history,
+            for (final release in result.releases)
+              if (existingTags.add(release.tag)) release,
+          ];
+          _nextPage = page + 1;
+        }
+        _hasMore = refresh && _nextPage > 2
+            ? (_hasMore || result.hasMore)
+            : result.hasMore;
+        _updatedAt = result.updatedAt ?? _updatedAt;
+        _releaseNotice = result.warning;
+      });
+    } catch (error) {
+      if (!mounted || sequence != _releaseSequence) return;
+      setState(() {
+        _loadError = '历史版本加载失败，已保留当前列表。请重试。';
+        _retryIsRefresh = refresh;
+      });
+    } finally {
+      if (mounted && sequence == _releaseSequence) {
+        setState(() {
+          _loadingMore = false;
+          _refreshing = false;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _versionSearch.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    GitHubRelease? stable;
+    GitHubRelease? preview;
+    for (final release in _history) {
+      if (release.prerelease) {
+        preview ??= release;
+      } else {
+        stable ??= release;
+      }
+    }
+    stable ??= widget.discovery.stable;
+    preview ??= widget.discovery.preview;
+    final query = _versionSearch.text.trim().toLowerCase();
+    final searching = query.isNotEmpty || !_includePrerelease;
+    final visibleHistory = [
+      for (final release in _history)
+        if ((_includePrerelease || !release.prerelease) &&
+            (query.isEmpty ||
+                release.tag.toLowerCase().contains(query) ||
+                release.displayName.toLowerCase().contains(query)))
+          release,
+    ];
+    final latest = <({String title, GitHubRelease release, bool preview})>[
+      if (stable != null) (title: '最新稳定版', release: stable, preview: false),
+      if (preview != null) (title: '最新预览版', release: preview, preview: true),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHistoryToolbar(context),
+        if (_releaseNotice != null) ...[
+          const SizedBox(height: 8),
+          _Notice(_releaseNotice!, icon: Icons.cloud_off_rounded),
+        ],
+        const SizedBox(height: 12),
+        if (_history.isEmpty && latest.isEmpty)
+          AppCard(
+            child: Row(
+              children: [
+                Icon(
+                  Icons.inventory_2_outlined,
+                  color: AppPalette.of(context).faint,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    '暂无公开 Release 资产。可以下载源码 ZIP，或在 GitHub 查看其他版本。',
+                    style: TextStyle(
+                      color: AppPalette.of(context).muted,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (searching || _showHistory)
+          if (visibleHistory.isEmpty)
+            _ReleaseEmptySearch(onClear: _clearVersionSearch)
+          else
+            for (final release in visibleHistory) ...[
+              _ReleaseCard(
+                key: ValueKey('release-${release.tag}'),
+                title: release.prerelease ? '预发布版本' : '正式版本',
+                release: release,
+                preview: release.prerelease,
+                filter: _filterFor(release),
+                expanded: _expandedReleases.contains(release.tag),
+                onFilterChanged: (filter) =>
+                    _changeAssetFilter(release, filter),
+                onToggleExpanded: () => _toggleExpanded(release),
+                onDownload: widget.onDownload,
+              ),
+              const SizedBox(height: 12),
+            ]
+        else if (latest.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoUp = constraints.maxWidth >= 860 && latest.length > 1;
+              if (!twoUp) {
+                return Column(
+                  children: [
+                    for (final item in latest) ...[
+                      _ReleaseCard(
+                        key: ValueKey('release-${item.release.tag}'),
+                        title: item.title,
+                        release: item.release,
+                        preview: item.preview,
+                        filter: _filterFor(item.release),
+                        expanded: _expandedReleases.contains(item.release.tag),
+                        onFilterChanged: (filter) =>
+                            _changeAssetFilter(item.release, filter),
+                        onToggleExpanded: () => _toggleExpanded(item.release),
+                        onDownload: widget.onDownload,
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < latest.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 14),
+                    Expanded(
+                      child: _ReleaseCard(
+                        key: ValueKey('release-${latest[i].release.tag}'),
+                        title: latest[i].title,
+                        release: latest[i].release,
+                        preview: latest[i].preview,
+                        filter: _filterFor(latest[i].release),
+                        expanded: _expandedReleases.contains(
+                          latest[i].release.tag,
+                        ),
+                        onFilterChanged: (filter) =>
+                            _changeAssetFilter(latest[i].release, filter),
+                        onToggleExpanded: () =>
+                            _toggleExpanded(latest[i].release),
+                        onDownload: widget.onDownload,
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        if (!searching &&
+            (_showHistory || _history.length > latest.length)) ...[
+          const SizedBox(height: 4),
+          Text(
+            _showHistory
+                ? '正在浏览已加载的 ${_history.length} 个版本；展开状态和资产筛选会分别保留。'
+                : '已加载 ${_history.length} 个版本；可展开历史列表或在上方搜索版本。',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11, color: AppPalette.of(context).faint),
+          ),
+        ],
+        if (_loadError != null) ...[
+          const SizedBox(height: 10),
+          _Notice(_loadError!, icon: Icons.cloud_off_rounded),
+        ],
+        const SizedBox(height: 10),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            if (_showHistory || _history.length > latest.length)
+              TextButton.icon(
+                onPressed: () => setState(() => _showHistory = !_showHistory),
+                icon: Icon(
+                  _showHistory
+                      ? Icons.vertical_align_top_rounded
+                      : Icons.history_rounded,
+                  size: 17,
+                ),
+                label: Text(_showHistory ? '只看最新版本' : '浏览已加载历史版本'),
+              ),
+            if (_hasMore)
+              OutlinedButton.icon(
+                onPressed: _loadingMore || _refreshing
+                    ? null
+                    : () => _loadMore(),
+                icon: _loadingMore
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.history_rounded, size: 18),
+                label: Text(_loadingMore ? '正在加载…' : '加载更多历史版本'),
+              ),
+            if (_loadError != null)
+              TextButton.icon(
+                onPressed: _loadingMore || _refreshing
+                    ? null
+                    : () => _loadMore(refresh: _retryIsRefresh),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(_retryIsRefresh ? '重试刷新' : '重试加载'),
+              ),
+            TextButton.icon(
+              onPressed: _refreshing || _loadingMore
+                  ? null
+                  : () => _loadMore(refresh: true),
+              icon: _refreshing
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync_rounded, size: 17),
+              label: Text(_refreshing ? '正在刷新…' : '刷新版本列表'),
+            ),
+            TextButton(
+              onPressed: widget.onOpenReleases,
+              child: const Text('在 GitHub 查看全部版本'),
+            ),
+          ],
+        ),
+        if (_updatedAt != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '列表更新于 ${formatTime(_updatedAt!)}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: AppPalette.of(context).faint,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  void _clearVersionSearch() {
+    _versionSearch.clear();
+    setState(() => _includePrerelease = true);
+  }
+
+  Widget _buildHistoryToolbar(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      radius: 16,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.history_rounded, size: 18, color: palette.accent),
+              const SizedBox(width: 8),
+              Text(
+                '版本与历史 Release',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const Spacer(),
+              Flexible(
+                child: Text(
+                  '已载入 ${_history.length} 个',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: palette.faint),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('release-version-search'),
+                  controller: _versionSearch,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '搜索版本号或标题，如 v3.2',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                    suffixIcon: _versionSearch.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空版本搜索',
+                            onPressed: _clearVersionSearch,
+                            icon: const Icon(Icons.close_rounded, size: 17),
+                          ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 11,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: BorderSide(color: palette.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(11),
+                      borderSide: BorderSide(color: palette.accent),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                selected: _includePrerelease,
+                onSelected: (value) =>
+                    setState(() => _includePrerelease = value),
+                avatar: const Icon(Icons.science_outlined, size: 16),
+                label: const Text('包含预发布'),
+                tooltip: '关闭后只显示正式版本',
+                visualDensity: VisualDensity.standard,
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+              ),
+              Text(
+                '搜索或关闭预发布后，在下方已加载版本中显示结果。',
+                style: TextStyle(fontSize: 10.5, color: palette.faint),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReleaseEmptySearch extends StatelessWidget {
+  final VoidCallback onClear;
+
+  const _ReleaseEmptySearch({required this.onClear});
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final release = widget.release;
-    final assets = [...release.assets]
-      ..sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 18),
+      child: Column(
+        children: [
+          Icon(Icons.search_off_rounded, color: palette.faint),
+          const SizedBox(height: 8),
+          Text(
+            '已加载的版本中没有匹配项。可清空搜索，或加载更多历史版本。',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: palette.muted, fontSize: 12),
+          ),
+          TextButton(onPressed: onClear, child: const Text('清空版本筛选')),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReleaseCard extends StatelessWidget {
+  final String title;
+  final GitHubRelease release;
+  final bool preview;
+  final ReleaseAssetFilter filter;
+  final bool expanded;
+  final ValueChanged<ReleaseAssetFilter> onFilterChanged;
+  final VoidCallback onToggleExpanded;
+  final ValueChanged<GitHubReleaseAsset> onDownload;
+
+  const _ReleaseCard({
+    super.key,
+    required this.title,
+    required this.release,
+    required this.preview,
+    required this.filter,
+    required this.expanded,
+    required this.onFilterChanged,
+    required this.onToggleExpanded,
+    required this.onDownload,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final device = ReleaseDeviceProfile(
+      platform: _currentAssetPlatform(),
+      androidAbi: NativeBridge.androidAbi,
+    );
+    final allAssets = release.assets
+        .where((asset) => asset.name.isNotEmpty && asset.downloadUrl.isNotEmpty)
+        .toList();
+    final assets = filterAndRankReleaseAssets(
+      allAssets,
+      filter: filter,
+      device: device,
+    );
+    final hasFilter = filter.isActive;
+    final visible = expanded || hasFilter ? assets : assets.take(6).toList();
+    final hiddenByFilter = allAssets.length - assets.length;
     return AppCard(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
       child: Column(
@@ -1057,18 +1564,20 @@ class _ReleaseCardState extends State<_ReleaseCard> {
           Row(
             children: [
               Icon(
-                widget.preview
-                    ? Icons.science_outlined
-                    : Icons.verified_outlined,
+                preview ? Icons.science_outlined : Icons.verified_outlined,
                 size: 18,
-                color: widget.preview ? palette.warning : palette.accent,
+                color: preview ? palette.warning : palette.accent,
               ),
               const SizedBox(width: 8),
-              Text(
-                widget.title,
-                style: Theme.of(context).textTheme.titleMedium,
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Flexible(child: QuietTag(text: release.tag)),
             ],
           ),
@@ -1079,18 +1588,42 @@ class _ReleaseCardState extends State<_ReleaseCard> {
               style: TextStyle(fontSize: 11, color: palette.faint),
             ),
           ],
+          const SizedBox(height: 12),
+          _AssetFilterBar(
+            filter: filter,
+            resultCount: assets.length,
+            totalCount: allAssets.length,
+            onChanged: onFilterChanged,
+          ),
           const Divider(height: 22),
-          if (assets.isEmpty)
+          if (allAssets.isEmpty)
             Text('这个版本没有附带文件。', style: TextStyle(color: palette.muted))
+          else if (assets.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Text(
+                '没有符合条件的资产；清空筛选即可恢复全部 ${allAssets.length} 个文件。',
+                style: TextStyle(color: palette.muted, fontSize: 12),
+              ),
+            )
           else
-            for (final asset in expanded ? assets : assets.take(6))
+            for (final asset in visible)
               _AssetRow(
                 asset: asset,
-                onDownload: () => widget.onDownload(asset),
+                rating: rateReleaseAsset(asset, device),
+                onDownload: () => onDownload(asset),
               ),
-          if (assets.length > 6)
+          if (hiddenByFilter > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 8),
+              child: Text(
+                '另有 $hiddenByFilter 个资产被筛选条件隐藏，不会被删除。',
+                style: TextStyle(fontSize: 10.5, color: palette.faint),
+              ),
+            ),
+          if (assets.length > 6 && !hasFilter)
             TextButton.icon(
-              onPressed: () => setState(() => expanded = !expanded),
+              onPressed: onToggleExpanded,
               icon: Icon(
                 expanded
                     ? Icons.expand_less_rounded
@@ -1105,64 +1638,318 @@ class _ReleaseCardState extends State<_ReleaseCard> {
   }
 }
 
-/// 一个资产一行：左边名字与体积，右边一个明确的下载按钮。
-class _AssetRow extends StatelessWidget {
-  final GitHubReleaseAsset asset;
-  final VoidCallback onDownload;
+ReleaseAssetPlatform _currentAssetPlatform() {
+  if (kIsWeb) return ReleaseAssetPlatform.other;
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.android => ReleaseAssetPlatform.android,
+    TargetPlatform.windows => ReleaseAssetPlatform.windows,
+    TargetPlatform.linux => ReleaseAssetPlatform.linux,
+    TargetPlatform.macOS => ReleaseAssetPlatform.macos,
+    TargetPlatform.iOS || TargetPlatform.fuchsia => ReleaseAssetPlatform.other,
+  };
+}
 
-  const _AssetRow({required this.asset, required this.onDownload});
+class _AssetFilterBar extends StatefulWidget {
+  final ReleaseAssetFilter filter;
+  final int resultCount;
+  final int totalCount;
+  final ValueChanged<ReleaseAssetFilter> onChanged;
+
+  const _AssetFilterBar({
+    required this.filter,
+    required this.resultCount,
+    required this.totalCount,
+    required this.onChanged,
+  });
+
+  @override
+  State<_AssetFilterBar> createState() => _AssetFilterBarState();
+}
+
+class _AssetFilterBarState extends State<_AssetFilterBar> {
+  late final TextEditingController _nameSearch = TextEditingController(
+    text: widget.filter.query,
+  );
+
+  @override
+  void didUpdateWidget(covariant _AssetFilterBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // “清空筛选”或偏好同步会从父层改写 query，必须同步到输入框。
+    if (_nameSearch.text != widget.filter.query) {
+      _nameSearch.value = TextEditingValue(
+        text: widget.filter.query,
+        selection: TextSelection.collapsed(offset: widget.filter.query.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameSearch.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final filter = widget.filter;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const ValueKey('release-asset-name-filter'),
+          controller: _nameSearch,
+          onChanged: (value) => widget.onChanged(filter.copyWith(query: value)),
+          style: const TextStyle(fontSize: 12),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '按资产名称筛选，如 arm64、setup、sha256',
+            prefixIcon: const Icon(Icons.filter_alt_outlined, size: 18),
+            suffixIcon: filter.query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: '清空资产名称',
+                    onPressed: () =>
+                        widget.onChanged(filter.copyWith(query: '')),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                  ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 10,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: palette.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: palette.accent),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _FilterDropdown<ReleaseAssetPlatform>(
+              value: filter.platform,
+              values: ReleaseAssetPlatform.values,
+              label: (value) => value.label,
+              onChanged: (value) {
+                if (value != null) {
+                  widget.onChanged(filter.copyWith(platform: value));
+                }
+              },
+            ),
+            _FilterDropdown<ReleaseAssetKind>(
+              value: filter.kind,
+              values: ReleaseAssetKind.values,
+              label: (value) => value.label,
+              onChanged: (value) {
+                if (value != null) {
+                  widget.onChanged(filter.copyWith(kind: value));
+                }
+              },
+            ),
+            Text(
+              '${widget.resultCount} / ${widget.totalCount} 个文件',
+              style: TextStyle(fontSize: 10.5, color: palette.faint),
+            ),
+            if (filter.isActive)
+              TextButton(
+                onPressed: () => widget.onChanged(const ReleaseAssetFilter()),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 36),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                child: const Text('清空筛选', style: TextStyle(fontSize: 11.5)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _FilterDropdown<T> extends StatelessWidget {
+  final T value;
+  final List<T> values;
+  final String Function(T value) label;
+  final ValueChanged<T?> onChanged;
+
+  const _FilterDropdown({
+    required this.value,
+    required this.values,
+    required this.label,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return Semantics(
+      button: true,
+      label: '筛选条件：${label(value)}',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          decoration: BoxDecoration(
+            color: palette.surfaceAlt.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: palette.border),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<T>(
+              value: value,
+              isDense: true,
+              borderRadius: BorderRadius.circular(12),
+              style: TextStyle(fontSize: 11.5, color: palette.ink),
+              items: [
+                for (final item in values)
+                  DropdownMenuItem<T>(value: item, child: Text(label(item))),
+              ],
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 一个资产一行：左边名字与体积，右边一个明确的下载按钮。
+class _AssetRow extends StatelessWidget {
+  final GitHubReleaseAsset asset;
+  final ReleaseAssetRating rating;
+  final VoidCallback onDownload;
+
+  const _AssetRow({
+    required this.asset,
+    required this.rating,
+    required this.onDownload,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final kind = classifyReleaseAssetKind(asset.name);
+    final isChecksum = kind == ReleaseAssetKind.checksum;
+    final architectureNote = rating.reasons
+        .where(
+          (reason) =>
+              reason == '匹配当前 ABI' || reason == '通用 ABI' || reason == '其他 ABI',
+        )
+        .join(' · ');
     // 下载中也能点：控制器会把第二个任务排进队列，这是能力，不是冲突。
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Pressable(
         onTap: onDownload,
+        semanticLabel: '下载 ${asset.name}',
         borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-          child: Row(
-            children: [
-              Icon(Icons.file_present_rounded, size: 18, color: palette.muted),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      asset.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+        child: Container(
+          decoration: BoxDecoration(
+            color: rating.recommended
+                ? palette.accentWash.withValues(alpha: 0.55)
+                : null,
+            borderRadius: BorderRadius.circular(12),
+            border: rating.recommended
+                ? Border.all(color: palette.accent.withValues(alpha: 0.22))
+                : null,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  isChecksum
+                      ? Icons.verified_user_outlined
+                      : Icons.file_present_rounded,
+                  size: 18,
+                  color: rating.recommended ? palette.accent : palette.muted,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        asset.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '${humanBytes(asset.size)} · ${formatCompact(asset.downloadCount)} 次下载',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: palette.faint,
+                            ),
+                          ),
+                          if (kind == ReleaseAssetKind.installer ||
+                              kind == ReleaseAssetKind.portable ||
+                              kind == ReleaseAssetKind.package ||
+                              kind == ReleaseAssetKind.executable)
+                            QuietTag(
+                              text: switch (kind) {
+                                ReleaseAssetKind.installer => '安装版',
+                                ReleaseAssetKind.portable => '便携/单文件',
+                                ReleaseAssetKind.package => '软件包',
+                                ReleaseAssetKind.executable => '可执行文件',
+                                _ => '',
+                              },
+                            ),
+                          if (architectureNote.isNotEmpty)
+                            QuietTag(
+                              text: architectureNote,
+                              color: architectureNote == '其他 ABI'
+                                  ? palette.warning
+                                  : null,
+                            ),
+                          if (asset.sha256 != null)
+                            QuietTag(
+                              text: '官方 SHA-256',
+                              color: palette.positive,
+                            )
+                          else if (isChecksum)
+                            const QuietTag(text: '摘要/辅助文件'),
+                          if (rating.recommended)
+                            QuietTag(text: '推荐匹配', color: palette.accent),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ExcludeSemantics(
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: palette.accentWash,
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${humanBytes(asset.size)} · ${formatCompact(asset.downloadCount)} 次下载',
-                      style: TextStyle(fontSize: 10.5, color: palette.faint),
+                    child: Icon(
+                      Icons.download_rounded,
+                      size: 17,
+                      color: palette.accent,
                     ),
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: palette.accentWash,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.download_rounded,
-                  size: 17,
-                  color: palette.accent,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

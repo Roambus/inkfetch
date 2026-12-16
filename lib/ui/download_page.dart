@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/download_error.dart';
 import '../core/format.dart';
 import '../core/models.dart';
+import '../core/platform.dart';
 import '../state/app_controller.dart';
 import 'history_page.dart';
 import 'theme.dart';
 import 'widgets.dart';
+import 'dialogs.dart';
 
 /// 传输页：所有「正在发生」和「发生过」的下载都在这里。
 ///
@@ -41,6 +45,14 @@ class TransfersPage extends StatelessWidget {
                         : StatusChip(phase: snapshot.phase),
                   ),
                   const SizedBox(height: 20),
+                  if (c.tasks.isNotEmpty) ...[
+                    _buildTaskSwitcher(context),
+                    const SizedBox(height: 12),
+                  ],
+                  if (c.pendingNetworkConfirmation != null) ...[
+                    _buildNetworkGate(context),
+                    const SizedBox(height: 12),
+                  ],
                   if (snapshot == null)
                     _buildEmpty(context)
                   else ...[
@@ -49,13 +61,13 @@ class TransfersPage extends StatelessWidget {
                       const SizedBox(height: 12),
                       _buildCopy(context),
                     ],
+                    if (snapshot.notice != null) ...[
+                      const SizedBox(height: 12),
+                      _buildNotice(context, snapshot.notice!),
+                    ],
                     if (snapshot.error != null) ...[
                       const SizedBox(height: 12),
-                      _buildNotice(
-                        context,
-                        snapshot.error!,
-                        severe: snapshot.phase == DownloadPhase.failed,
-                      ),
+                      _buildTaskError(context, snapshot),
                     ],
                     const SizedBox(height: 12),
                     _buildSites(context, snapshot),
@@ -63,6 +75,10 @@ class TransfersPage extends StatelessWidget {
                   if (c.queuedUrls.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     _buildQueue(context),
+                  ],
+                  if (c.recoveryTasks.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    _buildRecoveryTasks(context),
                   ],
                   if (c.incompleteTasks.isNotEmpty) ...[
                     const SizedBox(height: 12),
@@ -76,6 +92,85 @@ class TransfersPage extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildTaskSwitcher(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '任务 ${c.tasks.length} · 同时最多 '
+                  '${c.settings.maxConcurrentTasks.clamp(1, 3)} 个 · '
+                  '连接预算 ${c.connectionBudget}',
+                  style: TextStyle(fontSize: 11.5, color: palette.muted),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: c.activeTasks.isEmpty
+                    ? null
+                    : (c.allPaused ? c.resumeAllTasks : c.pauseAllTasks),
+                icon: Icon(
+                  c.allPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  size: 15,
+                ),
+                label: Text(c.allPaused ? '全部继续' : '全部暂停'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final task in c.tasks) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      key: ValueKey('task-${task.taskId}'),
+                      selected: task.taskId == c.selectedTaskId,
+                      onSelected: (_) => c.selectTask(task.taskId),
+                      avatar: Icon(
+                        task.job != null
+                            ? Icons.downloading_rounded
+                            : task.queued
+                            ? Icons.schedule_rounded
+                            : task.snapshot?.phase == DownloadPhase.completed
+                            ? Icons.check_circle_outline_rounded
+                            : Icons.description_outlined,
+                        size: 15,
+                      ),
+                      label: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 210),
+                        child: Text(
+                          task.snapshot?.filename ?? task.inputUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNetworkGate(BuildContext context) {
+    final task = c.pendingNetworkConfirmationTask!;
+    return _buildNotice(
+      context,
+      task.networkMessage ?? '当前为计费网络，需要确认后才能开始。',
+      severe: false,
     );
   }
 
@@ -239,7 +334,7 @@ class TransfersPage extends StatelessWidget {
                           : CrossAxisAlignment.end,
                       children: [
                         Text(
-                          humanSpeed(snapshot.speedBps),
+                          transferSpeedText(snapshot),
                           style: dataStyle(
                             size: 21,
                             weight: FontWeight.w600,
@@ -250,6 +345,8 @@ class TransfersPage extends StatelessWidget {
                         Text(
                           snapshot.phase == DownloadPhase.paused
                               ? '已暂停'
+                              : snapshot.phase == DownloadPhase.verifying
+                              ? '校验读取速度'
                               : '实时速度',
                           style: TextStyle(
                             fontSize: 10.5,
@@ -311,8 +408,10 @@ class TransfersPage extends StatelessWidget {
                       color: palette.site(i),
                       label: snapshot.sites[i].name,
                     ),
-                  LegendDot(color: palette.danger, label: '重试中'),
-                  LegendDot(color: palette.surfaceAlt, label: '待下载'),
+                  if (!done) ...[
+                    LegendDot(color: palette.danger, label: '重试中'),
+                    LegendDot(color: palette.surfaceAlt, label: '待下载'),
+                  ],
                 ],
               ),
               if (snapshot.poolReady > 0 || snapshot.poolStandby > 0) ...[
@@ -324,8 +423,30 @@ class TransfersPage extends StatelessWidget {
                 _degradedNotice(context),
               ],
             ],
-          ] else
-            Meter(value: null, height: 46),
+          ] else ...[
+            Meter(
+              value:
+                  snapshot.verifyTotalBytes != null &&
+                      snapshot.verifyTotalBytes! > 0 &&
+                      snapshot.verifiedBytes != null
+                  ? (snapshot.verifiedBytes! / snapshot.verifyTotalBytes!)
+                        .clamp(0.0, 1.0)
+                  : null,
+              height: 46,
+            ),
+            if (snapshot.verifyTotalBytes != null &&
+                snapshot.verifiedBytes != null) ...[
+              const SizedBox(height: 9),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '${humanBytes(snapshot.verifiedBytes!)} / '
+                  '${humanBytes(snapshot.verifyTotalBytes!)}',
+                  style: dataStyle(size: 10.5, color: palette.faint),
+                ),
+              ),
+            ],
+          ],
           const SizedBox(height: 11),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -345,7 +466,12 @@ class TransfersPage extends StatelessWidget {
                 preparing
                     ? '准备阶段不会写入文件'
                     : verifying
-                    ? '正在校验 SHA-256…'
+                    ? snapshot.verifiedBytes != null &&
+                              snapshot.verifyTotalBytes != null &&
+                              snapshot.verifyTotalBytes! > 0
+                          ? '正在校验 SHA-256 · '
+                                '${((snapshot.verifiedBytes! / snapshot.verifyTotalBytes!) * 100).clamp(0, 100).toStringAsFixed(0)}%'
+                          : '正在校验 SHA-256…'
                     : '${snapshot.chunkMap.length} 分片 · ${snapshot.sites.length} 个源',
                 style: TextStyle(
                   fontSize: 11,
@@ -366,9 +492,13 @@ class TransfersPage extends StatelessWidget {
                 valueSize: 16,
               ),
               Reading(
-                label: '剩余时间',
+                label: snapshot.phase == DownloadPhase.verifying
+                    ? '校验剩余'
+                    : '剩余时间',
                 value: snapshot.phase == DownloadPhase.downloading
                     ? humanDuration(snapshot.etaSecs)
+                    : snapshot.phase == DownloadPhase.verifying
+                    ? humanDuration(snapshot.verifyEtaSecs)
                     : '—',
                 valueSize: 16,
               ),
@@ -396,6 +526,159 @@ class TransfersPage extends StatelessWidget {
     );
   }
 
+  Widget _buildTaskError(BuildContext context, DownloadSnapshot snapshot) {
+    final task = c.selectedTask;
+    final phase = snapshot.phase;
+    final classified = classifyDownloadError(
+      snapshot.error!,
+      stage:
+          task?.lastErrorStage ??
+          switch (phase) {
+            DownloadPhase.preparing => 'probe',
+            DownloadPhase.verifying => 'hash',
+            DownloadPhase.downloading || DownloadPhase.paused => 'network',
+            _ => null,
+          },
+      shaMismatch: task?.result?.shaMismatch ?? false,
+    ).withMetrics(task?.result?.metrics ?? _historyEntryForTask(task)?.metrics);
+    final actions = classified.actions
+        .where((action) => _errorActionAvailable(action, task))
+        .toList();
+    final isolated =
+        task?.result?.isolatedPath ?? _historyEntryForTask(task)?.isolatedPath;
+    if (isolated != null) {
+      actions.add(DownloadErrorAction.openFolder);
+    }
+    return ErrorRecoveryNotice(
+      message: '${classified.title}\n${classified.description}',
+      metadata: [
+        '发生阶段：${classified.stage.label}',
+        '影响：${classified.userImpact}',
+      ],
+      details: classified.diagnosticText,
+      severe: phase == DownloadPhase.failed,
+      actions: [
+        for (final action in actions)
+          TextButton(
+            onPressed: () => _runErrorAction(
+              action,
+              task,
+              classified,
+              isolatedPath: isolated,
+            ),
+            child: Text(
+              isolated != null && action == DownloadErrorAction.openFolder
+                  ? '显示隔离文件'
+                  : action.label,
+            ),
+          ),
+      ],
+    );
+  }
+
+  HistoryEntry? _historyEntryForTask(DownloadTaskSession? task) {
+    if (task == null) return null;
+    for (final entry in c.history.reversed) {
+      if (entry.taskId == task.taskId) return entry;
+    }
+    return null;
+  }
+
+  bool _errorActionAvailable(
+    DownloadErrorAction action,
+    DownloadTaskSession? task,
+  ) {
+    switch (action) {
+      case DownloadErrorAction.retry:
+      case DownloadErrorAction.switchSource:
+      case DownloadErrorAction.checkNetwork:
+        return task != null && !task.isRunning && !task.probing;
+      case DownloadErrorAction.chooseDirectory:
+      case DownloadErrorAction.reauthorize:
+        return true;
+      case DownloadErrorAction.retrySave:
+        final entry = _historyEntryForTask(task);
+        return entry?.copyPending == true;
+      case DownloadErrorAction.openFile:
+        final entry = _historyEntryForTask(task);
+        return entry != null &&
+            (entry.savedUri?.isNotEmpty == true || entry.destPath.isNotEmpty);
+      case DownloadErrorAction.openFolder:
+        return _historyEntryForTask(task) != null ||
+            task?.destPath.isNotEmpty == true;
+      case DownloadErrorAction.browser:
+        final url = task?.parsed?.normalized ?? task?.inputUrl ?? '';
+        final uri = Uri.tryParse(url);
+        return uri != null &&
+            (uri.scheme == 'https' || uri.scheme == 'http') &&
+            uri.host.isNotEmpty;
+      case DownloadErrorAction.copyDiagnostics:
+        return true;
+      case DownloadErrorAction.dismiss:
+        return false;
+    }
+  }
+
+  Future<void> _runErrorAction(
+    DownloadErrorAction action,
+    DownloadTaskSession? task,
+    DownloadError classified, {
+    String? isolatedPath,
+  }) async {
+    final entry = _historyEntryForTask(task);
+    switch (action) {
+      case DownloadErrorAction.retry:
+        if (task != null) await c.retryTask(task.taskId);
+      case DownloadErrorAction.switchSource:
+        if (task != null) {
+          await c.probe(
+            force: true,
+            silent: true,
+            includeIpFallback: true,
+            taskId: task.taskId,
+          );
+          await c.retryTask(task.taskId);
+        }
+      case DownloadErrorAction.checkNetwork:
+        if (task != null) await c.resumeTask(task.taskId);
+      case DownloadErrorAction.chooseDirectory:
+      case DownloadErrorAction.reauthorize:
+        if (entry?.copyPending == true) {
+          await c.retryHistorySave(entry!, chooseDirectory: true);
+        } else {
+          await c.pickDownloadDirectory();
+        }
+      case DownloadErrorAction.retrySave:
+        if (entry != null) await c.retryHistorySave(entry);
+      case DownloadErrorAction.openFile:
+        if (isolatedPath != null) {
+          await c.openIsolatedFile(isolatedPath);
+        } else if (entry != null) {
+          await c.openHistoryFile(entry);
+        } else {
+          await c.openCurrentFile();
+        }
+      case DownloadErrorAction.openFolder:
+        if (isolatedPath != null) {
+          await c.revealIsolatedFile(isolatedPath);
+        } else if (entry != null) {
+          await c.openHistoryFolder(entry);
+        } else {
+          await c.openCurrentFolder();
+        }
+      case DownloadErrorAction.browser:
+        final url = task?.parsed?.normalized ?? task?.inputUrl;
+        if (url != null && !await NativeBridge.openUrl(url)) {
+          c.notify('无法打开浏览器，可复制链接后手动打开');
+        }
+      case DownloadErrorAction.copyDiagnostics:
+        await Clipboard.setData(ClipboardData(text: classified.diagnosticText));
+        c.notify('已复制脱敏诊断信息');
+      case DownloadErrorAction.dismiss:
+        break;
+    }
+  }
+
   Widget _actions(
     BuildContext context,
     DownloadSnapshot snapshot,
@@ -404,11 +687,30 @@ class TransfersPage extends StatelessWidget {
     bool failed,
   ) {
     final palette = AppPalette.of(context);
+    final task = c.selectedTask;
+    if (task == null) return const SizedBox.shrink();
     return Wrap(
       spacing: 9,
       runSpacing: 9,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (task.awaitingNetworkConfirmation) ...[
+          FilledButton.icon(
+            onPressed: () => c.confirmMeteredDownload(task.taskId),
+            icon: const Icon(Icons.network_cell_rounded, size: 16),
+            label: const Text('允许本次下载'),
+          ),
+          OutlinedButton(
+            onPressed: () => c.cancelPendingStart(task.taskId),
+            child: const Text('取消开始'),
+          ),
+        ],
+        if (task.waitingForNetwork)
+          OutlinedButton.icon(
+            onPressed: () => c.resumeTask(task.taskId),
+            icon: const Icon(Icons.refresh_rounded, size: 15),
+            label: const Text('重新检查网络'),
+          ),
         if (snapshot.phase == DownloadPhase.preparing)
           OutlinedButton.icon(
             onPressed: c.cancelDownload,
@@ -430,10 +732,16 @@ class TransfersPage extends StatelessWidget {
           // 暂停的任务也要能删：暂停只是把传输停住，任务还占着位置。
           // 不给这个入口的话，用户只能先取消、再删，多绕一步。
           TextButton(
-            onPressed: c.deleteCurrentPartial,
+            onPressed: () => _confirmDeletePartial(context, snapshot),
             child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
           ),
         ],
+        if (running && snapshot.phase == DownloadPhase.verifying)
+          OutlinedButton.icon(
+            onPressed: c.cancelVerification,
+            icon: const Icon(Icons.stop_circle_outlined, size: 15),
+            label: const Text('跳过校验并保留文件'),
+          ),
         if (running && snapshot.phase != DownloadPhase.preparing)
           OutlinedButton.icon(
             onPressed: c.cancelDownload,
@@ -454,24 +762,35 @@ class TransfersPage extends StatelessWidget {
           TextButton(onPressed: c.clearTask, child: const Text('新的下载')),
         ],
         if (!running && failed) ...[
-          FilledButton(onPressed: c.startDownload, child: const Text('重新下载')),
+          FilledButton(
+            onPressed: task.probing ? null : () => c.retryTask(task.taskId),
+            child: Text(task.probing ? '正在换源探测…' : '重新下载'),
+          ),
           OutlinedButton(onPressed: c.clearTask, child: const Text('新的下载')),
           TextButton(
-            onPressed: c.deleteCurrentPartial,
+            onPressed: () => _confirmDeletePartial(context, snapshot),
             child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
           ),
         ],
         if (!running && snapshot.phase == DownloadPhase.cancelled) ...[
-          FilledButton(onPressed: c.startDownload, child: const Text('继续下载')),
+          FilledButton(
+            onPressed: () => c.resumeTask(task.taskId),
+            child: const Text('继续下载'),
+          ),
           OutlinedButton(onPressed: c.clearTask, child: const Text('新的下载')),
           TextButton(
-            onPressed: c.deleteCurrentPartial,
+            onPressed: () => _confirmDeletePartial(context, snapshot),
             child: Text('删除未完成文件', style: TextStyle(color: palette.muted)),
           ),
         ],
       ],
     );
   }
+
+  Future<void> _confirmDeletePartial(
+    BuildContext context,
+    DownloadSnapshot snapshot,
+  ) => confirmDeletePartialTask(context, c, snapshot);
 
   Widget _buildCopy(BuildContext context) {
     final palette = AppPalette.of(context);
@@ -542,8 +861,7 @@ class TransfersPage extends StatelessWidget {
   /// 来源分配：默认收起。想知道「谁在供给这个文件」的人点开看。
   Widget _buildSites(BuildContext context, DownloadSnapshot snapshot) {
     final palette = AppPalette.of(context);
-    final promoted =
-        snapshot.sites.where((s) => s.promoted).length;
+    final promoted = snapshot.sites.where((s) => s.promoted).length;
     return AppCard(
       padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
       child: Collapsible(
@@ -605,11 +923,7 @@ class TransfersPage extends StatelessWidget {
         Expanded(
           child: Text(
             '整体网络变慢，已启用备用源顶替',
-            style: TextStyle(
-              fontSize: 11,
-              color: palette.warning,
-              height: 1.5,
-            ),
+            style: TextStyle(fontSize: 11, color: palette.warning, height: 1.5),
           ),
         ),
       ],
@@ -661,7 +975,7 @@ class TransfersPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          for (var i = 0; i < c.queuedUrls.length; i++) ...[
+          for (var i = 0; i < c.queueTasks.length; i++) ...[
             if (i > 0) Divider(height: 1, color: palette.border),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -681,16 +995,26 @@ class TransfersPage extends StatelessWidget {
                   ),
                   Expanded(
                     child: Text(
-                      c.queuedUrls[i],
+                      c.queueTasks[i].snapshot?.filename ??
+                          c.queueTasks[i].inputUrl,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontFamily: kMono,
-                        fontFamilyFallback: kMonoFallback,
-                        fontSize: 11,
-                        color: palette.muted,
-                      ),
+                      style: TextStyle(fontSize: 11.5, color: palette.muted),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: '上移',
+                    onPressed: i == 0
+                        ? null
+                        : () => c.moveTaskUp(c.queueTasks[i].taskId),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 14),
+                  ),
+                  IconButton(
+                    tooltip: '下移',
+                    onPressed: i == c.queueTasks.length - 1
+                        ? null
+                        : () => c.moveTaskDown(c.queueTasks[i].taskId),
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 14),
                   ),
                   IconButton(
                     tooltip: '移出队列',
@@ -704,6 +1028,114 @@ class TransfersPage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Widget _buildRecoveryTasks(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(
+            title: '未完成任务恢复中心',
+            subtitle: '手动继续，不会重复建任务；失败、暂停和上次中断均保留原 taskId',
+          ),
+          const SizedBox(height: 8),
+          for (final task in c.recoveryTasks) ...[
+            Divider(height: 1, color: palette.border),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          task.snapshot?.filename ?? task.inputUrl,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => c.selectTask(task.taskId),
+                        child: const Text('查看'),
+                      ),
+                      FilledButton.tonal(
+                        onPressed: () => c.resumeTask(task.taskId),
+                        child: const Text('手动继续'),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            _confirmDeleteTaskSession(context, task),
+                        child: const Text('删除'),
+                      ),
+                    ],
+                  ),
+                  if (c.recoveryReasonFor(task) case final reason?) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      reason,
+                      style: TextStyle(fontSize: 11, color: palette.warning),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteTaskSession(
+    BuildContext context,
+    DownloadTaskSession task,
+  ) async {
+    final snap = task.snapshot;
+    final confirmed = await confirmDeleteDownload(
+      context,
+      filename: snap?.filename ?? task.inputUrl,
+      bytes: snap?.downloaded ?? 0,
+      total: snap?.total ?? 0,
+      completed: snap?.phase == DownloadPhase.completed,
+      path: task.destPath,
+      androidSaf: !c.supportsRecycleBin && c.isAndroid,
+      recycleBinAvailable: c.supportsRecycleBin,
+    );
+    if (!confirmed) return;
+    final result = await c.deleteTaskFiles(task.taskId);
+    if (context.mounted && !result.success) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.message)));
+    }
+  }
+
+  Future<void> _confirmDeleteIncomplete(
+    BuildContext context,
+    IncompleteTask task,
+  ) async {
+    final confirmed = await confirmDeleteDownload(
+      context,
+      filename: task.filename,
+      bytes: task.downloaded,
+      total: task.total,
+      completed: false,
+      path: task.destPath,
+      androidSaf: !c.supportsRecycleBin && c.isAndroid,
+      recycleBinAvailable: c.supportsRecycleBin,
+    );
+    if (!confirmed) return;
+    final result = await c.deleteIncomplete(task);
+    if (context.mounted && !result.success) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.message)));
+    }
   }
 
   Widget _buildIncomplete(BuildContext context) {
@@ -767,7 +1199,8 @@ class TransfersPage extends StatelessWidget {
                         child: const Text('继续'),
                       ),
                       TextButton(
-                        onPressed: () => c.deleteIncomplete(task),
+                        onPressed: () =>
+                            _confirmDeleteIncomplete(context, task),
                         child: const Text('删除'),
                       ),
                     ],
@@ -781,5 +1214,31 @@ class TransfersPage extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// 任务卡和外壳快捷键共用的未完成删除确认流程。
+Future<void> confirmDeletePartialTask(
+  BuildContext context,
+  AppController c,
+  DownloadSnapshot snapshot,
+) async {
+  final confirmed = await confirmDeleteDownload(
+    context,
+    filename: snapshot.filename,
+    bytes: snapshot.downloaded,
+    total: snapshot.total,
+    completed: false,
+    path: snapshot.destPath,
+    androidSaf: !c.supportsRecycleBin && c.isAndroid,
+    recycleBinAvailable: c.supportsRecycleBin,
+  );
+  if (!confirmed) return;
+  final task = c.selectedTask;
+  if (task == null) return;
+  final result = await c.deleteTaskFiles(task.taskId);
+  if (context.mounted && !result.success) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(result.message)));
   }
 }

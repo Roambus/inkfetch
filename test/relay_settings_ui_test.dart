@@ -66,6 +66,8 @@ void main() {
       'https://relay.example.com/',
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
@@ -81,6 +83,8 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'relay.example.com');
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
@@ -94,6 +98,8 @@ void main() {
     final controller = AppController();
     await pumpSettings(tester, controller);
 
+    await tester.ensureVisible(find.text('测试连接'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('测试连接'));
     await tester.pumpAndSettle();
 

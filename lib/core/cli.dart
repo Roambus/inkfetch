@@ -1,7 +1,9 @@
 /// InkFetch 命令行模式：参数解析 + 运行逻辑。
 ///
 /// 入口在 `lib/main.dart`：桌面端只要启动参数非空就先走这里，跑完直接
-/// `exit(code)`，既不创建窗口也不启动 Flutter 引擎。
+/// `exit(code)`，不创建窗口、也不构建任何界面树。Flutter 引擎本身仍会被
+/// 桌面嵌入层初始化（`--version` 实测 ~20ms、峰值内存 120MB 左右），
+/// 这部分开销要真正省掉得另出一个 `dart compile exe` 的纯命令行产物。
 ///
 /// 设计上刻意做成「自带 IO 的纯逻辑」：所有输出都经过 [CliIo]，因此
 /// `--help` / `--version` / `--list-mirrors` 以及参数错误路径都能在
@@ -30,7 +32,7 @@ import 'site_parser.dart';
 /// 这里手写版本而不是读 `PackageInfo`：那条路要 MethodChannel，而 CLI
 /// 分支在引擎启动之前就退出了，拿不到。改版本时与 `pubspec.yaml` 同步。
 const String kCliAppName = 'InkFetch';
-const String kCliAppVersion = '3.3.1';
+const String kCliAppVersion = '3.3.2';
 
 /// CLI 用的最大连接数，与 `AppSettings.maxConnections` 的默认值保持一致。
 ///
@@ -395,11 +397,34 @@ class CliIo {
     this.hfOrigin,
   });
 
-  factory CliIo.system() => CliIo(
-    writeOut: (text) => stdout.write(text),
-    writeErr: (text) => stderr.write(text),
-    cwd: Directory.current.path,
-  );
+  factory CliIo.system() {
+    // 管道随时可能被对面关掉（`... | head`、PowerShell 的
+    // `$v = & InkFetch.exe ...` 提前结束读取）。Dart 的 stdout 是同步写，
+    // 断管会抛 FileSystemException，未捕获时整场下载已经完成却打印一段
+    // 堆栈并以非零码退出——脚本会以为下载失败。这里一次性吞掉写失败，
+    // 后面所有输出都变成空操作。
+    var outBroken = false;
+    var errBroken = false;
+    return CliIo(
+      writeOut: (text) {
+        if (outBroken) return;
+        try {
+          stdout.write(text);
+        } catch (_) {
+          outBroken = true;
+        }
+      },
+      writeErr: (text) {
+        if (errBroken) return;
+        try {
+          stderr.write(text);
+        } catch (_) {
+          errBroken = true;
+        }
+      },
+      cwd: Directory.current.path,
+    );
+  }
 
   /// 把注入的站点起点包装成 [RemoteChoiceOptions]；没注入就用默认值。
   ///
@@ -565,7 +590,7 @@ Future<int> _runProbe(CliArgs args, CliIo io) async {
       io,
       json: args.json,
       code: CliExit.downloadFailed,
-      message: '镜像探测失败：$error',
+      message: _probeFailureText(error),
       extra: {'url': parsed.normalized},
     );
   }
@@ -999,7 +1024,7 @@ Future<int> _runDownload(CliArgs args, CliIo io) async {
       io,
       json: args.json,
       code: CliExit.downloadFailed,
-      message: '镜像探测失败：$error',
+      message: _probeFailureText(error),
       extra: {'url': parsed.normalized},
     );
   }
@@ -1159,6 +1184,17 @@ Future<int> _runDownload(CliArgs args, CliIo io) async {
   io.writeOut(builder.toString());
   return CliExit.ok;
 }
+
+/// 探测失败时给脚本看的那句话。
+///
+/// [ProbeFailure] 是「文件不存在」「没有权限」这类已经说清楚的结论；
+/// [StateError] 只会从一个地方抛出来——链接根本没有可下载文件（仓库主页、
+/// 目录页），`toString()` 会多带一个没用的 `Bad state: ` 前缀。
+String _probeFailureText(Object error) => switch (error) {
+  ProbeFailure(:final message) => message,
+  StateError(:final message) => '$message：请在仓库页里选择具体文件，或用 --list 查看可下载项',
+  _ => '镜像探测失败：$error',
+};
 
 int _emitJsonFail(
   CliIo io, {

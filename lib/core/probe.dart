@@ -10,6 +10,63 @@ import 'mirrors.dart';
 import 'models.dart';
 import 'scheduler.dart';
 
+/// 一次探测会话的取消信号。
+///
+/// 与“忽略返回值”不同，cancel 会触发注册的资源关闭回调，使正在等待的
+/// HTTP 请求尽快结束。每个下载任务应持有独立实例，不能多个任务共享。
+class ProbeCancelToken {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void throwIfCancelled() {
+    if (_cancelled) throw const ProbeCancelled();
+  }
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _listeners.add(listener);
+  }
+
+  void removeListener(void Function() listener) => _listeners.remove(listener);
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final listener in List<void Function()>.of(_listeners)) {
+      try {
+        listener();
+      } catch (_) {
+        // 取消路径不能因为某个客户端已经关闭而中断其他清理。
+      }
+    }
+    _listeners.clear();
+  }
+}
+
+class ProbeCancelled implements Exception {
+  const ProbeCancelled();
+}
+
+/// 探测给出的「确定性结论」：所有源都对同一个请求给了明确的 NO。
+///
+/// 文件不存在（404）、私有仓库（403）这类失败和「网络太慢」不是一回事：
+/// 前者再怎么重试、再怎么换镜像都不会成功，继续走两轮长超时只是让用户
+/// 干等十几秒，最后还只得到一句「没有可用下载源」。把结论直接抛上来，
+/// 让界面/命令行说清楚到底哪里错了。
+class ProbeFailure implements Exception {
+  final String message;
+
+  const ProbeFailure(this.message);
+
+  @override
+  String toString() => message;
+}
+
 class ProbeOptions {
   final int probeBytes;
   final int concurrency;
@@ -40,6 +97,28 @@ class ProbeOptions {
 /// 时会用长超时重试一次，见 [probeSources]。
 const Duration _firstProbeTimeout = Duration(seconds: 4);
 
+/// 只能单流下载的链接（仓库 ZIP、HF 仓库目录）的探测参数。
+///
+/// 这类链接不像分片源那样要靠 512KB 样本估带宽——它们的可用性判据只有
+/// 一条「能吐出文件字节」。而 codeload 和多数镜像在慢速网络下连
+/// 几十 KB 都要好几秒，用 4 秒超时去卡 512KB，等于把 20~50KB/s 的
+/// 可用镜像全判死（实测 3 次仓库 ZIP 下载里挂 1 次）。
+///
+/// 样本降到 64KB、超时放到 12 秒，代价只是一次很轻的请求，换来的是
+/// 「慢但能下」的链接不会再被误杀——反正后面是单流慢慢跑。
+const int _singleStreamProbeBytes = 64 * 1024;
+const Duration _singleStreamProbeTimeout = Duration(seconds: 12);
+
+/// 每一段探测的整段预算。
+///
+/// 单个源的超时只约束它自己；但 DNS 卡住、TLS 握手挂死这类问题的耗时
+/// 不受 [ProbeOptions.timeout] 约束（实测同一链接 14 次探测里出现过
+/// 一次 131 秒）。给每一段一个硬预算，到点就带着已经测出来的结果开工，
+/// 剩下的名额留给下载过程中的候选池补测——用户不用为它们等着。
+const Duration _firstBatchBudget = Duration(seconds: 9);
+const Duration _retryBatchBudget = Duration(seconds: 9);
+const Duration _extraBatchBudget = Duration(seconds: 7);
+
 /// 探测总流量占文件大小的上限比例。
 const double _probeAllowanceRatio = 0.05;
 
@@ -61,9 +140,10 @@ int _probeSourceBudget({
 }) {
   final allowance = totalSize == null || totalSize <= 0
       ? _minProbeAllowanceBytes
-      : (totalSize * _probeAllowanceRatio)
-            .round()
-            .clamp(_minProbeAllowanceBytes, _maxProbeAllowanceBytes);
+      : (totalSize * _probeAllowanceRatio).round().clamp(
+          _minProbeAllowanceBytes,
+          _maxProbeAllowanceBytes,
+        );
   final byBytes = (allowance ~/ math.max(1, probeBytes)).floor();
   return math.max(4, math.min(maxProbed, byBytes));
 }
@@ -76,6 +156,20 @@ ProbeOptions _withTimeout(ProbeOptions options, Duration timeout) {
   return ProbeOptions(
     maxTotalConnections: options.maxTotalConnections,
     probeBytes: options.probeBytes,
+    concurrency: options.concurrency,
+    timeout: timeout,
+  );
+}
+
+/// 换一套样本大小与超时（单流链接专用）。
+ProbeOptions _withProbeShape(
+  ProbeOptions options, {
+  required int probeBytes,
+  required Duration timeout,
+}) {
+  return ProbeOptions(
+    maxTotalConnections: options.maxTotalConnections,
+    probeBytes: probeBytes,
     concurrency: options.concurrency,
     timeout: timeout,
   );
@@ -95,12 +189,13 @@ ProbeOptions _withTimeout(ProbeOptions options, Duration timeout) {
 /// 付出的代价。拿不到就按最保守的预算走。
 Future<int?> _detectTotalSize(
   List<SourceCandidate> candidates,
-  HttpClient client,
-) async {
+  HttpClient client, {
+  ProbeCancelToken? cancelToken,
+}) async {
   final probes = candidates.take(3).toList();
   if (probes.isEmpty) return null;
   final results = await Future.wait(
-    probes.map((c) => _detectSizeOne(c, client)),
+    probes.map((c) => _detectSizeOne(c, client, cancelToken: cancelToken)),
     eagerError: false,
   );
   for (final size in results) {
@@ -111,9 +206,11 @@ Future<int?> _detectTotalSize(
 
 Future<int?> _detectSizeOne(
   SourceCandidate candidate,
-  HttpClient client,
-) async {
+  HttpClient client, {
+  ProbeCancelToken? cancelToken,
+}) async {
   try {
+    cancelToken?.throwIfCancelled();
     final request = await client
         .getUrl(Uri.parse(candidate.url))
         .timeout(const Duration(seconds: 2));
@@ -140,6 +237,7 @@ Future<int?> _detectSizeOne(
     }
     return null;
   } catch (_) {
+    // 大小只是预算提示，任何失败都安全回退；取消由主流程统一检查。
     return null;
   }
 }
@@ -241,6 +339,7 @@ Future<SourceProbe> _probeOne(
       HttpHeaders.contentEncodingHeader,
     );
     final etag = response.headers.value(HttpHeaders.etagHeader);
+    final lastModified = response.headers.value(HttpHeaders.lastModifiedHeader);
     final contentLength = int.tryParse(
       response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
     );
@@ -281,6 +380,8 @@ Future<SourceProbe> _probeOne(
         supportsRange: false,
         totalSize: totalSize,
         contentType: contentType,
+        etag: etag,
+        lastModified: lastModified,
         latencyMs: stopwatch.elapsed.inMilliseconds,
         speedBps: 0,
         score: 0,
@@ -359,6 +460,7 @@ Future<SourceProbe> _probeOne(
       totalSize: trustedTotal,
       contentType: contentType,
       etag: etag,
+      lastModified: lastModified,
       latencyMs: ttfb.inMilliseconds,
       speedBps: speed,
       firstHash: firstHash,
@@ -382,12 +484,19 @@ Future<List<SourceProbe>> _probeBatch(
   HttpClient client,
   ProbeOptions options, {
   void Function(int done, int total)? onTick,
+  ProbeCancelToken? cancelToken,
+  void Function(SourceProbe result)? onResult,
+  bool Function(List<SourceProbe> results)? stopWhen,
+  void Function()? onStop,
+  Duration? budget,
 }) async {
   final queue = candidates.toList();
   final results = <SourceProbe>[];
+  var stopped = false;
 
   Future<void> worker() async {
     while (true) {
+      cancelToken?.throwIfCancelled();
       if (queue.isEmpty) return;
       final candidate = queue.removeAt(0);
       SourceProbe probe;
@@ -399,13 +508,28 @@ Future<List<SourceProbe>> _probeBatch(
           options,
         ).timeout(options.timeout + const Duration(seconds: 1));
       } on TimeoutException {
+        if (cancelToken?.isCancelled ?? false) {
+          throw const ProbeCancelled();
+        }
         probe = _failedProbe(candidate, '探测超时');
       }
+      cancelToken?.throwIfCancelled();
+      if (stopped) return;
       results.add(probe);
+      onResult?.call(probe);
       final done = results.length;
       if (done == candidates.length || done % 8 == 0) {
         onTick?.call(done, candidates.length);
       }
+      if (!stopped &&
+          stopWhen != null &&
+          stopWhen(List<SourceProbe>.unmodifiable(results))) {
+        stopped = true;
+        queue.clear();
+        onStop?.call();
+        return;
+      }
+      if (stopped) return;
     }
   }
 
@@ -413,9 +537,89 @@ Future<List<SourceProbe>> _probeBatch(
     math.min(options.concurrency, candidates.length),
     (_) => worker(),
   );
-  await Future.wait(workers);
-  return results;
+  final all = Future.wait(workers);
+  if (budget == null) {
+    await all;
+    return List<SourceProbe>.of(results);
+  }
+  // 整段预算：到点就带着已测出的结果返回，没跑完的源留给候选池。
+  // 不直接 await workers，是因为卡住的那个请求可能永远不返回，
+  // 而它的耗时并不受单个候选的超时约束。
+  final gate = Completer<void>();
+  final guard = Timer(budget, () {
+    stopped = true;
+    queue.clear();
+    if (!gate.isCompleted) gate.complete();
+  });
+  unawaited(all.then<void>((_) {}, onError: (Object _) {}));
+  try {
+    await Future.any([all, gate.future]);
+  } finally {
+    guard.cancel();
+  }
+  return List<SourceProbe>.of(results);
 }
+
+bool _hasEnoughConsistentSources(List<SourceProbe> results) {
+  final healthy = results
+      .where(
+        (s) =>
+            s.status == ProbeStatus.healthy &&
+            s.supportsRange &&
+            s.firstHash != null &&
+            s.firstHash!.isNotEmpty,
+      )
+      .toList();
+  // TR-5.1 要求“一个快速合格源 + 一个慢候选”也能先启动。单个源没有
+  // 跨源哈希可比较，但上面的 Range/长度检查已经确认它返回了可定位、
+  // 非空的文件样本；一旦已有多个源，下面仍要求首段哈希与大小一致。
+  if (healthy.isEmpty) return false;
+  final hash = healthy.first.firstHash;
+  final size = healthy.first.totalSize;
+  return healthy.every(
+    (s) =>
+        s.firstHash == hash &&
+        (size == null || s.totalSize == null || s.totalSize == size),
+  );
+}
+
+/// 把所有源都拿到的「确定性失败」翻译成一句人话。
+///
+/// 实测（国内网络，404 资产）：镜像给的状态是混着的——一部分 404、一部分
+/// 403/502、官方源直接连不上。按「全员同一个状态码」判，这条件永远不成立，
+/// 于是只能把整段预算耗完（14 秒以上）再报一句含糊的「没有可用下载源」。
+/// 所以改成多数派：没有源成功、且 ≥[_notFoundVotesNeeded] 个源明确回
+/// 404/410，就认定文件不存在，并把这个判据当作早停条件（见 [probeSources]）。
+///
+/// 仓库 ZIP 不参与：不少镜像不支持 `codeload` 路径，本来就爱回 404，
+/// 拿它当「文件不存在」会误伤正常仓库。
+String? _definitiveFailureMessage(
+  List<SourceProbe> results, {
+  required UrlKind kind,
+}) {
+  if (kind == UrlKind.archive) return null;
+  if (results.any((s) => s.status == ProbeStatus.healthy)) return null;
+  final votes = _notFoundVotes(results);
+  if (votes < _notFoundVotesNeeded) return null;
+  final gone = results.any((s) => s.httpStatus == HttpStatus.gone);
+  return gone
+      ? '文件不存在（HTTP 410）：镜像站返回 410 Gone，这个版本或文件已经被删除'
+      : '文件不存在（HTTP 404）：$votes 个下载源一致返回 404，请确认仓库、版本号和文件名';
+}
+
+/// 404 / 410 的票数：多个镜像同时说「没有」比一个源的状态码可信。
+int _notFoundVotes(List<SourceProbe> results) => results
+    .where(
+      (s) =>
+          s.status == ProbeStatus.failed &&
+          (s.httpStatus == HttpStatus.notFound ||
+              s.httpStatus == HttpStatus.gone),
+    )
+    .length;
+
+/// 多少票算「确定不存在」。镜像之间状态码本来就不一致，3 票已足够
+/// 排除单个镜像自己抽风的情况，又不会让 4 源小批次永远凑不够。
+const int _notFoundVotesNeeded = 3;
 
 SourceProbe? _chooseBaseline(List<SourceProbe> sources) {
   for (final source in sources) {
@@ -452,8 +656,12 @@ SourceProbe? _chooseBaseline(List<SourceProbe> sources) {
   return match;
 }
 
-Future<String?> _releaseDigest(ParsedUrl parsed) async {
+Future<String?> _releaseDigest(
+  ParsedUrl parsed, {
+  ProbeCancelToken? cancelToken,
+}) async {
   if (parsed.kind != UrlKind.release) return null;
+  if (cancelToken?.isCancelled ?? false) return null;
   final owner = parsed.owner;
   final repo = parsed.repo;
   final tag = parsed.gitRef;
@@ -468,6 +676,7 @@ Future<String?> _releaseDigest(ParsedUrl parsed) async {
     '/repos/$owner/$repo/releases/tags/${Uri.encodeComponent(tag)}',
     options: const GitHubApiOptions(timeout: Duration(seconds: 4)),
   );
+  if (cancelToken?.isCancelled ?? false) return null;
   if (!response.ok) return null;
   final json = response.json;
   if (json is! Map<String, dynamic>) return null;
@@ -501,9 +710,13 @@ Future<ProbeReport> probeSources(
   /// 传进来的源会参与同一套首段哈希校验与连接分配，所以它们必须
   /// 指向**同一个文件**——IP 源天然满足这点（只是换了个拨号目标）。
   List<SourceProbe> extraSources = const [],
+  ProbeCancelToken? cancelToken,
+  List<SourceCandidate>? candidatesOverrideForTest,
 }) async {
   final started = Stopwatch()..start();
-  final candidates = buildCandidates(parsed, disabledMirrors);
+  cancelToken?.throwIfCancelled();
+  final candidates =
+      candidatesOverrideForTest ?? buildCandidates(parsed, disabledMirrors);
   if (candidates.isEmpty) {
     throw StateError('该链接没有可用的下载源');
   }
@@ -511,8 +724,10 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.3.1'
+    ..userAgent = 'InkFetch/3.3.2'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
+  void closeClient() => client.close(force: true);
+  cancelToken?.addListener(closeClient);
 
   const curatedLimit = 12;
   const maxProbed = 36;
@@ -531,9 +746,21 @@ Future<ProbeReport> probeSources(
   final probeBudget = rangeImpossible ? 6 : maxProbed;
   final enough = rangeImpossible ? 1 : enoughRangeSources;
 
+  // 单流链接换一套探测参数：样本 64KB、超时 12 秒，整段预算跟着放宽。
+  final firstPhaseOptions = rangeImpossible
+      ? _withProbeShape(
+          options,
+          probeBytes: _singleStreamProbeBytes,
+          timeout: _singleStreamProbeTimeout,
+        )
+      : _withTimeout(options, _firstProbeTimeout);
+  final firstPhaseBudget = rangeImpossible
+      ? const Duration(seconds: 8)
+      : _firstBatchBudget;
+
   final sources = <SourceProbe>[];
   try {
-    final digestFuture = _releaseDigest(parsed);
+    final digestFuture = _releaseDigest(parsed, cancelToken: cancelToken);
 
     final curated = candidates
         .where((c) => !c.experimental && c.priority <= 40)
@@ -552,7 +779,12 @@ Future<ProbeReport> probeSources(
     // 不该挡住第一批。旧实现先 await 它才开测，白白多花一次往返。
     final sizeFuture = rangeImpossible
         ? Future<int?>.value(null)
-        : _detectTotalSize(candidates, client);
+        : _detectTotalSize(candidates, client, cancelToken: cancelToken);
+    unawaited(
+      sizeFuture.catchError((Object _) => null).then((_) {
+        // 大小探测与主会话共享 client；这里只消费异常，不改变主流程。
+      }),
+    );
 
     // 第一段：主力镜像里最靠前的几个，超时收紧到 [_firstProbeTimeout]。
     //
@@ -572,24 +804,67 @@ Future<ProbeReport> probeSources(
     // 多快」就够了，后面交给单流下载。
     final firstBatchSize = rangeImpossible ? 4 : 8;
     final probedIds = <String>{};
-    final firstBatch = <SourceCandidate>[...curated, ...standard]
-        .take(firstBatchSize)
-        .toList();
+    final firstBatch = <SourceCandidate>[
+      ...curated,
+      ...standard,
+    ].take(firstBatchSize).toList();
+    var earlyReady = false;
+    // 单流链接凑够两个能连的源就够用了：一次只用一条连接，另一个当备胎，
+    // 后台候选池还会继续补。阈值定成 3 时实测往往只有 2 个源回得快，
+    // 剩下两个撞满 12 秒超时，仓库 ZIP 每次白等 13 秒。
+    const singleStreamEnough = 2;
     if (firstBatch.isNotEmpty) {
-      probedIds.addAll(firstBatch.map((c) => c.id));
       onProgress?.call('正在测试镜像（共 ${firstBatch.length} 个）…');
-      sources.addAll(
-        await _probeBatch(
-          firstBatch,
-          parsed,
-          client,
-          _withTimeout(options, _firstProbeTimeout),
-          onTick: (done, total) =>
-              onProgress?.call('正在测试镜像 $done/$total…'),
-        ),
-      );
-      if (sources.every((s) => s.status == ProbeStatus.failed)) {
-        // 第一段全军覆没：多半是超时给太紧（网络慢），换回长超时再试。
+      final batchClient = HttpClient()
+        ..connectionTimeout = firstPhaseOptions.timeout
+        ..autoUncompress = false
+        ..idleTimeout = const Duration(seconds: 15)
+        ..userAgent = 'InkFetch/3.3.2'
+        ..findProxy = HttpClient.findProxyFromEnvironment;
+      void closeBatch() => batchClient.close(force: true);
+      cancelToken?.addListener(closeBatch);
+      try {
+        sources.addAll(
+          await _probeBatch(
+            firstBatch,
+            parsed,
+            batchClient,
+            firstPhaseOptions,
+            onTick: (done, total) => onProgress?.call('正在测试镜像 $done/$total…'),
+            cancelToken: cancelToken,
+            budget: firstPhaseBudget,
+            stopWhen: (results) {
+              if (_hasEnoughConsistentSources(results)) {
+                earlyReady = true;
+                return true;
+              }
+              if (rangeImpossible &&
+                  results.where((s) => s.usable).length >= singleStreamEnough) {
+                earlyReady = true;
+                return true;
+              }
+              // 「文件不存在」也有共识：够票就别再等剩下的源。
+              return _notFoundVotes(results) >= _notFoundVotesNeeded;
+            },
+            onStop: closeBatch,
+          ),
+        );
+      } finally {
+        cancelToken?.removeListener(closeBatch);
+        batchClient.close(force: true);
+      }
+      probedIds.addAll(sources.map((s) => s.id));
+      cancelToken?.throwIfCancelled();
+      // 多个源都明确回答「没有这个文件」时不必再等第二轮长超时。
+      final firstFailure = earlyReady
+          ? null
+          : _definitiveFailureMessage(sources, kind: parsed.kind);
+      if (firstFailure != null) throw ProbeFailure(firstFailure);
+      final hasUsableFirstBatchSource = sources.any((s) => s.usable);
+      if (!earlyReady && !hasUsableFirstBatchSource) {
+        // 第一段没有任何可用源：多半是超时给太紧（网络慢），换回长超时再试。
+        // 不能因为“只有一个可用源、尚不足以做跨源一致性确认”就清空它，
+        // 否则单快源 + 慢候选会被误判为全军覆没并白等一轮长超时。
         // 宁可多等几秒，也不能把「本来能下的源」全判死。
         //
         // 判据是「一个都没响应」：只要还有源连上了（哪怕它不支持
@@ -604,17 +879,28 @@ Future<ProbeReport> probeSources(
             parsed,
             client,
             options,
-            onTick: (done, total) =>
-                onProgress?.call('正在测试镜像 $done/$total…'),
+            onTick: (done, total) => onProgress?.call('正在测试镜像 $done/$total…'),
+            cancelToken: cancelToken,
+            budget: _retryBatchBudget,
           ),
         );
+        cancelToken?.throwIfCancelled();
         probedIds.addAll(firstBatch.map((c) => c.id));
+        // 第二轮仍然全军覆没且结论一致：同样是确定性失败，早说清楚。
+        final retryFailure = _definitiveFailureMessage(
+          sources,
+          kind: parsed.kind,
+        );
+        if (retryFailure != null) throw ProbeFailure(retryFailure);
       }
     }
-    final healthySoFar = sources
-        .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
-        .length;
-    if (healthySoFar < enough) {
+    final healthySoFar = rangeImpossible
+        // 单流链接没有 Range 源，判据换成「有几个能连上的」。
+        ? sources.where((s) => s.usable).length
+        : sources
+              .where((s) => s.status == ProbeStatus.healthy && s.supportsRange)
+              .length;
+    if (!earlyReady && healthySoFar < enough) {
       // 不够用才继续测。预算要先知道文件多大，所以这里才 await 大小探测。
       final sizeHint = await sizeFuture;
       // 预算不够就放宽：都走到「源不够用」这一步了，再测几个的代价
@@ -643,8 +929,8 @@ Future<ProbeReport> probeSources(
             parsed,
             client,
             _withTimeout(options, _firstProbeTimeout),
-            onTick: (done, total) =>
-                onProgress?.call('正在测试备用镜像 $done/$total…'),
+            onTick: (done, total) => onProgress?.call('正在测试备用镜像 $done/$total…'),
+            budget: _extraBatchBudget,
           ),
         );
       }
@@ -657,10 +943,12 @@ Future<ProbeReport> probeSources(
     // Release 官方 digest 只用于下载后的额外校验，不能阻塞首个分片。
     // 给它一个很短的宽限；未及时返回时交由下载流程结束后无法补充也不影响
     // 已有的资产内置 sha256（解析阶段已写入 ParsedUrl）。
-    final expectedSha = await digestFuture.timeout(
-      const Duration(milliseconds: 650),
-      onTimeout: () => null,
-    );
+    final expectedSha = await digestFuture
+        .timeout(const Duration(milliseconds: 650), onTimeout: () => null)
+        .catchError((Object _) => null);
+    // 超时后 API 请求可能仍在使用独立客户端；主会话取消时令牌会阻止
+    // 它继续处理结果，这里不再等待，也不把超时当成整个探测失败。
+    unawaited(digestFuture.then((_) {}, onError: (_) {}));
 
     final baseline = _chooseBaseline(sources);
     if (baseline != null) {
@@ -828,14 +1116,18 @@ Future<List<SourceProbe>> probeCandidateBatch(
   String? baselineHash,
   int? baselineSize,
   void Function(int done, int total)? onTick,
+  ProbeCancelToken? cancelToken,
 }) async {
   if (candidates.isEmpty) return const [];
+  cancelToken?.throwIfCancelled();
   final client = HttpClient()
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.3.1'
+    ..userAgent = 'InkFetch/3.3.2'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
+  void closeClient() => client.close(force: true);
+  cancelToken?.addListener(closeClient);
   try {
     final results = await _probeBatch(
       candidates,
@@ -843,6 +1135,7 @@ Future<List<SourceProbe>> probeCandidateBatch(
       client,
       options,
       onTick: onTick,
+      cancelToken: cancelToken,
     );
     if (baselineHash != null) {
       for (final source in results) {
@@ -858,14 +1151,13 @@ Future<List<SourceProbe>> probeCandidateBatch(
         if (!ok) {
           source.status = ProbeStatus.failed;
           source.score = 0;
-          source.error = sizeOk
-              ? '首段内容与基准源不一致，已隔离'
-              : '文件大小与基准源不一致，已隔离';
+          source.error = sizeOk ? '首段内容与基准源不一致，已隔离' : '文件大小与基准源不一致，已隔离';
         }
       }
     }
     return results;
   } finally {
+    cancelToken?.removeListener(closeClient);
     client.close(force: true);
   }
 }

@@ -91,6 +91,8 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger());
   window_channel_ = std::make_unique<WindowChannel>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  close_channel_ = std::make_unique<CloseChannel>(
+      flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   // 无边框窗口的拖边缩放：Flutter 视图是铺满客户区的子窗口，鼠标移到
@@ -115,6 +117,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  close_channel_ = nullptr;
   window_channel_ = nullptr;
   proxy_channel_ = nullptr;
   hosts_channel_ = nullptr;
@@ -171,6 +174,25 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_CLOSE:
+      if (close_channel_ && !close_channel_->RequestClose()) {
+        return 0;
+      }
+      break;
+    case WM_TIMER:
+      if (close_channel_ && close_channel_->HandleTimer(wparam)) {
+        return 0;
+      }
+      break;
+    case WM_QUERYENDSESSION:
+      // 返回 TRUE，绝不能让活动任务对话框或未完成协商挡住系统关机。
+      if (close_channel_) close_channel_->OnQueryEndSession();
+      return TRUE;
+    case WM_ENDSESSION:
+      if (close_channel_) {
+        close_channel_->OnEndSession(wparam == TRUE);
+      }
+      break;
     case WM_SIZE:
       // 贴靠、双击边框、系统菜单都会改变最大化状态，推给界面同步按钮图标。
       if (window_channel_) {

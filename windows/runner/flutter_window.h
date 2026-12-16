@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "close_channel.h"
 #include "hosts_channel.h"
 #include "native_store.h"
 #include "proxy_channel.h"
@@ -52,6 +53,9 @@ class FlutterWindow : public Win32Window {
 
   // 无边框窗口的窗口操作通道：最小化 / 最大化 / 关闭 / 拖动。
   std::unique_ptr<WindowChannel> window_channel_;
+
+  // 活动任务关闭协商通道（app.inkfetch/window_close）。
+  std::unique_ptr<CloseChannel> close_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

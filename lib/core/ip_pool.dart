@@ -111,6 +111,9 @@ class IpRecord {
   /// 最近一次通过 TLS 校验的时间。
   final DateTime? lastVerifiedAt;
 
+  /// 当前网络环境下的验证世代；变化后旧结论必须重新验证。
+  final String networkGeneration;
+
   /// 最近一次真正被用来建连的时间。
   final DateTime? lastUsedAt;
 
@@ -128,6 +131,7 @@ class IpRecord {
     required this.successCount,
     required this.failureCount,
     required this.lastVerifiedAt,
+    this.networkGeneration = '',
     required this.lastUsedAt,
     required this.demoted,
   });
@@ -159,6 +163,7 @@ class _Entry {
   int latencyMs;
   int? bestLatencyMs;
   int consecutiveFailures = 0;
+  String networkGeneration = '';
   int successCount = 0;
   int failureCount = 0;
   DateTime? lastVerifiedAt;
@@ -177,6 +182,7 @@ class _Entry {
     successCount: successCount,
     failureCount: failureCount,
     lastVerifiedAt: lastVerifiedAt,
+    networkGeneration: networkGeneration,
     lastUsedAt: lastUsedAt,
     demoted: demoted,
   );
@@ -217,6 +223,11 @@ class IpPool {
 
   final DateTime Function() _clock;
 
+  /// 当前网络世代。网络切换后调用 [invalidateNetwork]，旧记录不会再被
+  /// [raceOrder] 使用，但仍保留在界面快照中供诊断。
+  String _networkGeneration = 'default';
+  Duration verificationTtl = const Duration(minutes: 30);
+
   final Map<String, Map<String, _Entry>> _byHost = {};
 
   /// 已管理的域名数量。
@@ -255,6 +266,7 @@ class IpPool {
       existing.origin = origin;
       existing.bestLatencyMs = _minOrNull(existing.bestLatencyMs, latencyMs);
       existing.consecutiveFailures = 0;
+      existing.networkGeneration = _networkGeneration;
       existing.lastVerifiedAt = verifiedAt ?? _clock();
       _trim(normalizedHost);
       return _snapshotOf(normalizedHost, existing);
@@ -265,6 +277,7 @@ class IpPool {
       latencyMs: latencyMs,
       lastVerifiedAt: verifiedAt ?? _clock(),
     );
+    entry.networkGeneration = _networkGeneration;
     entries[bare] = entry;
     _trim(normalizedHost);
     return _snapshotOf(normalizedHost, entry);
@@ -407,8 +420,21 @@ class IpPool {
   /// 好 IP 尽早进入竞速。
   List<String> raceOrder(String host, {int limit = 6}) {
     if (limit <= 0) return const [];
-    final v4 = records(host, family: IpFamily.v4, includeDemoted: false);
-    final v6 = records(host, family: IpFamily.v6, includeDemoted: false);
+    final now = _clock();
+    bool usable(IpRecord record) =>
+        record.networkGeneration == _networkGeneration &&
+        record.lastVerifiedAt != null &&
+        now.difference(record.lastVerifiedAt!) <= verificationTtl;
+    final v4 = records(
+      host,
+      family: IpFamily.v4,
+      includeDemoted: false,
+    ).where(usable).toList();
+    final v6 = records(
+      host,
+      family: IpFamily.v6,
+      includeDemoted: false,
+    ).where(usable).toList();
 
     // 只有一族有货就直接返回，省掉交错逻辑。
     if (v4.isEmpty || v6.isEmpty) {
@@ -499,6 +525,23 @@ class IpPool {
   void removeHost(String host) => _byHost.remove(host.toLowerCase());
 
   void clear() => _byHost.clear();
+
+  /// 网络切换后使旧 IP 的竞速排名立即失效；不删除诊断快照。
+  void invalidateNetwork([String? generation]) {
+    _networkGeneration =
+        generation ?? DateTime.now().microsecondsSinceEpoch.toString();
+  }
+
+  /// 当前世代是否已有可用验证记录；false 时才值得按需扫描。
+  bool hasFreshVerification(String host) {
+    final now = _clock();
+    return records(host).any(
+      (record) =>
+          record.networkGeneration == _networkGeneration &&
+          record.lastVerifiedAt != null &&
+          now.difference(record.lastVerifiedAt!) <= verificationTtl,
+    );
+  }
 
   /// 全部内容（域名 → 记录）的快照，给界面展示用。
   Map<String, List<IpRecord>> snapshot() {

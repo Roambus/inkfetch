@@ -14,6 +14,8 @@ import 'package:inkfetch/state/app_controller.dart';
 /// 任务其实还在跑、文件句柄还开着，所以旧实现选择一不做。
 /// 结果是用户点了删除，界面毫无反应，旧进度一直挂着。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('删除未完成文件会清掉进度，暂停中的任务同样能删', () async {
     // 注入文件版续传存储：测试里不碰平台通道。
     final controller = AppController(resume: const FileResumeStore());
@@ -45,16 +47,8 @@ void main() {
 
     await controller.deleteCurrentPartial();
 
-    expect(
-      controller.snapshot,
-      isNull,
-      reason: '任务删掉后，界面不该再显示原来的下载进度',
-    );
-    expect(
-      File(dest).existsSync(),
-      isFalse,
-      reason: '半成品文件必须一起删掉',
-    );
+    expect(controller.snapshot, isNull, reason: '任务删掉后，界面不该再显示原来的下载进度');
+    expect(File(dest).existsSync(), isFalse, reason: '半成品文件必须一起删掉');
     expect(controller.downloading, isFalse, reason: '任务不该还占着「在下载」');
   });
 }

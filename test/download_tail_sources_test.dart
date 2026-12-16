@@ -130,10 +130,6 @@ void main() {
     final result = await job.run();
     expect(result.success, isTrue, reason: result.error);
     expect(await File(dest).readAsBytes(), orderedEquals(payload));
-    expect(
-      everDisabled,
-      isFalse,
-      reason: '没有活干的源只是闲着，不该被判成停滞源停用',
-    );
+    expect(everDisabled, isFalse, reason: '没有活干的源只是闲着，不该被判成停滞源停用');
   }, timeout: const Timeout(Duration(minutes: 2)));
 }

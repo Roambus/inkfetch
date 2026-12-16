@@ -921,6 +921,14 @@ ParsedUrl selectChoice(ParsedUrl base, ParseChoice choice) {
         // GitHub 在新版 release API 里直接给官方 digest，
         // 选中时带上，下载完成后就能比对而不必再查一次。
         expectedSha256: choice.sha256,
+        releaseTag: tag,
+        releaseAssetIdentity:
+            choice.releaseAssetIdentity ??
+            [
+              if (choice.releaseAssetId != null) 'id:${choice.releaseAssetId}',
+              if (choice.releaseUpdatedAt != null)
+                'updated:${choice.releaseUpdatedAt!.toUtc().toIso8601String()}',
+            ].join('|'),
       );
 
     case UrlKind.hfFile:

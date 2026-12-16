@@ -28,9 +28,11 @@ abstract class ResumeStore {
   Future<List<ResumeRecord>> listIncomplete({String? root});
 }
 
-/// 默认实现：Windows 走注册表，其余平台继续用下载目录里的 `.octopart`。
-ResumeStore defaultResumeStore() =>
-    Platform.isWindows ? const RegistryResumeStore() : const FileResumeStore();
+/// 默认实现：Windows 走统一 KeyValueStore（新版本为数据目录 JSON，
+/// 首次使用前迁移旧注册表），其余平台继续用下载目录里的 `.octopart`。
+ResumeStore defaultResumeStore() => Platform.isWindows
+    ? RegistryResumeStore(store: defaultKeyValueStore())
+    : const FileResumeStore();
 
 /// 文件实现：状态写在 `$destPath.octopart`，与旧版本完全一致。
 class FileResumeStore implements ResumeStore {
@@ -87,8 +89,11 @@ class FileResumeStore implements ResumeStore {
   }
 }
 
-/// 注册表实现（仅 Windows）：键为 `resume.` + 目标路径的 SHA-1，
+/// Windows 键值实现：键为 `resume.` + 目标路径的 SHA-1，
 /// 值为同一份 sidecar JSON（额外带 destPath，枚举时用来还原文件名）。
+///
+/// 默认应用通过 [defaultResumeStore] 注入文件型 KeyValueStore；保留
+/// `const ChannelKeyValueStore` 作为未显式注入时的旧注册表兼容入口。
 class RegistryResumeStore implements ResumeStore {
   const RegistryResumeStore({KeyValueStore? store})
     : _kv = store ?? const ChannelKeyValueStore();
@@ -103,13 +108,22 @@ class RegistryResumeStore implements ResumeStore {
 
   @override
   Future<Map<String, dynamic>?> load(String destPath) async {
+    final key = keyFor(destPath);
+    final String? raw;
     try {
-      final raw = await _kv.read(keyFor(destPath));
-      if (raw == null || raw.isEmpty) return null;
+      raw = await _kv.read(key);
+    } catch (_) {
+      return null;
+    }
+    if (raw == null || raw.isEmpty) return null;
+    try {
       final json = jsonDecode(raw);
-      if (json is! Map<String, dynamic>) return null;
+      if (json is! Map<String, dynamic>) {
+        throw const FormatException('续传状态不是对象');
+      }
       return json;
     } catch (_) {
+      await _kv.preserveCorruptValue(key);
       return null;
     }
   }
@@ -153,7 +167,9 @@ class RegistryResumeStore implements ResumeStore {
           continue;
         }
         records.add(ResumeRecord(destPath, json));
-      } catch (_) {}
+      } catch (_) {
+        await _kv.preserveCorruptValue(entry.key);
+      }
     }
     return records;
   }

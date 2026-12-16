@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../core/format.dart';
 import '../core/models.dart';
 import '../state/app_controller.dart';
+import 'dialogs.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -202,6 +203,14 @@ class _HistoryRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
+          if (entry.copyPending)
+            TextButton.icon(
+              onPressed: controller.copyingToFolder
+                  ? null
+                  : () => controller.retryHistorySave(entry),
+              icon: const Icon(Icons.save_outlined, size: 16),
+              label: const Text('重试保存'),
+            ),
           if (completed) ...[
             IconButton(
               tooltip: '打开文件',
@@ -226,8 +235,44 @@ class _HistoryRow extends StatelessWidget {
                   controller.notify('已复制原始链接');
                   break;
                 case 'delete':
-                  await controller.deleteHistoryEntry(entry);
-                  controller.notify('已删除这条记录');
+                  final confirmed = await confirmDeleteDownload(
+                    context,
+                    filename: entry.filename,
+                    bytes: entry.downloaded,
+                    total: entry.total,
+                    completed: completed,
+                    path: entry.destPath,
+                    historyOnly: true,
+                    androidSaf: false,
+                    recycleBinAvailable: false,
+                  );
+                  if (confirmed) {
+                    await controller.deleteHistoryEntry(entry);
+                    controller.notify('已删除这条记录，文件保持不变');
+                  }
+                  break;
+                case 'delete_files':
+                  final confirmed = await confirmDeleteDownload(
+                    context,
+                    filename: entry.filename,
+                    bytes: entry.downloaded,
+                    total: entry.total,
+                    completed: completed,
+                    path: entry.destPath,
+                    androidSaf:
+                        !controller.supportsRecycleBin && controller.isAndroid,
+                    recycleBinAvailable: controller.supportsRecycleBin,
+                  );
+                  if (confirmed) {
+                    final result = await controller.deleteHistoryEntryFile(
+                      entry,
+                    );
+                    if (!result.success && context.mounted) {
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(result.message)));
+                    }
+                  }
                   break;
               }
             },
@@ -238,9 +283,14 @@ class _HistoryRow extends StatelessWidget {
                 child: Text('复制原始链接', style: TextStyle(fontSize: 12.5)),
               ),
               PopupMenuItem(
+                value: 'delete_files',
+                height: 40,
+                child: Text('删除文件与记录', style: TextStyle(fontSize: 12.5)),
+              ),
+              PopupMenuItem(
                 value: 'delete',
                 height: 40,
-                child: Text('删除记录', style: TextStyle(fontSize: 12.5)),
+                child: Text('仅删除记录', style: TextStyle(fontSize: 12.5)),
               ),
             ],
           ),

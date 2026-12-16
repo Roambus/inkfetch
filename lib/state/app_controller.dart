@@ -3,20 +3,28 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/desktop_window.dart';
 import '../core/discovery.dart';
 import '../core/downloader.dart';
 import '../core/format.dart';
+import '../core/ip_pool.dart';
+import '../core/ip_source_bridge.dart';
+import '../core/kv_store.dart';
 import '../core/mirrors.dart';
 import '../core/models.dart';
+import '../core/network_policy.dart';
+import '../core/network_status.dart';
 import '../core/platform.dart';
 import '../core/probe.dart';
 import '../core/relay.dart';
 import '../core/resume_store.dart';
 import '../core/site_parser.dart';
 import '../core/storage.dart';
+import '../core/task_journal.dart';
 import '../core/update_check.dart';
 import '../core/url_parser.dart';
 
@@ -26,17 +34,246 @@ class _UpdateCancelled implements Exception {
   const _UpdateCancelled();
 }
 
+class _FolderCopyResult {
+  final SavedFile? saved;
+  final bool cancelled;
+  final String? error;
+
+  const _FolderCopyResult({this.saved, this.cancelled = false, this.error});
+}
+
+/// 一个下载任务的完整可变上下文。所有探测、路径、job、回调和结果都只
+/// 属于这个对象；界面的“当前任务”只是 [AppController.selectedTaskId]。
+class DownloadTaskSession {
+  final String taskId;
+  final DateTime createdAt;
+  String inputUrl;
+  ParsedUrl? parsed;
+  ProbeReport? report;
+  String? reportUrl;
+  ProbeCancelToken? probeCancelToken;
+  String? lastError;
+  DateTime? probedAt;
+  bool probing = false;
+  int probeSeq = 0;
+  String probeMessage = '';
+  bool preparing = false;
+  String preparationMessage = '正在准备下载…';
+  int preparationSeq = 0;
+  bool pauseRequested = false;
+  DateTime? lastJournalWrite;
+  Completer<void>? doneCompleter;
+  int runGeneration = 0;
+  final Set<int> activeRunGenerations = <int>{};
+  Future<void> get doneFuture async {
+    final active = activeRunGenerations.toList(growable: false);
+    if (active.isEmpty) {
+      final current = doneCompleter;
+      if (current != null && !current.isCompleted) await current.future;
+      return;
+    }
+    await Future.wait([
+      for (final generation in active)
+        if (_runCompleters[generation] case final completer?)
+          if (!completer.isCompleted) completer.future,
+    ]);
+  }
+
+  final Map<int, Completer<void>> _runCompleters = {};
+  Future<void> folderSaveFuture = Future<void>.value();
+  final Set<String> pendingSavedUris = <String>{};
+  Future<void> journalWriteChain = Future<void>.value();
+  int journalGeneration = 0;
+  DownloadSnapshot? snapshot;
+  DownloadJob? job;
+  Future<DownloadResult>? jobFuture;
+  DownloadResult? result;
+  String destPath = '';
+  String? finalPath;
+  String? savedUri;
+  String? folderUri;
+  String? saveNote;
+  bool copyPending = false;
+  bool queued = false;
+  bool dismissed = false;
+  bool queuePaused = false;
+  bool manualStartRequested = false;
+  bool autoStartQueued = false;
+  bool awaitingNetworkConfirmation = false;
+  bool waitingForNetwork = false;
+  String? networkMessage;
+  bool allowMetered = false;
+  bool recoveredFromJournal = false;
+  bool destinationMissing = false;
+  String? recoveryCategory;
+  bool autoResume = false;
+  bool cancelRequested = false;
+  bool networkInterrupted = false;
+  bool deleteRequested = false;
+  bool finishing = false;
+  bool legacyRunning = false;
+  int maxConnections = 0;
+  DateTime? finishedAt;
+  int? prepareMs;
+  int? firstSourceMs;
+  int? planReadyMs;
+  int? firstFileRequestMs;
+  bool ipFallbackAttempted = false;
+  bool useIpCandidatesOnNextProbe = false;
+
+  /// 本次失败的明确发生阶段（DownloadErrorStage.name）。只存在于当前
+  /// 会话；journal 旧记录没有该字段时由错误分类器推断。
+  String? lastErrorStage;
+
+  DownloadTaskSession({
+    required this.taskId,
+    required this.inputUrl,
+    DateTime? createdAt,
+    this.parsed,
+    this.report,
+    this.destPath = '',
+    this.snapshot,
+    this.queued = false,
+    this.autoStartQueued = false,
+    this.autoResume = false,
+    this.allowMetered = false,
+  }) : createdAt = createdAt ?? DateTime.now();
+
+  DownloadPhase? get phase => snapshot?.phase;
+
+  bool get hasFile => destPath.isNotEmpty;
+
+  bool get isRunning => preparing || job != null || finishing || legacyRunning;
+
+  bool get isActive =>
+      isRunning &&
+      !deleteRequested &&
+      snapshot?.phase != DownloadPhase.completed &&
+      snapshot?.phase != DownloadPhase.failed &&
+      snapshot?.phase != DownloadPhase.cancelled;
+
+  bool get canPause =>
+      job != null && snapshot?.phase == DownloadPhase.downloading;
+
+  bool get canResume => job != null && snapshot?.phase == DownloadPhase.paused;
+
+  bool get canRetry =>
+      job == null &&
+      !preparing &&
+      !queued &&
+      !awaitingNetworkConfirmation &&
+      (phase == DownloadPhase.failed ||
+          phase == DownloadPhase.cancelled ||
+          phase == DownloadPhase.paused);
+}
+
+/// 删除任务文件的明确结果。失败时调用方必须保留任务、历史和续传状态。
+class TaskDeleteResult {
+  final bool success;
+  final String message;
+  final bool fileMissing;
+
+  const TaskDeleteResult({
+    required this.success,
+    required this.message,
+    this.fileMissing = false,
+  });
+}
+
 class AppController extends ChangeNotifier {
   final AppStore _store;
+  final Set<String> _deletingHistoryTaskIds = <String>{};
+  Future<void> _queueWriteChain = Future<void>.value();
 
-  AppController({AppStore? store, ResumeStore? resume})
-    : _store = store ?? AppStore(),
-      // Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
-      // 测试可以注入文件实现，免得在测试里碰平台通道。
-      _resume = resume ?? defaultResumeStore();
+  AppController({
+    AppStore? store,
+    ResumeStore? resume,
+    TaskJournalStore? journal,
+    NetworkStatusService? networkStatus,
+    NetworkPolicy? networkPolicy,
+  }) : _store = store ?? AppStore(),
+       // Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
+       // 测试可以注入文件实现，免得在测试里碰平台通道。
+       _resume = resume ?? defaultResumeStore(),
+       _journalOverride = journal,
+       _networkStatusOverride = networkStatus,
+       _networkPolicy = networkPolicy ?? const NetworkPolicy();
 
   /// Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
   final ResumeStore _resume;
+  final TaskJournalStore? _journalOverride;
+  final NetworkStatusService? _networkStatusOverride;
+  final NetworkPolicy _networkPolicy;
+  TaskJournalStore? _journal;
+  NetworkStatusService? _networkStatus;
+  StreamSubscription<NetworkStatus>? _networkSub;
+  bool _networkListening = false;
+  NetworkStatus _lastNetworkStatus = const NetworkStatus(
+    transport: NetworkTransport.other,
+  );
+
+  /// 测试可替换文件删除/回收站实现。返回 false 表示文件仍被占用或删除失败；
+  /// 实现不得在失败时报告成功。默认仅做永久删除，因为当前平台通道没有
+  /// 可验证的 Windows 回收站能力。
+  Future<bool> Function(String path)? fileDeleterOverride;
+
+  /// 测试可注入任务执行器。默认创建真实 [DownloadJob]；参数包含独立会话
+  /// 的 parsed/report/path/连接配额，便于验证 A/B 不串上下文。
+  DownloadJob Function({
+    required String taskId,
+    required ParsedUrl parsed,
+    required ProbeReport report,
+    required String destPath,
+    required int maxConnections,
+    required bool verifySha,
+    required void Function(DownloadSnapshot) onUpdate,
+    required ResumeStore resumeStore,
+    HttpClient Function()? clientFactory,
+  })?
+  taskJobFactoryOverride;
+
+  /// 用户显式换源时才扫描；普通启动只复用当前网络的新鲜验证结果。
+  Future<int> Function(String host)? ipPreparationOverrideForTest;
+
+  /// 测试可观察/替换 IP 源的真实 Range 探测，避免依赖本机无法稳定构造的
+  /// 受信任 TLS 证书；生产路径仍调用 [probeIpSources]。
+  Future<List<SourceProbe>> Function({
+    required String host,
+    required String url,
+    required List<IpRecord> ips,
+  })?
+  ipSourceProbeOverrideForTest;
+
+  final IpSourceBridge _ipBridge = IpSourceBridge(pool: sharedIpPool);
+
+  Future<void> _prepareIpFallback(ParsedUrl parsed) async {
+    final host = Uri.tryParse(parsed.normalized)?.host;
+    if (host == null || host.isEmpty) return;
+    final prepare = ipPreparationOverrideForTest ?? _ipBridge.prepareHost;
+    try {
+      await prepare(host);
+    } catch (_) {
+      // IP 优选只是恢复手段，失败后继续使用普通镜像/系统 DNS。
+    }
+  }
+
+  HttpClient Function()? _taskClientFactory(ParsedUrl parsed) {
+    final host = Uri.tryParse(parsed.normalized)?.host;
+    if (host == null || !sharedIpPool.hasFreshVerification(host)) return null;
+    return () {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 20);
+      _ipBridge.install(client);
+      return client;
+    };
+  }
+
+  /// 可取消探测注入；测试可用 Completer 验证迟到结果不会回写任务。
+  Future<ProbeReport> Function(ParsedUrl parsed, ProbeCancelToken token)?
+  cancelableProbeOverrideForTest;
+
+  /// 测试可绕过真实探测并按 URL/任务返回不同报告。
+  final Map<String, ProbeReport> _probeByUrlForTest = {};
 
   bool get _registryResume => _resume is RegistryResumeStore;
 
@@ -61,6 +298,14 @@ class AppController extends ChangeNotifier {
   /// 测试可拦截探测入参，验证链接元数据在进入下载内核前没有丢失。
   Future<ProbeReport> Function(ParsedUrl parsed)? probeSourcesOverride;
 
+  /// 与 [probeSourcesOverride] 类似，但能观察控制器传入的 IP 额外候选。
+  /// 设置后优先于普通 override；仅用于测试探测接线。
+  Future<ProbeReport> Function(
+    ParsedUrl parsed,
+    List<SourceProbe> extraSources,
+  )?
+  probeSourcesWithExtrasOverrideForTest;
+
   /// 更新包探测可单独注入；未设置时复用 [probeSourcesOverride] 或真实探测。
   Future<ProbeReport> Function(ParsedUrl parsed)? updateProbeOverride;
 
@@ -70,6 +315,12 @@ class AppController extends ChangeNotifier {
   /// Android 平台能力可在主机测试中替换；默认走 MethodChannel。
   Future<PickedDirectory?> Function()? directoryPickerOverride;
   Future<bool> Function({required String path})? apkInstallerOverride;
+  Future<SavedFile?> Function({
+    required String srcPath,
+    required String treeUri,
+    required String fileName,
+  })?
+  saveToTreeOverride;
 
   GitHubDiscovery get discovery => _discovery ??=
       discoveryOverride ??
@@ -92,45 +343,179 @@ class AppController extends ChangeNotifier {
   int _searchSeq = 0;
   int _repositorySeq = 0;
 
-  ParsedUrl? parsed;
-  ProbeReport? report;
-  String? reportUrl;
-  bool probing = false;
-  String probeMessage = '';
-  bool preparing = false;
-  String preparationMessage = '正在准备下载…';
-  int _preparationSeq = 0;
-  int _probeSeq = 0;
+  /// 所有排队、准备中、下载中与本轮已结束的任务。列表顺序就是队列顺序；
+  /// 已结束任务保留到用户“新的下载”或从列表移除，历史仍单独保存。
+  final List<DownloadTaskSession> _tasks = [];
+  List<DownloadTaskSession> get tasks => List.unmodifiable(_tasks);
+  String? selectedTaskId;
+
+  DownloadTaskSession? get selectedTask {
+    final id = selectedTaskId;
+    if (id == null) return null;
+    for (final task in _tasks) {
+      if (task.taskId == id) return task;
+    }
+    return null;
+  }
+
+  List<DownloadTaskSession> get queueTasks =>
+      _tasks.where((task) => task.queued).toList(growable: false);
+
+  /// 启动中断、失败、暂停或等待人工处理的任务；不会因为出现在这里就重跑。
+  List<DownloadTaskSession> get recoveryTasks => _tasks
+      .where(
+        (task) =>
+            !task.deleteRequested &&
+            !task.queued &&
+            task.job == null &&
+            !task.preparing &&
+            !task.finishing &&
+            task.result?.success != true &&
+            task.snapshot?.phase != DownloadPhase.completed &&
+            task.snapshot?.phase != DownloadPhase.cancelled,
+      )
+      .toList(growable: false);
+
+  String? recoveryReasonFor(DownloadTaskSession task) {
+    if (task.waitingForNetwork || task.awaitingNetworkConfirmation) {
+      return task.networkMessage ?? task.snapshot?.error;
+    }
+    if (task.destinationMissing) {
+      return '原未完成文件已不存在，无法沿用旧断点；继续时会重新下载。';
+    }
+    const authorizationErrors = {
+      'authorizationLost',
+      'permission',
+      'permissionDenied',
+      'readOnly',
+    };
+    if (authorizationErrors.contains(task.recoveryCategory)) {
+      return '保存目录授权已失效或不可写，请重新选择保存位置后再继续。';
+    }
+    if (task.recoveryCategory == 'insufficientSpace' ||
+        task.recoveryCategory == 'diskFull') {
+      return '磁盘空间不足，请清理空间或更换目录后继续。';
+    }
+    return task.snapshot?.error;
+  }
+
+  List<DownloadTaskSession> get activeTasks => _tasks
+      .where(
+        (task) =>
+            !task.deleteRequested &&
+            (task.preparing ||
+                task.job != null ||
+                task.finishing ||
+                task.legacyRunning),
+      )
+      .toList(growable: false);
+
+  /// 桌面关闭保护需要覆盖准备、下载、校验、收尾和 Android 复制。
+  int get activeTaskCount {
+    final ids = <String>{for (final task in activeTasks) task.taskId};
+    if (copyingToFolder && _copyTaskId != null) ids.add(_copyTaskId!);
+    return ids.length;
+  }
+
+  bool get hasActiveTasks => activeTaskCount > 0;
+
+  DownloadTaskSession _ensureSelectedSession() {
+    final existing = selectedTask;
+    if (existing != null) return existing;
+    final task = DownloadTaskSession(taskId: _newTaskId(), inputUrl: urlInput);
+    _tasks.add(task);
+    selectedTaskId = task.taskId;
+    return task;
+  }
+
+  /// 以下 getter/setter 保留给现有传输页、通知与旧测试，统一指向选中任务。
+  ParsedUrl? get parsed => selectedTask?.parsed;
+  set parsed(ParsedUrl? value) => _ensureSelectedSession().parsed = value;
+
+  ProbeReport? get report => selectedTask?.report;
+  set report(ProbeReport? value) => _ensureSelectedSession().report = value;
+
+  String? get reportUrl => selectedTask?.reportUrl;
+  set reportUrl(String? value) => _ensureSelectedSession().reportUrl = value;
+
+  bool get probing => selectedTask?.probing ?? false;
+  set probing(bool value) => _ensureSelectedSession().probing = value;
+
+  bool get preparing => selectedTask?.preparing ?? false;
+  set preparing(bool value) => _ensureSelectedSession().preparing = value;
+
+  String get probeMessage => selectedTask?.probeMessage ?? '';
+  set probeMessage(String value) =>
+      _ensureSelectedSession().probeMessage = value;
+
+  String get preparationMessage =>
+      selectedTask?.preparationMessage ?? '正在准备下载…';
+  set preparationMessage(String value) =>
+      _ensureSelectedSession().preparationMessage = value;
+
   String? probeError;
-  DateTime? _probedAt;
 
-  DownloadJob? _job;
+  DownloadSnapshot? get snapshot => selectedTask?.snapshot;
+  set snapshot(DownloadSnapshot? value) {
+    if (value == null) {
+      selectedTask?.snapshot = null;
+      return;
+    }
+    DownloadTaskSession? task;
+    for (final item in _tasks) {
+      if (item.taskId == value.taskId) {
+        task = item;
+        break;
+      }
+    }
+    if (task == null) {
+      task = DownloadTaskSession(
+        taskId: value.taskId,
+        inputUrl: value.destPath,
+        destPath: value.destPath,
+        snapshot: value,
+      );
+      _tasks.add(task);
+    }
+    task.snapshot = value;
+    task.destPath = value.destPath.isEmpty ? task.destPath : value.destPath;
+    selectedTaskId = task.taskId;
+  }
 
-  /// 正在跑的这一次下载。
-  ///
-  /// 单独留着是为了「删除任务」能等它真正收手：只调 cancel 不够，
-  /// 文件句柄还开着的时候在 Windows 上删不掉文件。
-  Future<DownloadResult>? _jobFuture;
+  bool get downloading {
+    final task = selectedTask;
+    if (task == null) return false;
+    return task.legacyRunning ||
+        task.job != null ||
+        (task.finishing &&
+            task.snapshot?.phase != DownloadPhase.completed &&
+            task.snapshot?.phase != DownloadPhase.failed &&
+            task.snapshot?.phase != DownloadPhase.cancelled);
+  }
 
-  /// 已经被用户丢弃的任务 id。
-  ///
-  /// 丢弃的流程是「先让下载停下来，再删文件」。下载那边停下来之后
-  /// 还会走一段收尾流程（写历史、刷新界面），这里用这个标记告诉它：
-  /// 这个任务已经被删了，别再把它复活到界面上。
-  String? _discardedTaskId;
+  set downloading(bool value) => _ensureSelectedSession().legacyRunning = value;
 
-  DownloadSnapshot? snapshot;
-  bool downloading = false;
   bool _disposed = false;
 
-  /// 等待下载的链接队列，应用重启后仍会恢复。
-  List<String> queuedUrls = [];
+  /// 队列由独立会话派生；旧 API 的下标、持久化与 UI 仍然可用。
+  List<String> get queuedUrls =>
+      queueTasks.map((task) => task.inputUrl).toList(growable: false);
 
   /// 可以续传的未完成任务，应用重启后仍会恢复。
   List<IncompleteTask> incompleteTasks = [];
 
   bool copyingToFolder = false;
   double copyProgress = 0.0;
+  String? _copyTaskId;
+
+  int _copyDone = 0;
+  int _copyTotal = 0;
+  DownloadSnapshot? _notificationTask;
+  final AndroidNotificationThrottle _notificationThrottle =
+      AndroidNotificationThrottle();
+  bool _notificationServiceActive = false;
+  bool _notificationPermissionRequested = false;
+  Timer? _notificationFlushTimer;
 
   String? _androidInternalDir;
   String? lastFolderUri;
@@ -192,7 +577,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.3.1';
+  String currentAppVersion = '3.3.2';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -241,7 +626,6 @@ class AppController extends ChangeNotifier {
   }
 
   int _taskSeq = 0;
-  bool _queueRunning = false;
   bool _copyCancelled = false;
   StreamSubscription<Map<String, dynamic>>? _nativeSub;
 
@@ -284,7 +668,9 @@ class AppController extends ChangeNotifier {
     if (initialized || _initializing || _disposed) return;
     _initializing = true;
     _listenNativeEvents();
+    _syncDesktopProtection();
     unawaited(NativeBridge.loadAndroidAbi());
+    var legacyQueue = <String>[];
     try {
       final info = await PackageInfo.fromPlatform();
       currentAppVersion = info.version;
@@ -292,8 +678,8 @@ class AppController extends ChangeNotifier {
     try {
       final (loadedSettings, loadedHistory, loadedQueue) = await _store.load();
       settings = loadedSettings;
-      history = loadedHistory;
-      queuedUrls = loadedQueue;
+      history = _uniqueHistory(loadedHistory);
+      legacyQueue = loadedQueue;
       if (NativeBridge.isDesktop &&
           (settings.downloadDir == null || settings.downloadDir!.isEmpty)) {
         settings.downloadDir = await NativeBridge.defaultDownloadDir();
@@ -310,17 +696,30 @@ class AppController extends ChangeNotifier {
         for (final item in recent) GitHubRepository.fromJson(item),
       ].where((r) => r.owner.isNotEmpty && r.name.isNotEmpty).toList();
     } catch (_) {}
+    await _restoreTaskJournal(legacyQueue);
     initialized = true;
     _initializing = false;
     _safeNotify();
     if (isAndroid) unawaited(_verifyAndroidDirectoryAccess());
     await refreshIncompleteTasks();
+    final network = await _ensureNetwork();
+    if (network.online) {
+      unawaited(_scheduleQueuedAndRecovery(startup: true));
+    }
     // 首屏之后再查版本：它不影响任何本地功能，不该跟启动抢时间。
     unawaited(
       Future<void>.delayed(const Duration(seconds: 2), () async {
         if (!_disposed) await checkUpdate();
       }),
     );
+  }
+
+  Future<void> _requestNotificationPermissionOnce() async {
+    if (_notificationPermissionRequested || _disposed) return;
+    _notificationPermissionRequested = true;
+    final granted = await NativeBridge.requestNotificationPermission();
+    if (_disposed || granted != false) return;
+    _emitNotice('通知权限未开启；下载仍会继续，进度与操作可在应用内查看');
   }
 
   Future<void> _verifyAndroidDirectoryAccess() async {
@@ -343,24 +742,527 @@ class AppController extends ChangeNotifier {
   void _listenNativeEvents() {
     if (!isAndroid) return;
     _nativeSub = NativeBridge.nativeEvents.listen((event) {
-      if (event['type'] != 'copyProgress') return;
-      final done = (event['done'] as num?)?.toDouble() ?? 0.0;
-      final total = (event['total'] as num?)?.toDouble() ?? 0.0;
-      copyProgress = total > 0
-          ? (done / total).clamp(0.0, 1.0).toDouble()
+      final type = event['type'];
+      if (type == 'notificationAction') {
+        unawaited(_handleNotificationAction(event['action'] as String?));
+        return;
+      }
+      if (type != 'copyProgress' || !copyingToFolder) return;
+      _copyDone = (event['done'] as num?)?.toInt() ?? 0;
+      final eventTotal = (event['total'] as num?)?.toInt() ?? 0;
+      if (eventTotal > 0) _copyTotal = eventTotal;
+      copyProgress = _copyTotal > 0
+          ? (_copyDone / _copyTotal).clamp(0.0, 1.0).toDouble()
           : 0.0;
       _safeNotify();
     }, onError: (_) {});
   }
 
   void _safeNotify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _syncNotification();
+    DesktopWindow.activeTaskCount = activeTaskCount;
+    DesktopWindow.protectClose = settings.confirmCloseWithActiveTasks;
+    notifyListeners();
+  }
+
+  /// 供主窗口关闭协商读取；控制器本身不弹 UI。
+  /// 无活动任务时应直接关闭，是否提示由主会话决定。
+  Future<DesktopCloseDecision> Function()? get requestCloseDecision => null;
+
+  bool shouldProtectClose() =>
+      settings.confirmCloseWithActiveTasks && hasActiveTasks;
+
+  Future<TaskJournalStore> _ensureJournal() async {
+    final existing = _journal;
+    if (existing != null) return existing;
+    TaskJournalStore journal;
+    if (_journalOverride != null) {
+      journal = _journalOverride;
+    } else {
+      String path;
+      if (!kIsWeb && Platform.isWindows) {
+        path = WindowsStorePaths.current().file(
+          TaskJournalStore.defaultFileName,
+        );
+      } else {
+        try {
+          final docs = await getApplicationDocumentsDirectory();
+          final dir = Directory(
+            '${docs.path}${Platform.pathSeparator}inkfetch',
+          );
+          await dir.create(recursive: true);
+          path =
+              '${dir.path}${Platform.pathSeparator}'
+              '${TaskJournalStore.defaultFileName}';
+        } catch (_) {
+          path =
+              '${Directory.systemTemp.path}${Platform.pathSeparator}'
+              '${TaskJournalStore.defaultFileName}';
+        }
+      }
+      journal = TaskJournalStore.path(path);
+    }
+    _journal = journal;
+    return journal;
+  }
+
+  DownloadTaskStatus _journalStatus(DownloadTaskSession task) {
+    if (!task.queuePaused &&
+        (task.awaitingNetworkConfirmation ||
+            task.waitingForNetwork ||
+            (task.queued && task.snapshot?.phase == DownloadPhase.paused))) {
+      return DownloadTaskStatus.queued;
+    }
+    if (task.copyPending) return DownloadTaskStatus.copyPending;
+    return switch (task.snapshot?.phase) {
+      DownloadPhase.preparing => DownloadTaskStatus.preparing,
+      DownloadPhase.downloading ||
+      DownloadPhase.verifying => DownloadTaskStatus.downloading,
+      DownloadPhase.paused => DownloadTaskStatus.paused,
+      DownloadPhase.completed => DownloadTaskStatus.completed,
+      DownloadPhase.failed => DownloadTaskStatus.failed,
+      DownloadPhase.cancelled => DownloadTaskStatus.cancelled,
+      null =>
+        task.queued ? DownloadTaskStatus.queued : DownloadTaskStatus.preparing,
+    };
+  }
+
+  DownloadTaskRecord _journalRecord(DownloadTaskSession task) {
+    final snapshot = task.snapshot;
+    final status = _journalStatus(task);
+    final queueIndex = queueTasks.indexOf(task);
+    final parsed = task.parsed;
+    final report = task.report;
+    return DownloadTaskRecord(
+      taskId: task.taskId,
+      url: task.inputUrl,
+      filename: snapshot?.filename ?? parsed?.filename ?? '准备下载',
+      destPath: task.destPath.isNotEmpty
+          ? task.destPath
+          : (snapshot?.destPath ?? ''),
+      savedUri: task.savedUri ?? snapshot?.savedUri,
+      folderUri: task.folderUri ?? settings.androidTreeUri,
+      totalBytes: snapshot?.total ?? report?.totalSize ?? 0,
+      downloadedBytes: snapshot?.downloaded ?? 0,
+      status: status,
+      queueIndex: queueIndex < 0 ? _tasks.indexOf(task) : queueIndex,
+      createdAt: task.createdAt,
+      updatedAt: DateTime.now(),
+      errorStage: task.lastErrorStage,
+      error: snapshot?.error ?? task.saveNote,
+      allowMetered: task.allowMetered,
+      parsedJson: report != null
+          ? {'report': report.toJson()}
+          : parsed?.toJson(),
+    );
+  }
+
+  Future<void> _upsertJournal(
+    DownloadTaskSession task, {
+    bool persist = true,
+    int? generation,
+  }) {
+    if (task.taskId.isEmpty || task.deleteRequested || task.dismissed) {
+      return Future.value();
+    }
+    final record = _journalRecord(task);
+    final previous = task.journalWriteChain;
+    final write = previous.catchError((_) {}).then((_) async {
+      if (generation != null && generation != task.runGeneration) return;
+      if (task.deleteRequested || task.dismissed) return;
+      try {
+        final journal = await _ensureJournal();
+        await journal.upsert(record, persist: persist);
+      } catch (_) {
+        // 日志失败不能阻断下载；旧 AppStore 队列/历史仍保留兼容路径。
+      }
+    });
+    task.journalWriteChain = write;
+    return write;
+  }
+
+  Future<void> _removeJournal(
+    String taskId, {
+    DownloadTaskSession? task,
+  }) async {
+    final session =
+        task ?? _tasks.where((item) => item.taskId == taskId).firstOrNull;
+    if (session != null) await session.journalWriteChain;
+    try {
+      await (await _ensureJournal()).remove(taskId);
+    } catch (_) {}
+  }
+
+  Future<void> _persistQueue() {
+    final write = _queueWriteChain.catchError((_) {}).then((_) async {
+      // 不使用调用发生时的旧列表：等待日志期间用户可能已移出队列。
+      final ordered = queueTasks.where((task) => !task.dismissed).toList();
+      await _store.saveQueue([for (final task in ordered) task.inputUrl]);
+      try {
+        final journal = await _ensureJournal();
+        await journal.reorder([
+          for (final task in _tasks)
+            if (!task.dismissed) task.taskId,
+        ]);
+        for (var i = 0; i < ordered.length; i++) {
+          await journal.upsert(
+            _journalRecord(ordered[i]).copyWith(queueIndex: i),
+            persist: false,
+          );
+        }
+        await journal.save();
+      } catch (_) {}
+    });
+    _queueWriteChain = write;
+    return write;
+  }
+
+  Future<NetworkStatus> _ensureNetwork() async {
+    final existing = _networkStatus;
+    if (existing != null) return existing.current;
+    final service = _networkStatusOverride ?? NetworkStatusService();
+    _networkStatus = service;
+    if (!_networkListening) {
+      _networkListening = true;
+      _lastNetworkStatus = service.current;
+      _networkSub = service.changes.listen(_onNetworkChanged);
+      unawaited(() async {
+        try {
+          await service.start();
+          if (!_disposed) _lastNetworkStatus = service.current;
+        } catch (_) {}
+      }());
+    }
+    try {
+      return await service.check();
+    } catch (_) {
+      return service.current;
+    }
+  }
+
+  Future<void> _onNetworkChanged(NetworkStatus next) async {
+    if (_disposed) return;
+    final previous = _lastNetworkStatus;
+    _lastNetworkStatus = next;
+    final transportChanged = previous.transport != next.transport;
+    final meteredChanged = previous.isMetered != next.isMetered;
+    _safeNotify();
+    if (transportChanged || meteredChanged) {
+      sharedIpPool.invalidateNetwork(
+        '${next.transport.name}:${next.metered ?? 'unknown'}',
+      );
+    }
+    if ((transportChanged || meteredChanged) &&
+        previous.online &&
+        next.online) {
+      // 不尝试在旧 TCP/TLS 连接上“漂移”。主动取消当前 job，并保留断点，
+      // 结果按可恢复失败处理，绝不能标记为用户取消。
+      for (final task in _tasks.toList()) {
+        final job = task.job;
+        if (job == null || task.snapshot?.phase == DownloadPhase.paused) {
+          continue;
+        }
+        task.networkInterrupted = true;
+        task.autoResume = true;
+        job.cancel();
+      }
+    }
+    if (next.online) await _scheduleQueuedAndRecovery();
+    // 只在真正恢复联网时扫描一次磁盘断点；普通传输/计费切换不重复扫描。
+    if (!previous.online && next.online) {
+      await refreshIncompleteTasks();
+    }
+  }
+
+  /// 启动时恢复日志。旧 queue 只保存 URL，因此为它们分配新 taskId；
+  /// 日志中相同 URL/路径的记录优先复用，避免重复任务和重复历史。
+  Future<void> _restoreTaskJournal(List<String> legacyQueue) async {
+    try {
+      final journal = await _ensureJournal();
+      final records = await journal.load();
+      final knownUrls = <String>{
+        for (final entry in history)
+          if (entry.status == 'completed' ||
+              entry.status == 'cancelled' ||
+              entry.copyPending)
+            entry.url,
+      };
+      for (final record in records) {
+        // 旧 queue 只有 URL。任何已有日志终态都必须先占位，否则遗留队列
+        // 会把已完成、已取消或等待仅重试保存的项目重新下载一遍。
+        knownUrls.add(record.url);
+      }
+      for (final record in records) {
+        if (record.status == DownloadTaskStatus.completed ||
+            record.status == DownloadTaskStatus.cancelled) {
+          continue;
+        }
+        if (record.status == DownloadTaskStatus.copyPending) {
+          // 仅重试保存由历史入口负责；这里不创建新的下载会话。
+          continue;
+        }
+        final parsedJson = record.parsedJson;
+        ParsedUrl? parsed;
+        ProbeReport? report;
+        try {
+          if (parsedJson != null && parsedJson['report'] is Map) {
+            report = ProbeReport.fromJson(
+              Map<String, dynamic>.from(parsedJson['report'] as Map),
+            );
+            parsed = report.parsed;
+          } else if (parsedJson != null) {
+            parsed = ParsedUrl.fromJson(parsedJson);
+          }
+        } catch (_) {}
+        // failed/paused 以及进程退出时的 downloading/preparing 都只进入
+        // 恢复中心；只有用户此前明确排在队列里的项允许启动后自动执行。
+        final queued = record.status == DownloadTaskStatus.queued;
+        final interrupted =
+            record.status == DownloadTaskStatus.downloading ||
+            record.status == DownloadTaskStatus.preparing;
+        final snapshot = DownloadSnapshot(
+          taskId: record.taskId,
+          phase: switch (record.status) {
+            DownloadTaskStatus.paused => DownloadPhase.paused,
+            DownloadTaskStatus.failed ||
+            DownloadTaskStatus.downloading ||
+            DownloadTaskStatus.preparing => DownloadPhase.failed,
+            DownloadTaskStatus.cancelled => DownloadPhase.cancelled,
+            _ => DownloadPhase.paused,
+          },
+          filename: record.filename,
+          destPath: record.destPath,
+          downloaded: record.downloadedBytes,
+          total: record.totalBytes,
+          speedBps: 0,
+          etaSecs: null,
+          elapsedMs: 0,
+          sites: const [],
+          chunkMap: const [],
+          chunkSize: 0,
+          sha256: null,
+          error:
+              record.error ??
+              (interrupted ? '上次下载在进程退出时中断；确认后可从已落盘断点继续' : null),
+          savedUri: record.savedUri,
+          progress: record.totalBytes > 0
+              ? (record.downloadedBytes / record.totalBytes).clamp(0.0, 1.0)
+              : 0,
+        );
+        final task = DownloadTaskSession(
+          taskId: record.taskId,
+          inputUrl: record.url,
+          createdAt: record.createdAt,
+          parsed: parsed,
+          report: report,
+          destPath: record.destPath,
+          snapshot: snapshot,
+          queued: queued,
+          autoStartQueued: queued,
+          autoResume: false,
+          allowMetered: record.allowMetered,
+        );
+        task.folderUri = record.folderUri;
+        task.savedUri = record.savedUri;
+        task.preparationMessage = '';
+        task.recoveredFromJournal = true;
+        task.recoveryCategory = record.errorCategory;
+        task.lastErrorStage = record.errorStage;
+        if (record.destPath.isNotEmpty &&
+            !record.destPath.startsWith('content://') &&
+            record.downloadedBytes > 0) {
+          try {
+            task.destinationMissing = !await File(record.destPath).exists();
+          } catch (_) {}
+        }
+        _tasks.add(task);
+      }
+      for (final url in legacyQueue) {
+        if (knownUrls.contains(url)) continue;
+        _enqueue(url, notify: false);
+      }
+      if (_tasks.isNotEmpty) {
+        _tasks.sort((a, b) {
+          final ai = records
+              .where((r) => r.taskId == a.taskId)
+              .map((r) => r.queueIndex)
+              .firstOrNull;
+          final bi = records
+              .where((r) => r.taskId == b.taskId)
+              .map((r) => r.queueIndex)
+              .firstOrNull;
+          final byIndex = (ai ?? 1 << 30).compareTo(bi ?? 1 << 30);
+          return byIndex != 0 ? byIndex : a.createdAt.compareTo(b.createdAt);
+        });
+        // 优先选中已有实际进度或目标文件的恢复任务；0 字节的中断准备
+        // 记录不应遮住用户真正关心的暂停/失败下载。
+        final preferred = _tasks
+            .where(
+              (task) =>
+                  task.destPath.isNotEmpty &&
+                  ((task.snapshot?.downloaded ?? 0) > 0 ||
+                      (task.snapshot?.total ?? 0) > 0),
+            )
+            .firstOrNull;
+        selectedTaskId = (preferred ?? _tasks.first).taskId;
+      }
+    } catch (_) {}
+  }
+
+  void _syncDesktopProtection() {
+    DesktopWindow.activeTaskCount = activeTaskCount;
+    DesktopWindow.protectClose = settings.confirmCloseWithActiveTasks;
   }
 
   void _emitNotice(String message) {
     notice = message;
     noticeSeq++;
     _safeNotify();
+  }
+
+  void _stopNotificationService() {
+    _notificationFlushTimer?.cancel();
+    _notificationFlushTimer = null;
+    if (!_notificationServiceActive) return;
+    _notificationServiceActive = false;
+    _notificationThrottle.reset();
+    unawaited(NativeBridge.stopDownloadNotification());
+  }
+
+  void _syncNotification() {
+    if (_disposed || !isAndroid) return;
+    final selected = selectedTask;
+    final otherActive = activeTasks
+        .where((task) => task.taskId != selected?.taskId)
+        .firstOrNull;
+    final notificationTask = copyingToFolder
+        ? null
+        : (selected?.isActive == true ? selected : otherActive ?? selected);
+    final current = copyingToFolder
+        ? _notificationTask
+        : notificationTask?.snapshot;
+    // 下载内核发出终态时 job 尚未清空，保留服务到结果收尾；所有任务结束
+    // 且复制也结束后立即停止，避免失败通知误显示成“准备中”。
+    final settled =
+        activeTasks.isEmpty &&
+        !copyingToFolder &&
+        (current?.phase == DownloadPhase.completed ||
+            current?.phase == DownloadPhase.failed ||
+            current?.phase == DownloadPhase.cancelled);
+    if (current == null ||
+        settled ||
+        (activeTasks.isEmpty && !copyingToFolder)) {
+      _stopNotificationService();
+      return;
+    }
+
+    final String phase;
+    final String text;
+    final int done;
+    final int total;
+    final bool indeterminate;
+    if (copyingToFolder) {
+      phase = 'copying';
+      done = _copyDone;
+      total = _copyTotal;
+      indeterminate = total <= 0;
+      final percent = total > 0
+          ? '${((done / total).clamp(0.0, 1.0) * 100).floor()}% · '
+          : '';
+      text = total > 0
+          ? '正在保存到所选文件夹 · $percent'
+                '${humanBytes(done)} / ${humanBytes(total)}'
+          : '正在保存到所选文件夹 · 已复制 ${humanBytes(done)}';
+    } else {
+      final snap = current;
+      phase = switch (snap.phase) {
+        DownloadPhase.preparing => 'preparing',
+        DownloadPhase.downloading => 'downloading',
+        DownloadPhase.paused => 'paused',
+        DownloadPhase.verifying => 'verifying',
+        DownloadPhase.completed => 'completed',
+        DownloadPhase.failed => 'failed',
+        DownloadPhase.cancelled => 'cancelled',
+      };
+      final verifyingUncertain =
+          phase == 'verifying' && snap.verifiedBytes == null;
+      done = phase == 'verifying' ? (snap.verifiedBytes ?? 0) : snap.downloaded;
+      total = phase == 'verifying' && (snap.verifyTotalBytes ?? 0) > 0
+          ? (snap.verifyTotalBytes ?? snap.total)
+          : snap.total;
+      indeterminate = phase == 'preparing' || verifyingUncertain || total <= 0;
+      final percent = total > 0
+          ? '${((done / total).clamp(0.0, 1.0) * 100).floor()}% · '
+          : '';
+      text = switch (phase) {
+        'preparing' => notificationTask?.preparationMessage ?? '正在准备下载…',
+        'verifying' when verifyingUncertain => '正在校验 SHA-256，进度不确定',
+        'verifying' when total > 0 =>
+          '正在校验 SHA-256 · $percent${humanBytes(done)} / ${humanBytes(total)}',
+        'verifying' => '正在校验 SHA-256 · 已校验 ${humanBytes(done)}',
+        'completed' => '下载完成，正在处理保存结果…',
+        'failed' => '下载失败，正在整理错误信息…',
+        'cancelled' => '下载已取消',
+        _ when total <= 0 =>
+          '${phase == 'paused' ? '已暂停' : '下载中'} · 已下载 ${humanBytes(done)}',
+        _ => [
+          '${phase == 'paused' ? '已暂停' : '下载中'} · $percent'
+              '${humanBytes(done)} / ${humanBytes(total)}',
+          if (phase == 'downloading' && snap.speedBps > 0)
+            humanSpeed(snap.speedBps),
+          if (phase == 'downloading' && snap.etaSecs != null)
+            '剩余 ${humanDuration(snap.etaSecs)}',
+        ].join(' · '),
+      };
+    }
+
+    final now = DateTime.now();
+    if (!_notificationThrottle.shouldSend(now)) {
+      _notificationFlushTimer ??= Timer(
+        _notificationThrottle.untilNextAllowed(now),
+        () {
+          _notificationFlushTimer = null;
+          _syncNotification();
+        },
+      );
+      return;
+    }
+    _notificationFlushTimer?.cancel();
+    _notificationFlushTimer = null;
+    final state = AndroidNotificationState(
+      fileName: current.filename,
+      phase: phase,
+      text: text,
+      done: done,
+      total: total,
+      indeterminate: indeterminate,
+    );
+    if (!_notificationServiceActive) {
+      _notificationServiceActive = true;
+      unawaited(NativeBridge.startDownloadNotification(state));
+    } else {
+      unawaited(NativeBridge.updateDownloadNotification(state));
+    }
+  }
+
+  Future<void> _handleNotificationAction(String? action) async {
+    switch (action) {
+      case 'open':
+        setTab(1);
+      case 'pause':
+        pauseDownload();
+      case 'resume':
+        resumeDownload();
+      case 'cancel':
+        if (copyingToFolder) {
+          await cancelFolderCopy();
+        } else if (snapshot?.phase == DownloadPhase.verifying) {
+          cancelVerification();
+        } else {
+          cancelDownload();
+        }
+    }
   }
 
   /// 中性提示：操作已生效（复制、删除这类不需要确认也无须担心的）。
@@ -552,8 +1454,33 @@ class AppController extends ChangeNotifier {
 
   /// 从搜索结果直接下载，不强制用户先做完整镜像测速。
   Future<void> downloadParsed(ParsedUrl target) async {
-    setResolvedUrl(target);
-    await startDownload();
+    final existing = selectedTask;
+    final isBlankPlaceholder =
+        existing != null &&
+        existing.inputUrl.trim().isEmpty &&
+        existing.parsed == null &&
+        existing.snapshot == null &&
+        existing.destPath.isEmpty &&
+        existing.result == null &&
+        existing.report == null;
+    if (isBlankPlaceholder) {
+      // 只有从未形成真实下载的空占位才复用；失败、完成、暂停或运行中的
+      // A 都不能在这里被改写成 B，否则 startDownload 新建 B 后会留下
+      // 被串改的 A、失效报告或错误的 IP 恢复目标。
+      existing
+        ..inputUrl = target.normalized
+        ..parsed = target
+        ..report = null
+        ..reportUrl = null;
+    }
+    // url + resolved 明确要求 startDownload 使用目标身份；若上面未复用
+    // 空占位，这里会创建唯一的新任务，且绝不调用 setResolvedUrl 改 A。
+    await startDownload(
+      taskId: isBlankPlaceholder ? existing.taskId : null,
+      url: target.normalized,
+      resolved: target,
+      showProgress: false,
+    );
   }
 
   Future<void> downloadUrl(String url) async {
@@ -594,55 +1521,122 @@ class AppController extends ChangeNotifier {
   /// 界面层遇到需要告诉用户的问题时用这个，不要直接弹 SnackBar。
   void notifyError(String message) => _emitNotice(message);
 
-  Future<ProbeReport?> probe({bool silent = false, bool force = false}) async {
-    if (probing || downloading) return null;
-    if (!force && report != null && reportUrl != null && _probedAt != null) {
+  Future<ProbeReport?> probe({
+    bool silent = false,
+    bool force = false,
+    bool includeIpFallback = false,
+    String? taskId,
+  }) async {
+    final task = taskId == null ? _ensureSelectedSession() : _taskById(taskId);
+    if (task == null || task.job != null || task.probing) return null;
+    if (!force &&
+        task.report != null &&
+        task.reportUrl != null &&
+        task.probedAt != null) {
       try {
-        final current = parseGitHubUrl(urlInput);
-        if (current.normalized == reportUrl &&
-            DateTime.now().difference(_probedAt!).inMinutes < 2) {
+        final current = parseGitHubUrl(task.inputUrl);
+        if (current.normalized == task.reportUrl &&
+            DateTime.now().difference(task.probedAt!).inMinutes < 2) {
           if (!silent) _emitNotice('已使用最近 2 分钟的测试结果');
-          return report;
+          return task.report;
         }
       } catch (_) {}
     }
-    final resolvedTarget = parsed?.normalized == urlInput.trim()
-        ? parsed
+    final resolvedTarget = task.parsed?.normalized == task.inputUrl.trim()
+        ? task.parsed
         : null;
-    final probeSeq = ++_probeSeq;
+    final probeSeq = ++task.probeSeq;
+    final cancelToken = ProbeCancelToken();
+    task.probeCancelToken?.cancel();
+    task.probeCancelToken = cancelToken;
     probeError = null;
-    report = null;
-    reportUrl = null;
-    parsed = null;
-    probeMessage = '正在解析链接…';
-    probing = true;
+    task.lastError = null;
+    task.report = null;
+    task.reportUrl = null;
+    task.parsed = resolvedTarget;
+    task.probeMessage = '正在解析链接…';
+    task.probing = true;
     _safeNotify();
 
     try {
-      final parsedUrl = resolvedTarget ?? parseGitHubUrl(urlInput);
-      if (probeSeq != _probeSeq) return null;
-      parsed = parsedUrl;
+      cancelToken.throwIfCancelled();
+      final parsedUrl = resolvedTarget ?? parseGitHubUrl(task.inputUrl);
+      if (!_probeCurrent(task, probeSeq, cancelToken)) return null;
+      task.parsed = parsedUrl;
       _safeNotify();
-      final tested = probeSourcesOverride != null
-          ? await probeSourcesOverride!(parsedUrl)
-          : await probeSources(
-              parsedUrl,
-              ProbeOptions(
-                maxTotalConnections: settings.maxConnections,
-                probeBytes: settings.deepProbeAll ? 1024 * 1024 : 128 * 1024,
-              ),
-              disabledMirrors: settings.disabledMirrors,
-              onProgress: (message) {
-                if (probeSeq != _probeSeq) return;
-                probeMessage = message;
-                _safeNotify();
-              },
-            );
-      if (probeSeq != _probeSeq) return null;
-      report = tested;
-      reportUrl = parsedUrl.normalized;
-      _probedAt = DateTime.now();
-      probeMessage = '';
+      final override = probeSourcesOverride;
+      final ipProbeOverride = ipSourceProbeOverrideForTest;
+      var ipSources = const <SourceProbe>[];
+      if (includeIpFallback) {
+        // 无论候选由普通失败重试还是用户显式“换源”准备，都记录本轮已尝试。
+        // 否则显式 probe 后的 retryTask 会把同一任务当成“尚未自动恢复”，
+        // 立刻再准备一次并清空刚生成的报告。
+        task.ipFallbackAttempted = true;
+        final host = Uri.tryParse(parsedUrl.normalized)?.host;
+        if (host != null && host.isNotEmpty) {
+          // retryTask(prepareIpFallback:) 已经为这一轮准备过；不要在紧随
+          // 其后的 probe 中重复做 DNS/DoH/TLS 验证。显式 includeIpFallback
+          // 的新探测仍会重新准备一次。
+          if (force || !task.useIpCandidatesOnNextProbe) {
+            await _prepareIpFallback(parsedUrl);
+          }
+          task.useIpCandidatesOnNextProbe = true;
+          final ready = _ipBridge.readyIps(host);
+          if (ready.isNotEmpty) {
+            if (ipProbeOverride != null) {
+              ipSources = await ipProbeOverride(
+                host: host,
+                url: parsedUrl.normalized,
+                ips: ready,
+              );
+            } else if (override == null) {
+              ipSources = await probeIpSources(
+                host: host,
+                url: parsedUrl.normalized,
+                ips: ready,
+                bridge: _ipBridge,
+              );
+            }
+          }
+        }
+      }
+      final cancelableOverride = cancelableProbeOverrideForTest;
+      final extrasOverride = probeSourcesWithExtrasOverrideForTest;
+      final tested =
+          _probeByUrlForTest[parsedUrl.normalized] ??
+          (extrasOverride != null
+              ? await extrasOverride(parsedUrl, ipSources)
+              : cancelableOverride != null
+              ? await cancelableOverride(parsedUrl, cancelToken)
+              : override != null
+              ? await override(parsedUrl)
+              : await probeSources(
+                  parsedUrl,
+                  ProbeOptions(
+                    maxTotalConnections: settings.maxConnections,
+                    probeBytes: settings.deepProbeAll
+                        ? 1024 * 1024
+                        : 128 * 1024,
+                  ),
+                  disabledMirrors: settings.disabledMirrors,
+                  extraSources: ipSources,
+                  cancelToken: cancelToken,
+                  onProgress: (message) {
+                    if (!_probeCurrent(task, probeSeq, cancelToken)) return;
+                    task.probeMessage = message;
+                    _safeNotify();
+                  },
+                ));
+      if (!_probeCurrent(task, probeSeq, cancelToken)) return null;
+      task.report = tested;
+      task.reportUrl = parsedUrl.normalized;
+      task.probedAt = DateTime.now();
+      task.probeMessage = '';
+      if (includeIpFallback) {
+        // 只有当前代次的统一探测真正完成后才消费候选意图。失败、取消和
+        // 被新代次取代时保留原值，让后续有效重试仍能带入已准备的 IP。
+        task.useIpCandidatesOnNextProbe = false;
+      }
       if (!silent) {
         final plan = tested.plan;
         _emitNotice(
@@ -652,19 +1646,55 @@ class AppController extends ChangeNotifier {
       }
       return tested;
     } catch (error) {
-      if (probeSeq != _probeSeq) return null;
-      probeError = error is UrlParseException
+      if (!_probeCurrent(task, probeSeq, cancelToken) ||
+          error is ProbeCancelled) {
+        return null;
+      }
+      final message = error is UrlParseException
           ? error.message
           : _friendly(error);
-      probeMessage = '';
-      if (!silent) _emitNotice(probeError!);
+      task.lastError = message;
+      if (selectedTaskId == task.taskId) probeError = message;
+      task.probeMessage = '';
+      if (!silent) _emitNotice(message);
       return null;
     } finally {
-      if (probeSeq == _probeSeq) {
-        probing = false;
+      if (identical(task.probeCancelToken, cancelToken)) {
+        task.probeCancelToken = null;
+      }
+      if (probeSeq == task.probeSeq && !task.deleteRequested) {
+        task.probing = false;
         _safeNotify();
       }
     }
+  }
+
+  bool _probeCurrent(
+    DownloadTaskSession task,
+    int seq,
+    ProbeCancelToken token,
+  ) =>
+      !_disposed &&
+      !task.deleteRequested &&
+      seq == task.probeSeq &&
+      !token.isCancelled;
+
+  DownloadTaskSession? _taskById(String id) {
+    for (final task in _tasks) {
+      if (task.taskId == id) return task;
+    }
+    return null;
+  }
+
+  void selectTask(String taskId) {
+    if (_taskById(taskId) == null || selectedTaskId == taskId) return;
+    selectedTaskId = taskId;
+    probeError = null;
+    _safeNotify();
+  }
+
+  void selectTaskForSnapshot(String taskId) {
+    if (_taskById(taskId) != null) selectedTaskId = taskId;
   }
 
   String _newTaskId() {
@@ -672,81 +1702,640 @@ class AppController extends ChangeNotifier {
     return 'task-${DateTime.now().millisecondsSinceEpoch}-$_taskSeq';
   }
 
-  Future<void> startDownload() async {
-    if (preparing || probing) return;
-    if (downloading) {
-      // 正在下载时再次点击，把链接加入队列而不是直接丢弃。
-      final trimmed = urlInput.trim();
-      if (trimmed.isNotEmpty) _enqueue(trimmed);
-      return;
-    }
+  bool _allPaused = false;
+  bool get allPaused => _allPaused;
+  final Set<String> _startingTaskIds = <String>{};
+  bool _scheduling = false;
+  bool _scheduleAgain = false;
+  bool _meteredAllowedThisSession = false;
+  Future<void> _copyChain = Future<void>.value();
 
-    final preparationSeq = ++_preparationSeq;
-    final taskId = _newTaskId();
-    final startedAt = DateTime.now();
-    final trimmedUrl = urlInput.trim();
+  int get connectionBudget => math.min(settings.maxConnections, 48);
+
+  /// 为并发任务预留公平份额；settings.maxConcurrentTasks 会被限制在 1～3。
+  int get fairTaskConnections =>
+      math.max(1, connectionBudget ~/ settings.maxConcurrentTasks.clamp(1, 3));
+
+  int get allocatedConnections => _tasks
+      .where(
+        (task) =>
+            !task.deleteRequested &&
+            (task.job != null || task.preparing || task.finishing),
+      )
+      .fold(0, (sum, task) => sum + task.maxConnections);
+
+  /// 每个 job 创建时领取自己的配额；其他活动任务已领取的部分先扣除，
+  /// 因此所有 job.maxConnections 之和不会超过全局软预算（且 ≤48）。
+  int connectionQuotaFor(DownloadTaskSession task) {
+    final usedByOthers = _tasks
+        .where(
+          (other) =>
+              other.taskId != task.taskId &&
+              !other.deleteRequested &&
+              (other.job != null || other.preparing || other.finishing),
+        )
+        .fold(
+          0,
+          (sum, other) =>
+              sum +
+              (other.maxConnections > 0
+                  ? other.maxConnections
+                  : fairTaskConnections),
+        );
+    return math.min(fairTaskConnections, connectionBudget - usedByOthers);
+  }
+
+  /// 探测计划中的连接数是按单任务算出的；启动前必须按本任务配额缩减，
+  /// 否则 DownloadJob 的初始 _targetQuota 仍会沿用旧计划。
+  ProbeReport _reportWithQuota(ProbeReport report, int quota) {
+    final plan = report.plan;
+    if (plan.sites.isEmpty) return report;
+    final selected = plan.sites
+        .where((site) => site.connections > 0)
+        .take(quota)
+        .toList();
+    if (selected.isEmpty) return report;
+    final remaining = math.max(0, quota - selected.length);
+    final weights = selected.fold<int>(
+      0,
+      (sum, site) => sum + site.connections,
+    );
+    final sites = <SiteAllocation>[];
+    var distributed = 0;
+    for (var i = 0; i < selected.length; i++) {
+      final site = selected[i];
+      final extra = i == selected.length - 1
+          ? remaining - distributed
+          : weights == 0
+          ? remaining ~/ selected.length
+          : (remaining * site.connections / weights).floor();
+      distributed += extra;
+      sites.add(
+        SiteAllocation(
+          id: site.id,
+          name: site.name,
+          url: site.url,
+          lane: site.lane,
+          connections: math.max(1, 1 + extra),
+          score: site.score,
+          speedBps: site.speedBps,
+          maxConns: site.maxConns,
+        ),
+      );
+    }
+    return ProbeReport(
+      parsed: report.parsed,
+      sources: report.sources,
+      testedCount: report.testedCount,
+      usableCount: report.usableCount,
+      rangeCount: report.rangeCount,
+      totalSize: report.totalSize,
+      baselineHash: report.baselineHash,
+      plan: ThreadPlan(
+        totalConnections: sites.fold(0, (sum, site) => sum + site.connections),
+        chunkSize: plan.chunkSize,
+        chunkCount: plan.chunkCount,
+        sites: sites,
+        singleStream: plan.singleStream,
+        reason: plan.reason,
+      ),
+      expectedSha256: report.expectedSha256,
+      probedMs: report.probedMs,
+      pool: report.pool,
+    );
+  }
+
+  String? get pendingNetworkConfirmation {
+    for (final task in _tasks) {
+      if (task.awaitingNetworkConfirmation) return task.taskId;
+    }
+    return null;
+  }
+
+  DownloadTaskSession? get pendingNetworkConfirmationTask {
+    final id = pendingNetworkConfirmation;
+    return id == null ? null : _taskById(id);
+  }
+
+  DownloadSnapshot _preparingSnapshot(
+    DownloadTaskSession task, {
+    String filename = '准备下载',
+    int total = 0,
+  }) {
+    final old = task.snapshot;
+    return DownloadSnapshot(
+      taskId: task.taskId,
+      phase: DownloadPhase.preparing,
+      filename: old?.filename ?? filename,
+      destPath: task.destPath,
+      downloaded: old?.downloaded ?? 0,
+      total: old?.total ?? total,
+      speedBps: 0,
+      etaSecs: null,
+      elapsedMs: old?.elapsedMs ?? 0,
+      sites: old?.sites ?? const [],
+      chunkMap: old?.chunkMap ?? const [],
+      chunkSize: old?.chunkSize ?? 0,
+      sha256: old?.sha256,
+      error: null,
+      savedUri: old?.savedUri,
+      progress: old?.progress ?? 0,
+      verifiedBytes: old?.verifiedBytes,
+      verifyTotalBytes: old?.verifyTotalBytes,
+    );
+  }
+
+  DownloadTaskSession _createTask(
+    String rawUrl, {
+    ParsedUrl? parsed,
+    ProbeReport? report,
+    bool select = true,
+  }) {
+    final normalized = rawUrl.trim();
     String filename = '准备下载';
     try {
-      final preview = parsed?.normalized == trimmedUrl
-          ? parsed
-          : parseGitHubUrl(trimmedUrl);
-      filename = preview?.filename ?? '准备下载';
+      final preview = parsed ?? parseGitHubUrl(normalized);
+      filename = preview.filename;
+      parsed = preview;
     } catch (_) {
-      // 真正的错误由下面的 probe 阶段给出，这里先保证任务卡有可读名称。
+      // 无效链接仍建立失败任务卡，由探测阶段给出可执行错误。
     }
-
-    // 在第一个 await 之前建立任务卡并切换视图，点击后下一帧就有反馈。
-    preparing = true;
-    preparationMessage = '正在解析链接与可用下载源…';
-    snapshot = DownloadSnapshot(
+    final taskId = _newTaskId();
+    final task = DownloadTaskSession(
       taskId: taskId,
-      phase: DownloadPhase.preparing,
-      filename: filename,
-      destPath: '',
-      downloaded: 0,
-      total: 0,
-      speedBps: 0,
-      etaSecs: null,
-      elapsedMs: 0,
-      sites: const [],
-      chunkMap: const [],
-      chunkSize: 0,
-      sha256: null,
-      error: null,
-      savedUri: null,
-      progress: 0,
+      inputUrl: normalized,
+      parsed: parsed,
+      report: report,
+      snapshot: DownloadSnapshot(
+        taskId: taskId,
+        phase: DownloadPhase.preparing,
+        filename: filename,
+        destPath: '',
+        downloaded: 0,
+        total: report?.totalSize ?? 0,
+        speedBps: 0,
+        etaSecs: null,
+        elapsedMs: 0,
+        sites: const [],
+        chunkMap: const [],
+        chunkSize: 0,
+        sha256: null,
+        error: null,
+        savedUri: null,
+        progress: 0,
+      ),
     );
-    tabIndex = 0;
-    downloadSection = 1;
-    _safeNotify();
+    _tasks.add(task);
+    if (select) selectedTaskId = task.taskId;
+    return task;
+  }
 
-    ProbeReport? current = report;
-    if (current == null || reportUrl != parsed?.normalized) {
-      current = await probe(silent: true);
-      if (preparationSeq != _preparationSeq) return;
-      if (current == null) {
-        await _failPreparation(probeError ?? '请先输入有效的下载链接');
-        return;
+  /// 兼容旧入口：无参数时使用搜索框/选中任务；[url]/[resolved] 用于连续
+  /// 添加不同资产，绝不覆盖正在准备的 A 的 parsed/report。
+  Future<DownloadTaskSession?> startDownload({
+    String? taskId,
+    String? url,
+    ParsedUrl? resolved,
+    bool? showProgress,
+    bool automatic = false,
+  }) async {
+    final trimmed = (url ?? urlInput).trim();
+    DownloadTaskSession? task;
+    if (taskId != null) {
+      task = _taskById(taskId);
+      if (task == null) return null;
+    } else if (url == null) {
+      final selected = selectedTask;
+      final canRetrySelected =
+          selected != null &&
+          selected.job == null &&
+          !selected.preparing &&
+          !selected.queued &&
+          (selected.snapshot?.phase == DownloadPhase.failed ||
+              selected.snapshot?.phase == DownloadPhase.cancelled ||
+              selected.snapshot?.phase == DownloadPhase.paused);
+      if (canRetrySelected) {
+        task = selected;
       }
     }
-    if (current.plan.totalConnections == 0 || current.plan.sites.isEmpty) {
-      await _failPreparation('没有可用下载源，请稍后重试或检查镜像设置');
-      return;
+
+    if (task == null) {
+      if (trimmed.isEmpty) {
+        _emitNotice('请先输入有效的下载链接');
+        return null;
+      }
+      final duplicate = _tasks
+          .where(
+            (item) =>
+                item.inputUrl == trimmed &&
+                !item.deleteRequested &&
+                (item.queued || item.preparing || item.job != null),
+          )
+          .firstOrNull;
+      if (duplicate != null && resolved == null) {
+        selectedTaskId = duplicate.taskId;
+        _emitNotice('该链接已在下载或队列中');
+        return duplicate;
+      }
+      task = _createTask(
+        trimmed,
+        parsed: resolved ?? (parsed?.normalized == trimmed ? parsed : null),
+        report: resolved == null && reportUrl == trimmed ? report : null,
+      );
+      unawaited(_upsertJournal(task));
     }
 
+    if (task.preparing || task.probing || task.job != null || task.finishing) {
+      return task;
+    }
+    if (task.awaitingNetworkConfirmation) return task;
+
+    if (showProgress ?? settings.openTransferAfterAdd) {
+      tabIndex = 1;
+      selectedTaskId = task.taskId;
+    }
+    _safeNotify();
+
+    if (!_allPaused || automatic) {
+      final started = await _tryStartTask(
+        task,
+        automatic: automatic,
+        userRetry: taskId != null,
+      );
+      if (started) await task.doneFuture;
+    } else {
+      task.queued = false;
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+      );
+      await _upsertJournal(task);
+    }
+    return task;
+  }
+
+  bool _occupiesDownloadSlot(DownloadTaskSession task) =>
+      task.preparing ||
+      task.job != null ||
+      task.finishing ||
+      task.legacyRunning ||
+      _startingTaskIds.contains(task.taskId);
+
+  Future<bool> _tryStartTask(
+    DownloadTaskSession task, {
+    required bool automatic,
+    bool userRetry = false,
+  }) async {
+    if (_startingTaskIds.contains(task.taskId)) return false;
+    if (userRetry) task.manualStartRequested = true;
+    _startingTaskIds.add(task.taskId);
+    try {
+      return await _tryStartTaskInner(
+        task,
+        automatic: automatic,
+        userRetry: userRetry,
+      );
+    } finally {
+      _startingTaskIds.remove(task.taskId);
+    }
+  }
+
+  Future<bool> _tryStartTaskInner(
+    DownloadTaskSession task, {
+    required bool automatic,
+    bool userRetry = false,
+  }) async {
+    if (_disposed ||
+        task.deleteRequested ||
+        task.cancelRequested ||
+        task.queuePaused ||
+        task.pauseRequested) {
+      return false;
+    }
+    final runningCount = _tasks
+        .where(
+          (other) =>
+              other.taskId != task.taskId &&
+              !other.deleteRequested &&
+              _occupiesDownloadSlot(other),
+        )
+        .length;
+    if (runningCount >= settings.maxConcurrentTasks) {
+      task.queued = true;
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: '等待空闲下载槽（最多同时 ${settings.maxConcurrentTasks} 个任务）',
+      );
+      await _upsertJournal(task);
+      return false;
+    }
+    final reservedByOthers = _tasks
+        .where(
+          (other) =>
+              other.taskId != task.taskId &&
+              !other.deleteRequested &&
+              _occupiesDownloadSlot(other),
+        )
+        .fold<int>(
+          0,
+          (sum, other) =>
+              sum +
+              (other.maxConnections > 0
+                  ? other.maxConnections
+                  : fairTaskConnections),
+        );
+    if (reservedByOthers >= connectionBudget) {
+      task.queued = true;
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: '等待全局连接预算释放；所有任务共享最多 $connectionBudget 条连接',
+      );
+      await _upsertJournal(task);
+      return false;
+    }
+
+    final network = await _ensureNetwork();
+    if (_disposed || task.deleteRequested || task.cancelRequested) {
+      if (task.deleteRequested) unawaited(_scheduleQueuedAndRecovery());
+      return false;
+    }
+    if (task.activeRunGenerations.isNotEmpty) {
+      task.queued = true;
+      return false;
+    }
+    if (task.queuePaused || task.pauseRequested) {
+      task
+        ..pauseRequested = false
+        ..queuePaused = true
+        ..queued = false
+        ..waitingForNetwork = false
+        ..awaitingNetworkConfirmation = false;
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: '已暂停；继续时会重新检查下载源和断点',
+      );
+      await _upsertJournal(task);
+      _safeNotify();
+      return false;
+    }
+    final manualStart = userRetry || task.manualStartRequested;
+    final mustRespectMeteredAuto =
+        automatic &&
+        !manualStart &&
+        (task.autoResume ||
+            task.networkInterrupted ||
+            task.autoStartQueued ||
+            task.recoveredFromJournal);
+    if (mustRespectMeteredAuto &&
+        !_networkPolicy.canAutoResume(
+          status: network,
+          autoResumeUnmeteredOnly: settings.autoResumeUnmeteredOnly,
+          userAllowedMetered: task.allowMetered || _meteredAllowedThisSession,
+        )) {
+      task.queued = true;
+      task.waitingForNetwork = true;
+      task.networkMessage = network.online
+          ? '当前为计费网络；已按设置暂停自动恢复，联网到非计费网络后继续'
+          : '等待可用网络；任务与断点会保留';
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: task.networkMessage,
+      );
+      await _upsertJournal(task);
+      _safeNotify();
+      return false;
+    }
+
+    final decision = _networkPolicy.evaluateStart(
+      status: network,
+      totalBytes:
+          task.report?.totalSize ??
+          ((task.snapshot?.total ?? 0) > 0 ? task.snapshot!.total : null),
+      confirmMobileData: settings.confirmMobileDataDownload,
+      thresholdMb: settings.mobileDataConfirmThresholdMb,
+      userAllowedThisSession:
+          manualStart || task.allowMetered || _meteredAllowedThisSession,
+    );
+    if (!decision.allowed) {
+      task.queued = true;
+      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: decision.reason,
+      );
+      if (decision.needsConfirmation) {
+        task.awaitingNetworkConfirmation = true;
+        task.networkMessage = decision.reason;
+        _emitNotice('${decision.reason}确认后才会开始：${task.inputUrl}');
+      } else {
+        task.waitingForNetwork = true;
+        task.networkMessage = decision.reason;
+        _emitNotice(decision.reason ?? '当前没有可用网络');
+      }
+      await _upsertJournal(task);
+      _safeNotify();
+      return false;
+    }
+
+    task
+      ..queued = false
+      ..queuePaused = false
+      ..manualStartRequested = false
+      ..waitingForNetwork = false
+      ..awaitingNetworkConfirmation = false
+      ..networkMessage = null
+      ..cancelRequested = false
+      ..networkInterrupted = false
+      ..pauseRequested = false;
+    unawaited(_runTask(task));
+    return true;
+  }
+
+  Future<void> confirmMeteredDownload([String? taskId]) async {
+    final task = taskId == null
+        ? pendingNetworkConfirmationTask
+        : _taskById(taskId);
+    if (task == null || !task.awaitingNetworkConfirmation) return;
+    task.allowMetered = true;
+    _meteredAllowedThisSession = true;
+    task.queuePaused = false;
+    task.awaitingNetworkConfirmation = false;
+    await _upsertJournal(task);
+    _safeNotify();
+    await _scheduleQueuedAndRecovery();
+  }
+
+  Future<void> cancelPendingStart([String? taskId]) async {
+    final task = taskId == null
+        ? pendingNetworkConfirmationTask
+        : _taskById(taskId);
+    if (task == null || !task.awaitingNetworkConfirmation) return;
+    task
+      ..awaitingNetworkConfirmation = false
+      ..queued = false
+      ..waitingForNetwork = false
+      ..cancelRequested = true;
+    task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+      phase: DownloadPhase.cancelled,
+      error: '已取消开始；未写入下载文件',
+    );
+    await _upsertJournal(task);
+    _safeNotify();
+  }
+
+  Future<void> _scheduleQueuedAndRecovery({bool startup = false}) async {
+    if (_disposed) return;
+    if (_scheduling) {
+      _scheduleAgain = true;
+      return;
+    }
+    _scheduling = true;
+    try {
+      do {
+        _scheduleAgain = false;
+        if (_allPaused) break;
+        for (final task in _tasks.toList()) {
+          if (_disposed) return;
+          final active =
+              task.preparing ||
+              task.job != null ||
+              task.finishing ||
+              task.legacyRunning;
+          if (active ||
+              task.deleteRequested ||
+              task.queuePaused ||
+              task.awaitingNetworkConfirmation ||
+              (!task.queued && !task.networkInterrupted)) {
+            continue;
+          }
+          final count = _tasks
+              .where(
+                (other) =>
+                    !other.deleteRequested && _occupiesDownloadSlot(other),
+              )
+              .length;
+          if (count >= settings.maxConcurrentTasks) break;
+          await _tryStartTask(
+            task,
+            automatic: true,
+            userRetry: task.manualStartRequested,
+          );
+        }
+      } while (_scheduleAgain);
+    } finally {
+      _scheduling = false;
+      _syncDesktopProtection();
+    }
+  }
+
+  Future<void> _runTask(DownloadTaskSession task) async {
+    if (task.deleteRequested) return;
+    final generation = ++task.runGeneration;
+    final completer = Completer<void>();
+    task.doneCompleter = completer;
+    task._runCompleters[generation] = completer;
+    task.activeRunGenerations.add(generation);
+    final preparationSeq = ++task.preparationSeq;
+    final prepareWatch = Stopwatch()..start();
+    task
+      ..preparing = true
+      ..pauseRequested = false
+      ..prepareMs = null
+      ..firstSourceMs = null
+      ..planReadyMs = null
+      ..firstFileRequestMs = null
+      ..lastErrorStage = null;
+    task.probing = false;
+    task.preparationMessage = '正在解析链接与可用下载源…';
+    task.snapshot = _preparingSnapshot(task);
+    _safeNotify();
+    await _upsertJournal(task);
+    if (!_preparationCurrent(task, preparationSeq) ||
+        generation != task.runGeneration ||
+        task.cancelRequested ||
+        task.deleteRequested) {
+      return _finishRun(task, generation: generation);
+    }
+
+    var filename = task.snapshot?.filename ?? '准备下载';
+    try {
+      final preview = task.parsed?.normalized == task.inputUrl
+          ? task.parsed
+          : parseGitHubUrl(task.inputUrl);
+      filename = preview?.filename ?? filename;
+      task.parsed ??= preview;
+    } catch (_) {
+      // 下面的 probe 会统一报告无效链接。
+    }
+    task.snapshot = task.snapshot?.copyWith(phase: DownloadPhase.preparing);
+    _safeNotify();
+
+    var current = task.report;
+    if (current == null ||
+        task.reportUrl != task.parsed?.normalized ||
+        task.parsed == null) {
+      current = await probe(
+        silent: true,
+        taskId: task.taskId,
+        includeIpFallback: task.useIpCandidatesOnNextProbe,
+      );
+      // IP 意图由 probe 按当前代次和成功结果消费；这里不能无条件清除，
+      // 否则本轮再次失败后，下一次普通重试会丢失已准备的候选。
+      if (generation == task.runGeneration &&
+          preparationSeq == task.preparationSeq &&
+          task.pauseRequested &&
+          !task.cancelRequested) {
+        await _pausePreparation(task);
+        return _finishRun(task, generation: generation);
+      }
+      if (!_preparationCurrent(task, preparationSeq) ||
+          generation != task.runGeneration) {
+        return _finishRun(task, generation: generation);
+      }
+      if (current == null) {
+        await _failPreparation(task, task.lastError ?? '请先输入有效的下载链接');
+        return _finishRun(task, generation: generation);
+      }
+    }
+    if (!_preparationCurrent(task, preparationSeq)) {
+      return _finishRun(task, generation: generation);
+    }
+    task.firstSourceMs ??= prepareWatch.elapsedMilliseconds;
+    task.planReadyMs = prepareWatch.elapsedMilliseconds;
+    if (current.plan.totalConnections == 0 || current.plan.sites.isEmpty) {
+      await _failPreparation(task, '没有可用下载源，请稍后重试或检查镜像设置');
+      return _finishRun(task, generation: generation);
+    }
+
+    final maxConnections = connectionQuotaFor(task);
+    if (maxConnections <= 0) {
+      task
+        ..preparing = false
+        ..queued = true
+        ..snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+          phase: DownloadPhase.paused,
+          error: '等待其他任务释放全局连接预算',
+        );
+      await _upsertJournal(task);
+      _safeNotify();
+      return _finishRun(task, generation: generation);
+    }
+    current = _reportWithQuota(current, maxConnections);
     final resolvedFilename = current.parsed.filename;
     filename = resolvedFilename;
-    preparationMessage = '已找到 ${current.plan.sites.length} 个下载源，正在创建任务…';
-    snapshot = DownloadSnapshot(
-      taskId: taskId,
+    task
+      ..parsed = current.parsed
+      ..report = current
+      ..reportUrl = current.parsed.normalized
+      ..preparationMessage = '已找到 ${current.plan.sites.length} 个下载源，正在创建任务…';
+    task.snapshot = DownloadSnapshot(
+      taskId: task.taskId,
       phase: DownloadPhase.preparing,
       filename: filename,
-      destPath: '',
-      downloaded: 0,
-      total: current.totalSize ?? 0,
+      destPath: task.destPath,
+      downloaded: task.snapshot?.downloaded ?? 0,
+      total: current.totalSize ?? task.snapshot?.total ?? 0,
       speedBps: 0,
       etaSecs: null,
-      elapsedMs: 0,
+      elapsedMs: task.snapshot?.elapsedMs ?? 0,
       sites: current.plan.sites
           .map(
             (s) => SiteProgress(
@@ -762,49 +2351,149 @@ class AppController extends ChangeNotifier {
       sha256: null,
       error: null,
       savedUri: null,
-      progress: 0,
+      progress: task.snapshot?.progress ?? 0,
     );
     _safeNotify();
 
-    String destPath;
+    if (generation == task.runGeneration &&
+        preparationSeq == task.preparationSeq &&
+        task.pauseRequested) {
+      await _pausePreparation(task);
+      return _finishRun(task, generation: generation);
+    }
+
+    String destPath = task.destPath;
     try {
-      destPath = await _prepareDestination(filename);
+      final exists = destPath.isEmpty ? false : await File(destPath).exists();
+      if (!_preparationCurrent(task, preparationSeq) ||
+          generation != task.runGeneration) {
+        return _finishRun(task, generation: generation);
+      }
+      if (destPath.isNotEmpty &&
+          !exists &&
+          (task.snapshot?.downloaded ?? 0) > 0 &&
+          task.autoResume) {
+        task.autoResume = false;
+        await _failPreparation(
+          task,
+          '原文件已不存在，无法沿用旧断点；点击重试可重新下载',
+          errorStage: 'storage',
+        );
+        return _finishRun(task, generation: generation);
+      }
+      if (destPath.isEmpty || !exists) {
+        destPath = await _prepareDestination(filename);
+      }
     } catch (error) {
-      if (preparationSeq != _preparationSeq) return;
-      await _failPreparation('无法创建下载目录：$error');
-      return;
+      if (!_preparationCurrent(task, preparationSeq) ||
+          generation != task.runGeneration) {
+        return _finishRun(task, generation: generation);
+      }
+      await _failPreparation(task, '无法创建下载目录：$error', errorStage: 'storage');
+      return _finishRun(task, generation: generation);
     }
-    if (preparationSeq != _preparationSeq) return;
+    if (generation == task.runGeneration &&
+        preparationSeq == task.preparationSeq &&
+        task.pauseRequested &&
+        !task.cancelRequested) {
+      await _pausePreparation(task);
+      return _finishRun(task, generation: generation);
+    }
+    if (!_preparationCurrent(task, preparationSeq) ||
+        generation != task.runGeneration) {
+      return _finishRun(task, generation: generation);
+    }
 
-    preparationMessage = '正在连接下载源…';
-    downloading = true;
-    snapshot = snapshot?.copyWith(destPath: destPath);
-    _safeNotify();
-
-    final job = DownloadJob(
-      taskId: taskId,
-      parsed: current.parsed,
-      report: current,
+    task
+      ..destPath = destPath
+      ..preparationMessage = '正在连接下载源…';
+    unawaited(_requestNotificationPermissionOnce());
+    task.snapshot = task.snapshot?.copyWith(
       destPath: destPath,
-      maxConnections: settings.maxConnections,
-      verifySha: settings.verifySha,
-      resumeStore: _resume,
-      onUpdate: (value) {
-        snapshot = value;
-        _safeNotify();
-      },
+      phase: DownloadPhase.downloading,
     );
-    _job = job;
-    preparing = false;
     lastFolderUri = settings.androidTreeUri;
-
-    if (isAndroid) {
-      unawaited(NativeBridge.startDownloadNotification(title: filename));
+    _safeNotify();
+    await _upsertJournal(task);
+    if (task.cancelRequested || task.deleteRequested) {
+      return _finishRun(task, generation: generation);
+    }
+    if (generation == task.runGeneration &&
+        preparationSeq == task.preparationSeq &&
+        task.pauseRequested &&
+        !task.cancelRequested) {
+      await _pausePreparation(task);
+      return _finishRun(task, generation: generation);
+    }
+    if (!_preparationCurrent(task, preparationSeq) ||
+        generation != task.runGeneration) {
+      return _finishRun(task, generation: generation);
     }
 
+    task.maxConnections = maxConnections;
+    task.preparing = false;
+    task.prepareMs = prepareWatch.elapsedMilliseconds;
+    task.firstFileRequestMs = task.prepareMs;
+    task.planReadyMs ??= task.prepareMs;
+    void onUpdate(DownloadSnapshot value) {
+      if (value.taskId != task.taskId) return;
+      if (task.deleteRequested &&
+          value.phase != DownloadPhase.cancelled &&
+          value.phase != DownloadPhase.failed) {
+        return;
+      }
+      task.snapshot = value;
+      final now = DateTime.now();
+      final last = task.lastJournalWrite;
+      if (last == null || now.difference(last) >= const Duration(seconds: 1)) {
+        task.lastJournalWrite = now;
+        unawaited(_upsertJournal(task));
+      }
+      _safeNotify();
+    }
+
+    DownloadJob job;
+    try {
+      final factory = taskJobFactoryOverride;
+      job = factory != null
+          ? factory(
+              taskId: task.taskId,
+              parsed: current.parsed,
+              report: current,
+              destPath: destPath,
+              maxConnections: maxConnections,
+              verifySha: settings.verifySha,
+              onUpdate: onUpdate,
+              resumeStore: _resume,
+              clientFactory: _taskClientFactory(current.parsed),
+            )
+          : DownloadJob(
+              taskId: task.taskId,
+              parsed: current.parsed,
+              report: current,
+              destPath: destPath,
+              maxConnections: maxConnections,
+              verifySha: settings.verifySha,
+              resumeStore: _resume,
+              onUpdate: onUpdate,
+              clientFactory: _taskClientFactory(current.parsed),
+            );
+    } catch (error) {
+      await _completeFailedRun(
+        task,
+        current,
+        destPath,
+        filename,
+        _friendly(error),
+      );
+      return _finishRun(task, generation: generation);
+    }
+
+    task.job = job;
+    _syncNotification();
     DownloadResult result;
     final running = job.run();
-    _jobFuture = running;
+    task.jobFuture = running;
     try {
       result = await running;
     } catch (error) {
@@ -820,116 +2509,310 @@ class AppController extends ChangeNotifier {
         sites: const [],
       );
     } finally {
-      if (isAndroid) unawaited(NativeBridge.stopDownloadNotification());
-      _job = null;
-      _jobFuture = null;
+      if (generation == task.runGeneration) {
+        task.job = null;
+        task.jobFuture = null;
+        task.finishing = true;
+      }
     }
 
-    // 用户在下载过程中把这个任务删掉了：不要再写历史、不要再把快照
-    // 复活——那个文件已经不存在了，界面上留着它只会显示一份已经删掉的
-    // 下载进度。
-    if (_discardedTaskId == taskId) {
-      _discardedTaskId = null;
-      downloading = false;
-      preparing = false;
-      _safeNotify();
-      await refreshIncompleteTasks();
-      unawaited(_startNextQueued());
-      return;
+    if (generation != task.runGeneration) {
+      return _finishRun(task, generation: generation);
+    }
+    if (task.deleteRequested) {
+      // 删除等待方会在本代次结束后重读 result；SHA 隔离路径不能因
+      // 提前返回而丢失，否则原目标已改名后会漏删 invalid 文件。
+      if (result.isolatedPath != null) task.result = result;
+      task.finishing = false;
+      return _finishRun(task, generation: generation);
     }
 
+    final networkInterrupted = task.networkInterrupted;
+    final userCancelled = result.cancelled && !networkInterrupted;
     var finalPath = destPath;
     String? savedUri;
     var saveNote = result.error;
 
     if (result.success && isAndroid && settings.androidTreeUri != null) {
-      _copyCancelled = false;
-      copyingToFolder = true;
-      copyProgress = 0.0;
-      _safeNotify();
-      SavedFile? saved;
-      try {
-        saved = await NativeBridge.saveToTree(
-          srcPath: destPath,
-          treeUri: settings.androidTreeUri!,
-          fileName: filename,
-        );
-      } finally {
-        copyingToFolder = false;
-        copyProgress = 0.0;
-      }
-      if (saved != null) {
-        finalPath = '${settings.androidTreeName ?? '已选文件夹'}/${saved.name}';
-        savedUri = saved.uri;
-        try {
-          await File(destPath).delete();
-        } catch (_) {}
-      } else if (_copyCancelled) {
-        saveNote = '已取消复制，文件保留在应用目录';
-        _emitNotice(saveNote);
-      } else {
-        saveNote = '复制到所选文件夹失败，文件暂存在应用目录';
-        _emitNotice(saveNote);
-      }
+      final treeUri = settings.androidTreeUri!;
+      final treeName = settings.androidTreeName ?? '已选文件夹';
+      final copyCompleter = Completer<void>();
+      _copyChain = _copyChain
+          .then((_) async {
+            if (task.deleteRequested) return;
+            _copyTaskId = task.taskId;
+            final save = await _copyDownloadedFile(
+              srcPath: destPath,
+              fileName: filename,
+              treeUri: treeUri,
+              totalBytes: result.total,
+            );
+            _copyTaskId = null;
+            final saved = save.saved;
+            if (saved != null) {
+              finalPath = '$treeName/${saved.name}';
+              savedUri = saved.uri;
+              task.savedUri = saved.uri;
+              task.finalPath = finalPath;
+              try {
+                await File(destPath).delete();
+              } catch (_) {}
+            } else {
+              final note = save.cancelled
+                  ? '已取消复制，文件保留在应用目录，可稍后仅重试保存'
+                  : '复制到所选文件夹失败，文件已保留；可仅重试保存或更换目录'
+                        '${save.error == null ? '' : '：${save.error}'}';
+              saveNote = note;
+              task.snapshot = task.snapshot?.copyWith(error: note);
+              _emitNotice(note);
+            }
+          })
+          .catchError((Object error) {
+            saveNote = _friendly(error);
+          })
+          .whenComplete(copyCompleter.complete);
+      await copyCompleter.future;
+    }
+    final copyPending =
+        result.success &&
+        isAndroid &&
+        settings.androidTreeUri != null &&
+        savedUri == null;
+
+    if (task.prepareMs != null || task.firstSourceMs != null) {
+      result = DownloadResult(
+        success: result.success,
+        cancelled: result.cancelled,
+        error: result.error,
+        destPath: result.destPath,
+        filename: result.filename,
+        total: result.total,
+        elapsedMs: result.elapsedMs,
+        sha256: result.sha256,
+        expectedSha256: result.expectedSha256,
+        averageSpeedBps: result.averageSpeedBps,
+        sites: result.sites,
+        shaVerified: result.shaVerified,
+        shaMismatch: result.shaMismatch,
+        verificationSkipped: result.verificationSkipped,
+        isolatedPath: result.isolatedPath,
+        sourceIds: result.sourceIds,
+        storageCheck: result.storageCheck,
+        rangeResumeUnsupported: result.rangeResumeUnsupported,
+        metrics: {
+          ...result.metrics,
+          if (task.prepareMs != null) 'prepareMs': task.prepareMs,
+          if (task.firstSourceMs != null) 'firstSourceMs': task.firstSourceMs,
+          if (task.planReadyMs != null) 'planReadyMs': task.planReadyMs,
+          if (task.firstFileRequestMs != null)
+            'firstFileRequestMs': task.firstFileRequestMs,
+        },
+      );
+    }
+
+    task
+      ..result = result
+      ..finalPath = finalPath
+      ..savedUri = savedUri
+      ..folderUri = settings.androidTreeUri
+      ..saveNote = saveNote
+      ..copyPending = copyPending
+      ..finishedAt = DateTime.now();
+
+    if (networkInterrupted) {
+      saveNote = '网络已切换，下载已安全停止并保留断点；将按网络设置自动恢复';
+      task.snapshot = task.snapshot?.copyWith(
+        phase: DownloadPhase.failed,
+        error: saveNote,
+      );
     }
 
     final completed = result.success;
+    final status = networkInterrupted
+        ? 'failed'
+        : userCancelled
+        ? 'cancelled'
+        : completed
+        ? 'completed'
+        : 'failed';
     final entry = HistoryEntry(
-      taskId: taskId,
+      taskId: task.taskId,
       filename: filename,
       url: current.parsed.normalized,
       destPath: finalPath,
       savedUri: savedUri,
       folderUri: settings.androidTreeUri,
       total: result.total,
-      downloaded: result.success ? result.total : (snapshot?.downloaded ?? 0),
+      downloaded: result.success
+          ? result.total
+          : (task.snapshot?.downloaded ?? 0),
       speedBps: result.averageSpeedBps,
       sha256: result.sha256,
-      status: result.cancelled
-          ? 'cancelled'
-          : (completed ? 'completed' : 'failed'),
-      createdAt: startedAt,
-      finishedAt: DateTime.now(),
-      error: result.cancelled ? null : saveNote,
+      status: status,
+      createdAt: task.createdAt,
+      finishedAt: task.finishedAt,
+      error: userCancelled ? null : saveNote,
+      copyPending: copyPending,
+      isolatedPath: result.isolatedPath,
+      metrics: result.metrics,
     );
-    history.insert(0, entry);
-    if (history.length > AppStore.historyLimit) {
-      history = history.sublist(0, AppStore.historyLimit);
-    }
-    unawaited(_store.saveHistory(history));
+    _upsertHistory(entry);
 
-    if (snapshot != null) {
-      snapshot = snapshot!.copyWith(
-        destPath: finalPath,
-        savedUri: savedUri,
-        error: result.error,
-        shaVerified: result.shaVerified,
-      );
-    }
-    downloading = false;
-    if (result.cancelled) {
-      _emitNotice('下载已取消，未完成的分片已保留，可在下方继续');
+    task.snapshot = task.snapshot?.copyWith(
+      phase: networkInterrupted
+          ? DownloadPhase.failed
+          : userCancelled
+          ? DownloadPhase.cancelled
+          : completed
+          ? DownloadPhase.completed
+          : DownloadPhase.failed,
+      destPath: finalPath,
+      savedUri: savedUri,
+      error: userCancelled ? null : saveNote,
+      shaVerified: result.shaVerified,
+    );
+    task.finishing = false;
+
+    if (networkInterrupted) {
+      task
+        ..queued = true
+        ..autoResume = true
+        ..networkInterrupted = false;
+    } else if (userCancelled) {
+      task.queued = false;
+      _emitNotice('下载已取消，未完成的分片已保留，可继续或删除');
+    } else if (completed && copyPending) {
+      _emitNotice(saveNote ?? '文件已下载，但尚未保存到所选文件夹');
     } else if (completed) {
       _emitNotice(
-        '下载完成：${humanBytes(result.total)}，'
+        '下载完成：$filename · ${humanBytes(result.total)}，'
         '${humanSpeed(result.averageSpeedBps)}',
       );
     } else {
       _emitNotice(result.error ?? '下载失败');
     }
+    await _upsertJournal(task, generation: generation);
     _safeNotify();
-
     await refreshIncompleteTasks();
-    unawaited(_startNextQueued());
+    _finishRun(task, generation: generation);
   }
 
-  Future<void> _failPreparation(String message) async {
-    preparing = false;
-    probing = false;
-    probeMessage = '';
-    downloading = false;
-    snapshot = snapshot?.copyWith(phase: DownloadPhase.failed, error: message);
+  Future<void> _pausePreparation(DownloadTaskSession task) async {
+    task
+      ..pauseRequested = false
+      ..preparing = false
+      ..probing = false
+      ..queued = false
+      ..probeMessage = '';
+    task.probeCancelToken?.cancel();
+    task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+      phase: DownloadPhase.paused,
+      error: '准备已暂停；继续时会重新检查下载源和断点',
+    );
+    await _upsertJournal(task);
+    _safeNotify();
+  }
+
+  bool _preparationCurrent(DownloadTaskSession task, int seq) =>
+      !_disposed &&
+      !task.deleteRequested &&
+      seq == task.preparationSeq &&
+      !task.cancelRequested;
+
+  Future<void> _completeFailedRun(
+    DownloadTaskSession task,
+    ProbeReport report,
+    String path,
+    String filename,
+    String message,
+  ) async {
+    task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+      phase: DownloadPhase.failed,
+      destPath: path,
+      error: message,
+    );
+    task.finishing = false;
+    final entry = HistoryEntry(
+      taskId: task.taskId,
+      filename: filename,
+      url: report.parsed.normalized,
+      destPath: path,
+      folderUri: settings.androidTreeUri,
+      total: report.totalSize ?? 0,
+      downloaded: task.snapshot?.downloaded ?? 0,
+      speedBps: 0,
+      status: 'failed',
+      createdAt: task.createdAt,
+      finishedAt: DateTime.now(),
+      error: message,
+    );
+    _upsertHistory(entry);
     _emitNotice(message);
+    await _upsertJournal(task, generation: task.runGeneration);
+  }
+
+  void _upsertHistory(HistoryEntry entry) {
+    final index = history.indexWhere((item) => item.taskId == entry.taskId);
+    if (index >= 0) {
+      history[index] = entry;
+    } else {
+      history.insert(0, entry);
+    }
+    final seen = <String>{};
+    history = history
+        .where((item) => item.taskId.isEmpty || seen.add(item.taskId))
+        .toList();
+    if (history.length > AppStore.historyLimit) {
+      history = history.sublist(0, AppStore.historyLimit);
+    }
+    unawaited(_store.saveHistory(history));
+  }
+
+  List<HistoryEntry> _uniqueHistory(List<HistoryEntry> entries) {
+    final seen = <String>{};
+    return entries
+        .where((entry) => entry.taskId.isEmpty || seen.add(entry.taskId))
+        .toList();
+  }
+
+  void _finishRun(DownloadTaskSession task, {required int generation}) {
+    final current = generation == task.runGeneration;
+    if (current) {
+      task
+        ..preparing = false
+        ..probing = false
+        ..probeMessage = ''
+        ..finishing = false
+        ..job = null
+        ..jobFuture = null;
+    }
+    final completer = task._runCompleters.remove(generation);
+    task.activeRunGenerations.remove(generation);
+    if (current) task.doneCompleter = null;
+    if (completer != null && !completer.isCompleted) completer.complete();
+    _safeNotify();
+    unawaited(refreshIncompleteTasks());
+    unawaited(_scheduleQueuedAndRecovery());
+  }
+
+  Future<void> _failPreparation(
+    DownloadTaskSession task,
+    String message, {
+    String errorStage = 'probe',
+  }) async {
+    task
+      ..preparing = false
+      ..probing = false
+      ..probeMessage = ''
+      ..queued = false
+      ..finishing = false
+      ..lastErrorStage = errorStage;
+    task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+      phase: DownloadPhase.failed,
+      error: message,
+    );
+    _emitNotice(message);
+    await _upsertJournal(task);
     _safeNotify();
     await refreshIncompleteTasks();
   }
@@ -977,60 +2860,323 @@ class AppController extends ChangeNotifier {
     return await _resume.load(destPath) != null;
   }
 
-  void _enqueue(String url) {
+  DownloadTaskSession? _enqueue(
+    String url, {
+    ParsedUrl? parsed,
+    bool notify = true,
+    bool select = false,
+  }) {
     final trimmed = url.trim();
-    if (trimmed.isEmpty) return;
-    if (queuedUrls.contains(trimmed)) {
-      _emitNotice('该链接已在下载队列中');
-      return;
+    if (trimmed.isEmpty) return null;
+    final existing = _tasks
+        .where((task) => task.queued && task.inputUrl == trimmed)
+        .firstOrNull;
+    if (existing != null) {
+      if (notify) _emitNotice('该链接已在下载队列中');
+      return existing;
     }
-    if (!queuedUrls.contains(trimmed)) {
-      queuedUrls.add(trimmed);
-      unawaited(_store.saveQueue(queuedUrls));
-      _emitNotice('已加入下载队列（第 ${queuedUrls.length} 个）');
+    final task = _createTask(trimmed, parsed: parsed, select: select);
+    task
+      ..queued = true
+      ..snapshot = task.snapshot?.copyWith(
+        phase: DownloadPhase.paused,
+        error: '等待下载槽',
+      );
+    unawaited(_upsertJournal(task));
+    unawaited(_persistQueue());
+    if (notify) {
+      _emitNotice('已加入下载队列（第 ${queueTasks.length} 个）');
     }
+    unawaited(_scheduleQueuedAndRecovery());
+    return task;
   }
 
-  Future<void> _startNextQueued() async {
-    if (_queueRunning ||
-        downloading ||
-        preparing ||
-        probing ||
-        queuedUrls.isEmpty) {
+  Future<void> cancelQueued(int index) async {
+    final queue = queueTasks;
+    if (index < 0 || index >= queue.length) return;
+    final task = queue[index];
+    task.dismissed = true;
+    _tasks.remove(task);
+    await _removeJournal(task.taskId, task: task);
+    await _persistQueue();
+    _emitNotice('已移出队列：${_basename(task.inputUrl)}');
+    _safeNotify();
+  }
+
+  Future<void> clearQueue() async {
+    final queue = queueTasks;
+    if (queue.isEmpty) return;
+    for (final task in queue) {
+      task.dismissed = true;
+      _tasks.remove(task);
+      await _removeJournal(task.taskId, task: task);
+    }
+    await _persistQueue();
+    _emitNotice('下载队列已清空');
+    _safeNotify();
+  }
+
+  Future<void> moveQueued(String taskId, int delta) async {
+    final queue = [...queueTasks];
+    final index = queue.indexWhere((task) => task.taskId == taskId);
+    final target = index + delta;
+    if (index < 0 || target < 0 || target >= queue.length) return;
+    final moved = queue.removeAt(index);
+    queue.insert(target, moved);
+    final iterator = queue.iterator;
+    for (var i = 0; i < _tasks.length; i++) {
+      if (_tasks[i].queued) {
+        iterator.moveNext();
+        _tasks[i] = iterator.current;
+      }
+    }
+    await _persistQueue();
+    _safeNotify();
+  }
+
+  Future<void> moveTaskUp(String taskId) => moveQueued(taskId, -1);
+  Future<void> moveTaskDown(String taskId) => moveQueued(taskId, 1);
+
+  Future<void> pauseAllTasks() async {
+    _allPaused = true;
+    for (final task in _tasks) {
+      if (task.deleteRequested) continue;
+      if (task.job != null) {
+        task.job?.pause();
+      } else if (task.preparing) {
+        task.pauseRequested = true;
+        task.probeCancelToken?.cancel();
+        task.probeSeq += 1;
+      }
+      if (task.queued ||
+          task.waitingForNetwork ||
+          task.awaitingNetworkConfirmation ||
+          _startingTaskIds.contains(task.taskId)) {
+        task
+          ..queued = false
+          ..queuePaused = true
+          ..waitingForNetwork = false
+          ..awaitingNetworkConfirmation = false;
+        task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+          phase: DownloadPhase.paused,
+        );
+      }
+      await _upsertJournal(task);
+    }
+    _emitNotice('已暂停全部任务；当前分片会安全保留');
+    _safeNotify();
+  }
+
+  Future<void> resumeAllTasks() async {
+    _allPaused = false;
+    for (final task in _tasks.toList()) {
+      if (task.deleteRequested) continue;
+      if (task.job != null && task.snapshot?.phase == DownloadPhase.paused) {
+        task.job?.resume();
+      } else if (task.job == null &&
+          !task.preparing &&
+          (task.snapshot?.phase == DownloadPhase.paused || task.queued)) {
+        task
+          ..queued = true
+          ..queuePaused = false
+          ..manualStartRequested = true
+          ..cancelRequested = false
+          ..pauseRequested = false
+          ..deleteRequested = false
+          ..recoveredFromJournal = false
+          ..autoStartQueued = false;
+        await _upsertJournal(task);
+        await _tryStartTask(task, automatic: false, userRetry: true);
+        continue;
+      }
+      await _upsertJournal(task);
+    }
+    _safeNotify();
+    await _scheduleQueuedAndRecovery();
+  }
+
+  Future<void> pauseTask(String taskId) async {
+    final task = _taskById(taskId);
+    if (task == null) return;
+    if (task.job != null) {
+      task.job?.pause();
+    } else if (task.preparing) {
+      task.pauseRequested = true;
+      task.probeCancelToken?.cancel();
+      task.probeSeq += 1;
+    } else if (task.queued ||
+        task.waitingForNetwork ||
+        task.awaitingNetworkConfirmation ||
+        _startingTaskIds.contains(taskId)) {
+      task
+        ..queued = false
+        ..queuePaused = true
+        ..waitingForNetwork = false
+        ..awaitingNetworkConfirmation = false
+        ..snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+          phase: DownloadPhase.paused,
+        );
+    }
+    await _upsertJournal(task);
+    _safeNotify();
+  }
+
+  Future<void> resumeTask(String taskId) async {
+    final task = _taskById(taskId);
+    if (task == null || task.deleteRequested || task.probing) return;
+    if (!task.queuePaused &&
+        (task.awaitingNetworkConfirmation || task.waitingForNetwork)) {
+      task
+        ..queuePaused = false
+        ..manualStartRequested = true
+        ..cancelRequested = false
+        ..deleteRequested = false
+        ..recoveredFromJournal = false
+        ..autoStartQueued = false
+        ..lastErrorStage = null;
+      await _tryStartTask(task, automatic: false, userRetry: true);
       return;
     }
-    _queueRunning = true;
-    try {
-      while (queuedUrls.isNotEmpty && !downloading && !_disposed) {
-        final next = queuedUrls.removeAt(0);
-        unawaited(_store.saveQueue(queuedUrls));
-        urlInput = next;
-        report = null;
-        reportUrl = null;
-        parsed = null;
-        probeError = null;
-        probeMessage = '';
-        _safeNotify();
-        await startDownload();
-      }
-    } finally {
-      _queueRunning = false;
+    if (task.job != null && task.snapshot?.phase == DownloadPhase.paused) {
+      task.job?.resume();
+    } else if (task.job == null && !task.preparing) {
+      task
+        ..queued = true
+        ..queuePaused = false
+        ..manualStartRequested = true
+        ..cancelRequested = false
+        ..pauseRequested = false
+        ..deleteRequested = false
+        ..autoResume = false
+        ..recoveredFromJournal = false
+        ..autoStartQueued = false
+        ..networkInterrupted = false
+        ..lastErrorStage = null
+        ..snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+          phase: DownloadPhase.paused,
+          error: null,
+        );
+      await _persistQueue();
+      await _scheduleQueuedAndRecovery();
+    }
+    _safeNotify();
+  }
+
+  Future<void> cancelTask(String taskId) async {
+    final task = _taskById(taskId);
+    if (task == null || task.deleteRequested) return;
+    task
+      ..cancelRequested = true
+      ..queued = false
+      ..queuePaused = false
+      ..manualStartRequested = false
+      ..waitingForNetwork = false
+      ..awaitingNetworkConfirmation = false;
+    if (task.job != null) {
+      task.job?.cancel();
+    } else if (task.preparing ||
+        task.probing ||
+        task.activeRunGenerations.isNotEmpty) {
+      task.preparationSeq += 1;
+      task.probeSeq += 1;
+      task.probeCancelToken?.cancel();
+      task.pauseRequested = false;
+      task.preparing = false;
+      task.probing = false;
+      task.probeMessage = '';
+      task.snapshot = task.snapshot?.copyWith(
+        phase: DownloadPhase.cancelled,
+        error: '已取消准备，未开始写入文件',
+      );
+      await _upsertJournal(task);
+      // 旧 _runTask 会在日志等待结束后自行退出并完成对应 generation；
+      // 不能在这里无代次地清理，否则快速重试会被旧流程误结束。
+    } else {
+      task.snapshot = task.snapshot?.copyWith(
+        phase: DownloadPhase.cancelled,
+        error: '已取消；已有断点保留，可继续下载',
+      );
+      await _upsertJournal(task);
       _safeNotify();
     }
   }
 
-  Future<void> cancelQueued(int index) async {
-    if (index < 0 || index >= queuedUrls.length) return;
-    final removed = queuedUrls.removeAt(index);
-    await _store.saveQueue(queuedUrls);
-    _emitNotice('已移出队列：${_basename(removed)}');
+  bool _mayBenefitFromIpFallback(String? error) {
+    if (error == null) return false;
+    final text = error.toLowerCase();
+    return text.contains('dns') ||
+        text.contains('host') ||
+        text.contains('socket') ||
+        text.contains('connection') ||
+        text.contains('连接') ||
+        text.contains('超时') ||
+        text.contains('停滞') ||
+        text.contains('网络') ||
+        text.contains('tls') ||
+        text.contains('handshake');
   }
 
-  Future<void> clearQueue() async {
-    if (queuedUrls.isEmpty) return;
-    queuedUrls.clear();
-    await _store.saveQueue(queuedUrls);
-    _emitNotice('下载队列已清空');
+  Future<void> retryTask(
+    String taskId, {
+    bool prepareIpFallback = false,
+  }) async {
+    final task = _taskById(taskId);
+    if (task == null ||
+        task.job != null ||
+        task.preparing ||
+        task.probing ||
+        task.finishing) {
+      // 探测有自己的取消令牌和代次。此时启动 _runTask 会递增 probeSeq、
+      // 取消当前探测，并可能丢掉本轮 IP 恢复意图；UI 同步禁用冲突操作。
+      return;
+    }
+    final shouldPrepareIp =
+        task.parsed != null &&
+        (prepareIpFallback ||
+            (!task.ipFallbackAttempted &&
+                task.snapshot?.phase == DownloadPhase.failed &&
+                _mayBenefitFromIpFallback(task.snapshot?.error)));
+    if (shouldPrepareIp) {
+      task.ipFallbackAttempted = true;
+      await _prepareIpFallback(task.parsed!);
+      // 旧报告没有包含刚准备好的 IP 候选；使它失效，下一次 _runTask
+      // 会把 IP 源加入统一探测、身份校验和连接计划。
+      task.report = null;
+      task.reportUrl = null;
+      task.useIpCandidatesOnNextProbe = true;
+    }
+    if (task.destPath.isNotEmpty && !await File(task.destPath).exists()) {
+      task.snapshot = task.snapshot?.copyWith(downloaded: 0, progress: 0);
+    }
+    task
+      ..cancelRequested = false
+      ..pauseRequested = false
+      ..networkInterrupted = false
+      ..autoResume = false
+      ..recoveredFromJournal = false
+      ..autoStartQueued = false
+      ..allowMetered = false
+      ..lastErrorStage = null
+      ..queued = true
+      ..snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+        phase: DownloadPhase.paused,
+        error: null,
+      );
+    await _upsertJournal(task);
+    await _scheduleQueuedAndRecovery();
+  }
+
+  /// 只把任务卡片移出列表；已产生的历史记录和磁盘文件保持不变。
+  Future<void> dismissTask(String taskId) async {
+    final task = _taskById(taskId);
+    if (task == null || task.isRunning) return;
+    task.dismissed = true;
+    _tasks.remove(task);
+    if (selectedTaskId == taskId) {
+      selectedTaskId = _tasks.firstOrNull?.taskId;
+    }
+    await _removeJournal(taskId, task: task);
+    _safeNotify();
   }
 
   Future<void> refreshIncompleteTasks() async {
@@ -1053,6 +3199,10 @@ class AppController extends ChangeNotifier {
           ];
     for (final record in records) {
       try {
+        if (_tasks.any((task) => _samePath(task.destPath, record.destPath))) {
+          // 当前会话（包括刚删除后正在刷新列表的任务）由任务区单独展示。
+          continue;
+        }
         final json = record.payload;
         final url = json['url'] as String?;
         final total = json['total'] as int? ?? 0;
@@ -1093,104 +3243,308 @@ class AppController extends ChangeNotifier {
     return sum;
   }
 
-  Future<void> resumeIncomplete(IncompleteTask task) async {
-    if (downloading) {
-      _enqueue(task.url);
-      return;
+  Future<void> resumeIncomplete(IncompleteTask incomplete) async {
+    var task = _tasks
+        .where((item) => _samePath(item.destPath, incomplete.destPath))
+        .firstOrNull;
+    if (task == null) {
+      task = _createTask(incomplete.url, select: true);
+      task
+        ..destPath = incomplete.destPath
+        ..autoResume = true
+        ..snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
+          destPath: incomplete.destPath,
+          downloaded: incomplete.downloaded,
+          total: incomplete.total,
+          progress: incomplete.progress,
+          phase: DownloadPhase.paused,
+        );
     }
-    urlInput = task.url;
-    report = null;
-    reportUrl = null;
-    parsed = null;
-    probeError = null;
-    probeMessage = '';
+    urlInput = incomplete.url;
+    selectedTaskId = task.taskId;
+    task
+      ..queued = true
+      ..lastErrorStage = null;
+    await _upsertJournal(task);
     _safeNotify();
-    await startDownload();
+    await _scheduleQueuedAndRecovery();
   }
 
-  /// 删掉一个未完成任务。
-  ///
-  /// 正在下载的那个不能直接删文件——句柄还开着，Windows 上删不掉。
-  /// 这种情况改走「丢弃当前任务」：先让下载停下来，再删。
-  ///
-  /// 别的未完成任务不受下载影响，照常删。
-  Future<void> deleteIncomplete(IncompleteTask task) async {
-    final current = snapshot;
-    if (current != null &&
-        (downloading || preparing) &&
-        _samePath(current.destPath, task.destPath)) {
-      await discardCurrentTask();
-      return;
+  /// Windows 使用系统回收站；其他桌面/移动平台为永久删除。SAF 删除另行
+  /// 通过授权适配器执行，未接入时明确失败而不是假装成功。
+  bool get supportsRecycleBin => !kIsWeb && Platform.isWindows;
+  bool get supportsUndoDelete => supportsRecycleBin;
+
+  Future<bool> _defaultFileDeleter(String path) async {
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        final recycled = await DesktopWindow.moveToRecyclingBin(path);
+        if (recycled) return true;
+        return false;
+      } on MissingPluginException {
+        // 单元测试、非标准宿主或旧版 runner 没有该通道；这里没有真实
+        // Windows Shell 可执行删除，回退 dart:io 仅用于这些环境。
+        // 正式 runner 的通道一旦返回 false 或 delete_failed，绝不静默
+        // 降级为永久删除。
+      } on PlatformException {
+        return false;
+      } catch (_) {
+        return false;
+      }
     }
     try {
-      await File(task.destPath).delete();
-    } catch (_) {}
-    await _resume.remove(task.destPath);
-    await refreshIncompleteTasks();
-    _emitNotice('已删除未完成文件');
+      await File(path).delete();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// 丢掉当前任务：停掉下载、删掉半成品与续传状态，界面回到「没有任务」。
-  ///
-  /// 暂停中的任务同样走这条路。暂停只是把传输停住：文件句柄还开着，
-  /// 任务也还占着界面上的位置——用户点了删除，就该真的删干净，
-  /// 而不是继续显示原来的下载进度。
-  ///
-  /// 顺序很重要：**先**让下载停下来并等它收手（关掉句柄），**再**删文件。
-  /// 反过来的话，Windows 上会删不掉（文件被占用），界面却已经显示
-  /// 「已删除」，留下一份删不掉也看不见的半成品。
-  Future<void> discardCurrentTask() async {
-    final current = snapshot;
-    if (current == null) return;
-    final path = current.destPath;
-    if (downloading || preparing) {
-      _discardedTaskId = current.taskId;
-      await _stopActiveJob();
+  /// SAF 或内容 URI 删除可由平台适配层注入；未注入时明确报不支持。
+  Future<bool> Function(HistoryEntry entry)? savedFileDeleterOverride;
+
+  Future<bool> _defaultSavedFileDeleter(HistoryEntry entry) async {
+    final uri = entry.savedUri;
+    if (uri == null || !uri.startsWith('content://')) return false;
+    try {
+      return await NativeBridge.deleteSavedDocument(uri);
+    } catch (_) {
+      return false;
     }
-    if (path.isNotEmpty) {
+  }
+
+  Future<void> _waitForTaskToStop(DownloadTaskSession task) async {
+    final stopped = task.doneFuture;
+    task
+      ..deleteRequested = true
+      ..cancelRequested = true
+      ..queued = false
+      ..queuePaused = false
+      ..manualStartRequested = false
+      ..waitingForNetwork = false
+      ..awaitingNetworkConfirmation = false;
+    task.preparationSeq += 1;
+    task.probeSeq += 1;
+    task.probeCancelToken?.cancel();
+    task.job?.cancel();
+    try {
+      await stopped.timeout(const Duration(seconds: 20));
+    } catch (_) {
+      // 超时后仍不删除：句柄可能未释放，按占用失败处理。
+    }
+    if (task.activeRunGenerations.isEmpty) {
+      task
+        ..preparing = false
+        ..probing = false
+        ..finishing = false
+        ..legacyRunning = false;
+    }
+  }
+
+  Future<TaskDeleteResult> deleteTaskFiles(
+    String taskId, {
+    bool removeHistoryEntry = true,
+  }) async {
+    final task = _taskById(taskId);
+    if (task == null) {
+      return const TaskDeleteResult(success: false, message: '任务已不存在');
+    }
+    await _waitForTaskToStop(task);
+    var saveFuture = task.folderSaveFuture;
+    while (true) {
+      await saveFuture;
+      // 保存可能在完成前更新 URI；等待期间不允许新的保存提交。
+      final next = task.folderSaveFuture;
+      if (identical(next, saveFuture)) break;
+      saveFuture = next;
+    }
+    if (task.job != null ||
+        task.activeRunGenerations.isNotEmpty ||
+        task.preparing ||
+        task.finishing) {
+      task.deleteRequested = false;
+      const message = '下载尚未完全停止，文件可能被占用；请稍后重试删除';
+      _emitNotice(message);
+      return const TaskDeleteResult(success: false, message: message);
+    }
+
+    final historyEntry = history
+        .where((entry) => entry.taskId == taskId)
+        .firstOrNull;
+    final paths = <String>{
+      if (task.destPath.isNotEmpty) task.destPath,
+      if ((task.snapshot?.destPath ?? '').isNotEmpty) task.snapshot!.destPath,
+      if ((task.finalPath ?? '').isNotEmpty) task.finalPath!,
+      if ((task.result?.destPath ?? '').isNotEmpty) task.result!.destPath,
+      if ((historyEntry?.destPath ?? '').isNotEmpty) historyEntry!.destPath,
+    };
+    for (final isolated in [
+      task.result?.isolatedPath,
+      historyEntry?.isolatedPath,
+    ]) {
+      if (_isGeneratedIsolatedPath(isolated, paths)) paths.add(isolated!);
+    }
+    final savedUris = <String>{
+      ...task.pendingSavedUris,
+      if (task.savedUri?.isNotEmpty == true) task.savedUri!,
+      if (task.snapshot?.savedUri?.isNotEmpty == true) task.snapshot!.savedUri!,
+      if (historyEntry?.savedUri?.isNotEmpty == true) historyEntry!.savedUri!,
+    };
+    final savedDestPaths = <String>{
+      if (task.savedUri?.isNotEmpty == true &&
+          task.finalPath?.isNotEmpty == true)
+        task.finalPath!,
+      if (task.snapshot?.savedUri?.isNotEmpty == true &&
+          task.snapshot!.destPath.isNotEmpty)
+        task.snapshot!.destPath,
+      if (historyEntry?.savedUri?.isNotEmpty == true &&
+          historyEntry!.destPath.isNotEmpty)
+        historyEntry.destPath,
+    };
+
+    var fileMissing = false;
+    for (final path in paths) {
+      if (savedUris.isNotEmpty &&
+          savedDestPaths.any((saved) => _samePath(path, saved))) {
+        continue;
+      }
+      final file = File(path);
+      if (!await file.exists()) {
+        fileMissing = true;
+        continue;
+      }
+      final deleter = fileDeleterOverride ?? _defaultFileDeleter;
+      var deleted = false;
       try {
-        await File(path).delete();
-      } catch (_) {}
+        deleted = await deleter(path);
+      } catch (_) {
+        deleted = false;
+      }
+      if (!deleted || await file.exists()) {
+        task.deleteRequested = false;
+        task.snapshot = task.snapshot?.copyWith(
+          phase: DownloadPhase.cancelled,
+          error: '文件被占用或删除失败；任务、断点和历史均已保留，请关闭占用后重试',
+        );
+        const message = '文件被占用或删除失败，未显示为删除成功；请关闭占用后重试';
+        _emitNotice(message);
+        _safeNotify();
+        return const TaskDeleteResult(success: false, message: message);
+      }
       await _resume.remove(path);
     }
-    // 任务没了，就不该还占着「在下载」——否则界面上会一直显示一个
-    // 已经删掉的任务。
-    downloading = false;
-    preparing = false;
-    snapshot = null;
-    await refreshIncompleteTasks();
-    _emitNotice('已删除未完成文件');
-    _safeNotify();
-  }
 
-  /// 停掉当前下载，并等它真正收手。
-  ///
-  /// 只调 [DownloadJob.cancel] 是不够的：job 还在跑，文件句柄还开着，
-  /// 这时候删文件在 Windows 上会失败。必须等到 [DownloadJob.run] 返回，
-  /// 它才会关掉句柄。
-  Future<void> _stopActiveJob() async {
-    final job = _job;
-    final pending = _jobFuture;
-    if (job == null) {
-      // 还没进入下载阶段（正在准备）：把准备流程取消掉就行。
-      if (preparing) {
-        _preparationSeq++;
-        _probeSeq++;
-        preparing = false;
-        probing = false;
-        probeMessage = '';
+    if (isAndroid && savedUris.isNotEmpty) {
+      for (final uri in savedUris) {
+        final entry = HistoryEntry(
+          taskId: task.taskId,
+          filename: task.snapshot?.filename ?? '下载文件',
+          url: task.parsed?.normalized ?? task.inputUrl,
+          destPath: task.finalPath ?? task.destPath,
+          savedUri: uri,
+          folderUri: task.folderUri ?? historyEntry?.folderUri,
+          total: task.snapshot?.total ?? 0,
+          downloaded: task.snapshot?.downloaded ?? 0,
+          speedBps: 0,
+          status: 'completed',
+          createdAt: task.createdAt,
+        );
+        final deleted =
+            await (savedFileDeleterOverride ?? _defaultSavedFileDeleter)(entry);
+        if (!deleted) {
+          task.pendingSavedUris.add(uri);
+          task.deleteRequested = false;
+          const message = 'SAF 文件删除失败，任务与记录已保留；可稍后重试删除';
+          _emitNotice(message);
+          return const TaskDeleteResult(success: false, message: message);
+        }
+        task.pendingSavedUris.remove(uri);
       }
-      return;
     }
-    job.cancel();
-    if (pending != null) {
-      try {
-        await pending;
-      } catch (_) {}
+
+    for (final path in paths) {
+      await _resume.remove(path);
     }
+    await task.journalWriteChain;
+    task.dismissed = true;
+    _tasks.remove(task);
+    if (selectedTaskId == taskId) {
+      selectedTaskId = _tasks.firstOrNull?.taskId;
+    }
+    incompleteTasks = incompleteTasks
+        .where((item) => !paths.any((p) => _samePath(p, item.destPath)))
+        .toList();
+    if (removeHistoryEntry) {
+      history.removeWhere((entry) => entry.taskId == taskId);
+      unawaited(_store.saveHistory(history));
+    }
+    await _removeJournal(taskId, task: task);
+    await _persistQueue();
+    await refreshIncompleteTasks();
+    unawaited(_scheduleQueuedAndRecovery());
+    final message = fileMissing
+        ? '文件已不存在；已清理任务、历史关联与断点记录'
+        : supportsRecycleBin
+        ? '文件已移入回收站；任务与断点记录已清理'
+        : '已永久删除文件、任务与断点记录';
+    _emitNotice(message);
+    _safeNotify();
+    return TaskDeleteResult(
+      success: true,
+      message: message,
+      fileMissing: fileMissing,
+    );
   }
 
-  /// 两个路径是不是同一个文件。
+  /// 删掉一个未完成任务；若它有活动会话，复用同一套“先停后删”。
+  Future<TaskDeleteResult> deleteIncomplete(IncompleteTask task) async {
+    final session = _tasks
+        .where((item) => _samePath(item.destPath, task.destPath))
+        .firstOrNull;
+    if (session != null) return deleteTaskFiles(session.taskId);
+
+    final file = File(task.destPath);
+    if (await file.exists()) {
+      var deleted = false;
+      try {
+        deleted = await (fileDeleterOverride ?? _defaultFileDeleter)(
+          task.destPath,
+        );
+      } catch (_) {
+        deleted = false;
+      }
+      if (!deleted || await file.exists()) {
+        const message = '文件被占用或删除失败，未清理断点；请关闭占用后重试';
+        _emitNotice(message);
+        return const TaskDeleteResult(success: false, message: message);
+      }
+    }
+    await _resume.remove(task.destPath);
+    history.removeWhere((entry) => _samePath(entry.destPath, task.destPath));
+    unawaited(_store.saveHistory(history));
+    final records = (await (await _ensureJournal()).load())
+        .where((record) => _samePath(record.destPath, task.destPath))
+        .toList();
+    for (final record in records) {
+      await _removeJournal(record.taskId);
+    }
+    await refreshIncompleteTasks();
+    final message = supportsRecycleBin
+        ? '未完成文件已移入回收站，断点记录已清理'
+        : '已永久删除未完成文件与断点记录';
+    _emitNotice(message);
+    return TaskDeleteResult(success: true, message: message);
+  }
+
+  /// 兼容旧调用：删除选中任务的文件、断点和任务记录。
+  Future<TaskDeleteResult> discardCurrentTask() async {
+    final task = selectedTask;
+    if (task == null) {
+      return const TaskDeleteResult(success: true, message: '没有可删除的任务');
+    }
+    return deleteTaskFiles(task.taskId);
+  }
+
   bool _samePath(String a, String b) {
     if (a.isEmpty || b.isEmpty) return false;
     if (a == b) return true;
@@ -1198,8 +3552,87 @@ class AppController extends ChangeNotifier {
         b.replaceAll('/', '\\').toLowerCase();
   }
 
+  bool _isGeneratedIsolatedPath(String? candidate, Iterable<String> parents) {
+    if (candidate == null ||
+        candidate.isEmpty ||
+        candidate.startsWith('content://')) {
+      return false;
+    }
+    final normalized = candidate.replaceAll('/', r'\');
+    final base = normalized.split(r'\').last;
+    if (!RegExp(r'\.invalid-\d+-[a-fA-F0-9]{12}$').hasMatch(base)) {
+      return false;
+    }
+    final original = base.replaceFirst(
+      RegExp(r'\.invalid-\d+-[a-fA-F0-9]{12}$'),
+      '',
+    );
+    return parents.any((parent) {
+      if (parent.isEmpty || parent.startsWith('content://')) return false;
+      final parentBase = parent.replaceAll('/', r'\').split(r'\').last;
+      return parentBase == original &&
+          _samePath(
+            candidate.substring(0, candidate.length - base.length),
+            parent.substring(0, parent.length - parentBase.length),
+          );
+    });
+  }
+
   Future<void> deleteCurrentPartial() async {
     await discardCurrentTask();
+  }
+
+  Future<TaskDeleteResult> deleteHistoryEntryFile(HistoryEntry entry) async {
+    final session = _tasks
+        .where(
+          (task) =>
+              task.taskId == entry.taskId ||
+              _samePath(task.destPath, entry.destPath),
+        )
+        .firstOrNull;
+    if (session != null) return deleteTaskFiles(session.taskId);
+    _deletingHistoryTaskIds.add(entry.taskId);
+    try {
+      await _copyChain;
+      entry =
+          history.where((item) => item.taskId == entry.taskId).firstOrNull ??
+          entry;
+
+      if (isAndroid &&
+          (entry.savedUri != null || entry.destPath.startsWith('content://'))) {
+        final deleter = savedFileDeleterOverride ?? _defaultSavedFileDeleter;
+        if (!await deleter(entry)) {
+          return const TaskDeleteResult(success: false, message: 'SAF 删除失败');
+        }
+      } else if (entry.destPath.isNotEmpty &&
+          !entry.destPath.startsWith('content://')) {
+        final isolated =
+            _isGeneratedIsolatedPath(entry.isolatedPath, [entry.destPath])
+            ? entry.isolatedPath!
+            : null;
+        for (final path in {entry.destPath, ?isolated}) {
+          final file = File(path);
+          if (await file.exists()) {
+            final deleted = await (fileDeleterOverride ?? _defaultFileDeleter)(
+              path,
+            );
+            if (!deleted || await file.exists()) {
+              const message = '文件被占用或删除失败，历史记录已保留';
+              _emitNotice(message);
+              return const TaskDeleteResult(success: false, message: message);
+            }
+          }
+          await _resume.remove(path);
+        }
+      }
+      await deleteHistoryEntry(entry);
+      await _removeJournal(entry.taskId);
+      const message = '文件已删除，历史记录与断点关联已清理';
+      _emitNotice(message);
+      return const TaskDeleteResult(success: true, message: message);
+    } finally {
+      _deletingHistoryTaskIds.remove(entry.taskId);
+    }
   }
 
   Future<void> cancelFolderCopy() async {
@@ -1208,42 +3641,239 @@ class AppController extends ChangeNotifier {
     await NativeBridge.cancelFolderCopy();
   }
 
+  Future<_FolderCopyResult> _copyDownloadedFile({
+    required String srcPath,
+    required String fileName,
+    required String treeUri,
+    int totalBytes = 0,
+  }) async {
+    unawaited(_requestNotificationPermissionOnce());
+    _copyCancelled = false;
+    _copyDone = 0;
+    _copyTotal = totalBytes > 0 ? totalBytes : (snapshot?.total ?? 0);
+    _notificationTask = DownloadSnapshot(
+      taskId: fileName,
+      phase: DownloadPhase.completed,
+      filename: fileName,
+      destPath: srcPath,
+      downloaded: _copyTotal,
+      total: _copyTotal,
+      speedBps: 0,
+      etaSecs: null,
+      elapsedMs: 0,
+      sites: const [],
+      chunkMap: const [],
+      chunkSize: 0,
+      sha256: null,
+      error: null,
+      savedUri: null,
+      progress: 1,
+    );
+    copyingToFolder = true;
+    copyProgress = 0;
+    _safeNotify();
+    try {
+      final save = saveToTreeOverride ?? NativeBridge.saveToTree;
+      final saved = await save(
+        srcPath: srcPath,
+        treeUri: treeUri,
+        fileName: fileName,
+      );
+      if (saved != null) return _FolderCopyResult(saved: saved);
+      return _FolderCopyResult(cancelled: _copyCancelled);
+    } on SaveToTreeException catch (error) {
+      return _FolderCopyResult(error: error.message);
+    } catch (error) {
+      return _FolderCopyResult(error: _friendly(error));
+    } finally {
+      copyingToFolder = false;
+      copyProgress = 0;
+      _copyDone = 0;
+      _copyTotal = 0;
+      _safeNotify();
+    }
+  }
+
+  /// 已下载文件不重新联网，只重新复制到 SAF。适用于授权暂时失效、
+  /// 存储空间不足、用户取消复制或更换目录后的恢复。
+  Future<bool> retryHistorySave(
+    HistoryEntry entry, {
+    bool chooseDirectory = false,
+  }) {
+    final session = _tasks
+        .where((task) => task.taskId == entry.taskId)
+        .firstOrNull;
+    if (session?.deleteRequested == true ||
+        _deletingHistoryTaskIds.contains(entry.taskId)) {
+      return Future.value(false);
+    }
+    final saveCompleter = Completer<void>();
+    if (session != null) session.folderSaveFuture = saveCompleter.future;
+    final operation = _copyChain.then((_) async {
+      try {
+        return await _retryHistorySave(entry, chooseDirectory: chooseDirectory);
+      } finally {
+        if (!saveCompleter.isCompleted) saveCompleter.complete();
+      }
+    });
+    _copyChain = operation.then<void>((_) {}, onError: (_) {});
+    return operation;
+  }
+
+  Future<bool> _retryHistorySave(
+    HistoryEntry entry, {
+    bool chooseDirectory = false,
+  }) async {
+    final session = _tasks
+        .where((task) => task.taskId == entry.taskId)
+        .firstOrNull;
+    if (session?.deleteRequested == true ||
+        _deletingHistoryTaskIds.contains(entry.taskId)) {
+      return false;
+    }
+    if (!isAndroid || !entry.copyPending || copyingToFolder) return false;
+    if (downloading || preparing) {
+      _emitNotice('请等待当前下载结束后再重试保存');
+      return false;
+    }
+    final source = File(entry.destPath);
+    if (!await source.exists()) {
+      _emitNotice('临时文件已不存在，需要重新下载');
+      return false;
+    }
+    if (chooseDirectory) {
+      final picked = await pickDownloadDirectory();
+      if (!picked) return false;
+    }
+    final treeUri = settings.androidTreeUri ?? entry.folderUri;
+    if (treeUri == null || treeUri.isEmpty) {
+      _emitNotice('请先重新选择保存文件夹');
+      return false;
+    }
+
+    final hasSameTaskSnapshot = snapshot?.taskId == entry.taskId;
+    final save = await _copyDownloadedFile(
+      srcPath: entry.destPath,
+      fileName: entry.filename,
+      treeUri: treeUri,
+      totalBytes: entry.total,
+    );
+    if (save.saved == null) {
+      final message = save.cancelled
+          ? '已取消保存，临时文件仍保留，可稍后重试'
+          : '保存失败，临时文件仍保留；可重试保存或更换目录'
+                '${save.error == null ? '' : '：${save.error}'}';
+      final index = history.indexWhere((item) => item.taskId == entry.taskId);
+      if (index >= 0) {
+        history[index] = history[index].copyWith(
+          error: message,
+          copyPending: true,
+        );
+        unawaited(_store.saveHistory(history));
+      }
+      if (hasSameTaskSnapshot && snapshot?.taskId == entry.taskId) {
+        snapshot = snapshot?.copyWith(error: message);
+      }
+      _emitNotice(message);
+      return false;
+    }
+
+    final saved = save.saved!;
+    final displayPath = '${settings.androidTreeName ?? '已选文件夹'}/${saved.name}';
+    if (session?.deleteRequested == true) {
+      final cleaned =
+          await (savedFileDeleterOverride ?? _defaultSavedFileDeleter)(
+            HistoryEntry(
+              taskId: entry.taskId,
+              filename: entry.filename,
+              url: entry.url,
+              destPath: displayPath,
+              savedUri: saved.uri,
+              folderUri: treeUri,
+              total: entry.total,
+              downloaded: entry.downloaded,
+              speedBps: 0,
+              status: 'completed',
+              createdAt: entry.createdAt,
+            ),
+          );
+      if (session != null) {
+        if (cleaned) {
+          session.pendingSavedUris.remove(saved.uri);
+        } else {
+          // 保留到下一次删除重试；不要写进 result.error，否则会污染
+          // 下载终态并让后续删除永久提前失败。
+          session.pendingSavedUris.add(saved.uri);
+        }
+      }
+      return cleaned;
+    }
+    final index = history.indexWhere((item) => item.taskId == entry.taskId);
+    if (index >= 0) {
+      final old = history[index];
+      // 更换目录后同时更新 folderUri，历史“打开所在文件夹”才不会回到旧授权。
+      // 使用 copyWith 保留 SHA、隔离路径和运行指标等审计字段。
+      history[index] = old.copyWith(
+        destPath: displayPath,
+        savedUri: saved.uri,
+        folderUri: treeUri,
+        clearError: true,
+        copyPending: false,
+      );
+      unawaited(_store.saveHistory(history));
+    }
+    if (session != null && !session.deleteRequested) {
+      session
+        ..savedUri = saved.uri
+        ..finalPath = displayPath
+        ..snapshot = session.snapshot?.copyWith(
+          destPath: displayPath,
+          savedUri: saved.uri,
+          error: null,
+        );
+    }
+    if (hasSameTaskSnapshot && snapshot?.taskId == entry.taskId) {
+      snapshot = snapshot?.copyWith(
+        destPath: displayPath,
+        savedUri: saved.uri,
+        error: null,
+      );
+    }
+    if (session?.deleteRequested != true) {
+      try {
+        await source.delete();
+      } catch (_) {}
+    }
+    if (session?.deleteRequested != true) {
+      _emitNotice('已保存到所选文件夹');
+    }
+    return true;
+  }
+
   void pauseDownload() {
-    _job?.pause();
+    selectedTask?.job?.pause();
     _safeNotify();
   }
 
   void resumeDownload() {
-    _job?.resume();
+    selectedTask?.job?.resume();
+    _safeNotify();
+  }
+
+  void cancelVerification() {
+    selectedTask?.job?.cancelVerification();
     _safeNotify();
   }
 
   void cancelDownload() {
-    if (preparing) {
-      _preparationSeq++;
-      _probeSeq++;
-      preparing = false;
-      probing = false;
-      probeMessage = '';
-      snapshot = snapshot?.copyWith(
-        phase: DownloadPhase.cancelled,
-        error: '已取消准备，未开始写入文件',
-      );
-      _safeNotify();
-      return;
-    }
-    _job?.cancel();
-    _safeNotify();
+    final id = selectedTaskId;
+    if (id != null) unawaited(cancelTask(id));
   }
 
   void clearTask() {
-    if (downloading || preparing) return;
-    snapshot = null;
-    report = null;
-    reportUrl = null;
-    parsed = null;
-    probeError = null;
-    _safeNotify();
+    final task = selectedTask;
+    if (task == null || task.isRunning) return;
+    unawaited(dismissTask(task.taskId));
   }
 
   bool _firstFolderPromptDone = false;
@@ -1303,6 +3933,17 @@ class AppController extends ChangeNotifier {
 
   Future<void> setMaxConnections(int value) async {
     settings.maxConnections = value.clamp(4, 48).toInt();
+    await _store.saveSettings(settings);
+    _safeNotify();
+  }
+
+  /// 更新一个或多个新增设置并立即持久化；调用方负责取值范围。
+  Future<void> updateSettings(void Function(AppSettings value) change) async {
+    change(settings);
+    settings.maxConcurrentTasks = settings.maxConcurrentTasks.clamp(1, 3);
+    settings.mobileDataConfirmThresholdMb = settings
+        .mobileDataConfirmThresholdMb
+        .clamp(0, 10240);
     await _store.saveSettings(settings);
     _safeNotify();
   }
@@ -1753,6 +4394,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> openIsolatedFile(String path) async {
+    if (path.isEmpty || !path.contains('.invalid-')) return;
+    final ok = await NativeBridge.openFile(path: path);
+    if (!ok) _emitNotice('无法打开隔离文件；可在所在目录中找到 .invalid- 文件');
+  }
+
+  Future<void> revealIsolatedFile(String path) async {
+    if (path.isEmpty || !path.contains('.invalid-')) return;
+    final ok = await NativeBridge.openFolder(path: path);
+    if (!ok) _emitNotice('无法打开隔离文件所在目录');
+  }
+
   Future<void> openHistoryFolder(HistoryEntry entry) async {
     final ok = await NativeBridge.openFolder(
       treeUri: entry.folderUri,
@@ -1795,6 +4448,7 @@ class AppController extends ChangeNotifier {
   }
 
   String _friendly(Object error) {
+    if (error is ProbeFailure) return error.message;
     final text = error.toString();
     if (text.contains('SocketException') || text.contains('网络')) {
       return '网络连接失败，请检查网络后重试';
@@ -1807,6 +4461,10 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _notificationFlushTimer?.cancel();
+    _notificationFlushTimer = null;
+    unawaited(_networkSub?.cancel() ?? Future<void>.value());
+    if (_networkStatusOverride == null) unawaited(_networkStatus?.dispose());
     unawaited(_nativeSub?.cancel() ?? Future<void>.value());
     super.dispose();
   }

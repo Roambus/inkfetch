@@ -126,8 +126,9 @@ void main() {
           200,
         ),
       );
-      final portable = result!.assets
-          .firstWhere((a) => a.name.endsWith('windows-x64.exe'));
+      final portable = result!.assets.firstWhere(
+        (a) => a.name.endsWith('windows-x64.exe'),
+      );
       expect(
         portable.digest,
         'aaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666aaaa7777bbbb8888',

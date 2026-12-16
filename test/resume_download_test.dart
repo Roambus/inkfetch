@@ -220,6 +220,128 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('v2 只保存分片内部分前缀时也能从有效偏移恢复', () async {
+    final dir = await Directory.systemTemp.createTemp('inkfetch_partial_');
+    final destPath = '${dir.path}${Platform.pathSeparator}big.bin';
+    final report = _report(baseUrl, payload.length);
+    final plan = report.plan;
+    final total = payload.length;
+    final chunkSize = plan.chunkSize;
+    final chunkCount = plan.chunkCount;
+    expect(chunkCount, greaterThanOrEqualTo(2));
+
+    // 第 0 片完整；第 1 片只写前 37%。旧格式没有 ranges，只能把第 1 片
+    // 整片重下；v2 应从已写前缀之后请求，并且绝不能截断已有数据。
+    const partialBytes = 37 * 1024;
+    expect(partialBytes, lessThan(chunkSize));
+    final partialStart = chunkSize;
+    final partialEnd = partialStart + partialBytes - 1;
+    final bytes = Uint8List(total);
+    bytes.setRange(0, chunkSize, payload.sublist(0, chunkSize));
+    bytes.setRange(
+      partialStart,
+      partialStart + partialBytes,
+      payload.sublist(partialStart, partialStart + partialBytes),
+    );
+    await File(destPath).writeAsBytes(bytes);
+
+    final store = MemoryResumeStore();
+    await store.save(destPath, {
+      'version': 2,
+      'url': report.parsed.normalized,
+      'total': total,
+      'etag': null,
+      'chunkSize': chunkSize,
+      'chunkCount': chunkCount,
+      'completed': [0],
+      'ranges': [
+        [0, chunkSize - 1],
+        [partialStart, partialEnd],
+      ],
+    });
+
+    final job = DownloadJob(
+      taskId: 'partial',
+      parsed: report.parsed,
+      report: report,
+      destPath: destPath,
+      maxConnections: 4,
+      verifySha: true,
+      resumeStore: store,
+      onUpdate: (_) {},
+    );
+    final result = await job.run();
+
+    expect(result.success, isTrue);
+    expect(await File(destPath).readAsBytes(), orderedEquals(payload));
+    expect(job.resumedBytes, chunkSize + partialBytes);
+    expect(
+      ranges.any((r) => r.$1 >= 0 && r.$2 < chunkSize),
+      isFalse,
+      reason: '完整的第 0 片不应重新请求',
+    );
+    expect(
+      ranges.any((r) => r.$1 == partialStart + partialBytes),
+      isTrue,
+      reason: '第 1 片应从连续前缀之后开始',
+    );
+    expect(
+      ranges.any((r) => r.$1 == partialStart),
+      isFalse,
+      reason: '不应重新请求已落盘的分片内前缀',
+    );
+    expect(store.entries, isEmpty);
+    await dir.delete(recursive: true);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('v2 状态声称的区间超过实际文件长度时只裁剪并重下缺失部分', () async {
+    final dir = await Directory.systemTemp.createTemp('inkfetch_short_file_');
+    final destPath = '${dir.path}${Platform.pathSeparator}big.bin';
+    final report = _report(baseUrl, payload.length);
+    final chunkSize = report.plan.chunkSize;
+    final total = payload.length;
+    final actualLength = chunkSize + 128;
+    final bytes = Uint8List(actualLength);
+    bytes.setRange(0, actualLength, payload.sublist(0, actualLength));
+    await File(destPath).writeAsBytes(bytes);
+
+    final store = MemoryResumeStore();
+    await store.save(destPath, {
+      'version': 2,
+      'url': report.parsed.normalized,
+      'total': total,
+      'chunkSize': chunkSize,
+      'chunkCount': report.plan.chunkCount,
+      'completed': [0],
+      // 声称第 1 片已有 64KB，但文件实际只有 128 字节。
+      'ranges': [
+        [0, chunkSize - 1],
+        [chunkSize, chunkSize + 64 * 1024 - 1],
+      ],
+    });
+
+    final job = DownloadJob(
+      taskId: 'short-file',
+      parsed: report.parsed,
+      report: report,
+      destPath: destPath,
+      maxConnections: 4,
+      verifySha: true,
+      resumeStore: store,
+      onUpdate: (_) {},
+    );
+    final result = await job.run();
+    expect(result.success, isTrue);
+    expect(await File(destPath).readAsBytes(), orderedEquals(payload));
+    expect(job.resumedBytes, chunkSize + 128);
+    expect(
+      ranges.any((r) => r.$1 == chunkSize + 128),
+      isTrue,
+      reason: '从实际文件长度之后继续，而不是相信虚假的 64KB 记录',
+    );
+    await dir.delete(recursive: true);
+  }, timeout: const Timeout(Duration(seconds: 60)));
+
   test('旧分片布局的续传状态按字节区间迁移，只补真正缺失的部分', () async {
     // 真实故障场景：升级前 kMinChunk = 256KB，旧任务按 256KB 分片下了一半；
     // 升级后 kMinChunk = 1MB，plan.chunkSize 变了。修复前 _loadResume 会因为
@@ -335,6 +457,140 @@ void main() {
     expect(job.migratedChunks, 0);
     await dir.delete(recursive: true);
   }, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('GB 级偏移的 Range 与续传长度保持 64 位精度', () {
+    const total = 2 * 1024 * 1024 * 1024 + 137;
+    final report = _report(baseUrl, total);
+    final plan = report.plan;
+    final last = plan.chunkCount - 1;
+    final start = last * plan.chunkSize;
+    final end = min(total - 1, start + plan.chunkSize - 1);
+    expect(start, greaterThanOrEqualTo(2 * 1024 * 1024 * 1024));
+    expect(end - start + 1, greaterThan(0));
+    expect(end, total - 1);
+    expect(total - start, lessThanOrEqualTo(plan.chunkSize));
+  });
+
+  test('1GiB 稀疏文件只补末尾区域，高偏移续传后长度正确', () async {
+    const largeFileFlag = String.fromEnvironment('INKFETCH_LARGE_FILE_TEST');
+    if (largeFileFlag != '1' && largeFileFlag != 'true') {
+      markTestSkipped('需要显式 --dart-define=INKFETCH_LARGE_FILE_TEST=1');
+      return;
+    }
+    const total = 1024 * 1024 * 1024 + 4096;
+    const tailBytes = 1024 * 1024;
+    final dir = await Directory.systemTemp.createTemp('inkfetch_gb_resume_');
+    final destPath = '${dir.path}${Platform.pathSeparator}large.bin';
+    final randomAccess = await File(destPath).open(mode: FileMode.writeOnly);
+    await randomAccess.setPosition(total - 1);
+    await randomAccess.writeByte(0);
+    await randomAccess.close();
+    if (Platform.isWindows) {
+      final sparse = await Process.run('fsutil', [
+        'sparse',
+        'setflag',
+        destPath,
+      ]);
+      if (sparse.exitCode != 0) {
+        await File(destPath).delete();
+        markTestSkipped('当前卷不允许设置稀疏文件');
+        return;
+      }
+    }
+
+    final largeServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final requestedStarts = <int>[];
+    largeServer.listen((request) async {
+      final response = request.response;
+      final match = RegExp(r'^bytes=(\d+)-(\d*)$')
+          .firstMatch(request.headers.value(HttpHeaders.rangeHeader) ?? '');
+      if (match == null) {
+        response.statusCode = 416;
+        await response.close();
+        return;
+      }
+      final start = int.parse(match.group(1)!);
+      final requestedEnd = match.group(2)!.isEmpty
+          ? total - 1
+          : int.parse(match.group(2)!);
+      final end = min(requestedEnd, total - 1);
+      requestedStarts.add(start);
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/$total',
+      );
+      response.headers.contentLength = end - start + 1;
+      const block = 64 * 1024;
+      final bytes = Uint8List(block);
+      for (var offset = start; offset <= end; offset += block) {
+        final count = min(block, end - offset + 1);
+        for (var i = 0; i < count; i++) {
+          bytes[i] = (offset + i) & 0xff;
+        }
+        response.add(bytes.sublist(0, count));
+      }
+      await response.close();
+    });
+
+    try {
+      final largeUrl = 'http://127.0.0.1:${largeServer.port}/large';
+      final report = _report(largeUrl, total);
+      final plan = report.plan;
+      final ranges = <List<int>>[
+        for (var chunk = 0; chunk < plan.chunkCount - 1; chunk++)
+          [chunk * plan.chunkSize, (chunk + 1) * plan.chunkSize - 1],
+      ];
+      final store = MemoryResumeStore();
+      await store.save(destPath, {
+        'version': 2,
+        'url': report.parsed.normalized,
+        'total': total,
+        'chunkSize': plan.chunkSize,
+        'chunkCount': plan.chunkCount,
+        'completed': [for (var i = 0; i < plan.chunkCount - 1; i++) i],
+        'ranges': ranges,
+      });
+      final job = DownloadJob(
+        taskId: 'gb-resume',
+        parsed: report.parsed,
+        report: report,
+        destPath: destPath,
+        maxConnections: 2,
+        verifySha: true,
+        resumeStore: store,
+        onUpdate: (_) {},
+        verifierOverride:
+            (
+              path, {
+              required void Function(int bytes, int speedBps, int? etaSecs)
+              onProgress,
+              required void Function(void Function() cancel) onCancelReady,
+            }) async {
+              // 本用例只验证大文件偏移和 Range，不读取 1GiB 稀疏内容。
+              onProgress(total, 0, null);
+              return 'large-file-structure-verified';
+            },
+      );
+      final result = await job.run();
+      expect(result.success, isTrue, reason: result.error);
+      expect(await File(destPath).length(), total);
+      expect(requestedStarts, isNotEmpty);
+      expect(
+        requestedStarts.every((start) => start >= total - tailBytes * 2),
+        isTrue,
+      );
+      final handle = await File(destPath).open();
+      await handle.setPosition(total - 4096);
+      final tail = await handle.read(4096);
+      await handle.close();
+      expect(tail.last, (total - 1) & 0xff);
+      expect(tail.first, (total - 4096) & 0xff);
+    } finally {
+      await largeServer.close(force: true);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('取消时把续传状态写进注入的 store 而不是旁挂文件', () async {
     final dir = await Directory.systemTemp.createTemp('inkfetch_cancel_');

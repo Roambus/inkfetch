@@ -88,8 +88,7 @@ const List<Color> _kSitePaletteDark = [
 /// 按下标取源配色；超出配色表时循环取用，而不是全部压成最后一个颜色。
 ///
 /// 压成最后一个颜色会让所有多出来的源长得一模一样；循环至少还能区分。
-Color siteColor(int siteIndex) =>
-    kSitePalette[siteIndex % kSitePalette.length];
+Color siteColor(int siteIndex) => kSitePalette[siteIndex % kSitePalette.length];
 
 /// 动效时长与曲线。全应用只用这一套，避免各页面各写各的。
 class Motion {
@@ -108,6 +107,68 @@ class Motion {
   static const Curve out = Curves.easeOutCubic;
   static const Curve emphasized = Curves.easeOutQuint;
   static const Curve inOut = Curves.easeInOutCubic;
+
+  /// 设置中的「减少装饰动画」与系统无障碍设置的统一入口。
+  static bool reduceMotionOf(BuildContext context) =>
+      ReduceMotionScope.of(context);
+
+  /// 装饰性动画在减少动态效果时立即完成；进度等状态文字不受影响。
+  static Duration durationOf(BuildContext context, Duration duration) =>
+      reduceMotionOf(context) ? Duration.zero : duration;
+}
+
+/// 全局减少动画开关。AppShell 会接入 `controller.settings.reduceMotion`；
+/// 测试或其他宿主也可在 MaterialApp 外层包裹本组件。
+class ReduceMotionScope extends InheritedWidget {
+  final bool enabled;
+
+  const ReduceMotionScope({
+    super.key,
+    required this.enabled,
+    required super.child,
+  });
+
+  /// 显式设置与系统「移除动画」取或，应用设置不能覆盖系统无障碍偏好。
+  static bool of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<ReduceMotionScope>();
+    final systemReduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return (scope?.enabled ?? false) || systemReduced;
+  }
+
+  @override
+  bool updateShouldNotify(ReduceMotionScope oldWidget) =>
+      enabled != oldWidget.enabled;
+}
+
+/// 主要按钮共用的状态遮罩；禁用时不响应悬停、按压或焦点高亮。
+WidgetStateProperty<Color?> appStateOverlay(Color foreground) {
+  return WidgetStateProperty.resolveWith((states) {
+    if (states.contains(WidgetState.disabled)) return Colors.transparent;
+    if (states.contains(WidgetState.pressed)) {
+      return foreground.withValues(alpha: 0.14);
+    }
+    if (states.contains(WidgetState.focused)) {
+      return foreground.withValues(alpha: 0.16);
+    }
+    if (states.contains(WidgetState.hovered)) {
+      return foreground.withValues(alpha: 0.08);
+    }
+    return Colors.transparent;
+  });
+}
+
+/// 键盘焦点除遮罩外再有一圈清晰描边，鼠标悬停时不出现。
+WidgetStateProperty<BorderSide?> appFocusSide(
+  Color accent, {
+  BorderSide? unfocused,
+}) {
+  return WidgetStateProperty.resolveWith((states) {
+    if (states.contains(WidgetState.focused)) {
+      return BorderSide(color: accent, width: 2);
+    }
+    return unfocused;
+  });
 }
 
 /// 数字统一走等宽 + 等宽数字，避免速度跳动时整行抖动。
@@ -293,46 +354,84 @@ ThemeData buildAppTheme(Brightness brightness) {
       focusedBorder: InputBorder.none,
       contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
     ),
+    materialTapTargetSize: MaterialTapTargetSize.padded,
     // 主动作：墨色实底，不用通栏黑条。
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        backgroundColor: palette.primaryFill,
-        foregroundColor: palette.onPrimaryFill,
-        minimumSize: const Size(0, 46),
-        padding: const EdgeInsets.symmetric(horizontal: 22),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        textStyle: const TextStyle(
-          fontSize: 13.5,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.3,
-        ),
-      ),
+      style:
+          FilledButton.styleFrom(
+            backgroundColor: palette.primaryFill,
+            foregroundColor: palette.onPrimaryFill,
+            minimumSize: const Size(0, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.3,
+            ),
+          ).copyWith(
+            overlayColor: appStateOverlay(palette.onPrimaryFill),
+            side: appFocusSide(palette.accent),
+          ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 46),
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        foregroundColor: palette.ink,
-        backgroundColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        side: BorderSide(color: palette.borderStrong),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-      ),
+      style:
+          OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            foregroundColor: palette.ink,
+            backgroundColor: Colors.transparent,
+            tapTargetSize: MaterialTapTargetSize.padded,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ).copyWith(
+            overlayColor: appStateOverlay(palette.ink),
+            side: appFocusSide(
+              palette.accent,
+              unfocused: BorderSide(color: palette.borderStrong),
+            ),
+          ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(
-        foregroundColor: palette.muted,
-        minimumSize: const Size(0, 34),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
-      ),
+      style:
+          TextButton.styleFrom(
+            foregroundColor: palette.muted,
+            minimumSize: const Size(0, 34),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ).copyWith(
+            overlayColor: appStateOverlay(palette.ink),
+            side: appFocusSide(palette.accent),
+          ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        foregroundColor: palette.muted,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
+      style:
+          IconButton.styleFrom(
+            foregroundColor: palette.muted,
+            minimumSize: const Size(44, 44),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ).copyWith(
+            overlayColor: appStateOverlay(palette.ink),
+            side: appFocusSide(palette.accent),
+          ),
     ),
     dividerTheme: DividerThemeData(
       color: palette.border,

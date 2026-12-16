@@ -1,10 +1,27 @@
 #include "window_channel.h"
 
+#include <shellapi.h>
+#include <shlobj.h>
+
+#include <string>
+
 #include <flutter/standard_method_codec.h>
 
 namespace {
 
 constexpr char kChannelName[] = "app.inkfetch/window";
+
+std::wstring Utf8ToWide(const std::string& value) {
+  if (value.empty()) return {};
+  const int length = ::MultiByteToWideChar(CP_UTF8, 0, value.data(),
+                                           static_cast<int>(value.size()),
+                                           nullptr, 0);
+  if (length <= 0) return {};
+  std::wstring output(length, L'\0');
+  ::MultiByteToWideChar(CP_UTF8, 0, value.data(),
+                        static_cast<int>(value.size()), output.data(), length);
+  return output;
+}
 
 }  // namespace
 
@@ -56,6 +73,40 @@ void WindowChannel::HandleMethodCall(
     result->Success();
   } else if (method == "isMaximized") {
     result->Success(flutter::EncodableValue(maximized));
+  } else if (method == "moveToRecyclingBin") {
+    const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+    if (args == nullptr) {
+      result->Error("bad_args", "缺少待删除文件路径");
+      return;
+    }
+    const auto path_value = args->find(flutter::EncodableValue("path"));
+    const auto* path = path_value == args->end()
+        ? nullptr
+        : std::get_if<std::string>(&path_value->second);
+    if (path == nullptr || path->empty()) {
+      result->Error("bad_args", "缺少待删除文件路径");
+      return;
+    }
+    std::wstring wide = Utf8ToWide(*path);
+    if (wide.empty()) {
+      result->Error("bad_path", "文件路径无法转换");
+      return;
+    }
+    // SHFileOperation 需要双 NUL 结尾的路径列表。FOF_ALLOWUNDO 请求回收站，
+    // 但移动盘/网络盘或组策略可能让 Windows 直接永久删除，调用方必须说明。
+    wide.push_back(L'\0');
+    SHFILEOPSTRUCTW operation{};
+    operation.hwnd = window_;
+    operation.wFunc = FO_DELETE;
+    operation.pFrom = wide.c_str();
+    operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION |
+                       FOF_NOERRORUI | FOF_SILENT;
+    const int status = ::SHFileOperationW(&operation);
+    if (status != 0 || operation.fAnyOperationsAborted) {
+      result->Error("delete_failed", "无法移入回收站，文件未被当作已删除");
+      return;
+    }
+    result->Success(flutter::EncodableValue(true));
   } else {
     result->NotImplemented();
   }

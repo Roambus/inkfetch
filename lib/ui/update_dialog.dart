@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../core/format.dart' show humanBytes, humanSpeed;
+import '../core/format.dart' show humanBytes;
 import '../core/models.dart';
 import '../core/platform.dart';
 import '../core/update_check.dart';
@@ -219,7 +219,7 @@ class _UpdateProgress extends StatelessWidget {
             ),
             if (snapshot.phase == DownloadPhase.downloading)
               Text(
-                '${humanSpeed(snapshot.speedBps)} · ${(progress * 100).toStringAsFixed(0)}%',
+                '${transferSpeedText(snapshot)} · ${(progress * 100).toStringAsFixed(0)}%',
                 style: dataStyle(size: 11, color: palette.accent),
               ),
           ],

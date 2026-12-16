@@ -137,12 +137,21 @@ try {
     }
     Start-Sleep -Seconds 2
 
-    # 运行期间 exe 旁边除了自己不该多出任何文件（不允许解压到原位）。
-    $extras = @(Get-ChildItem $sandbox -Force | Where-Object { $_.Name -ne (Split-Path $exeInSandbox -Leaf) })
-    if ($extras.Count -gt 0) {
-        throw "运行时在 exe 同目录留下了文件：$($extras.Name -join ', ')"
+    # exe 旁边允许出现 `data\inkfetch`（便携模式的状态目录，跟着 exe 走），
+    # 但绝不允许把引擎资源解到原位：那说明单文件解包逻辑退回了目录版行为。
+    $extraItems = @(Get-ChildItem $sandbox -Force | Where-Object { $_.Name -ne (Split-Path $exeInSandbox -Leaf) })
+    $unexpected = @($extraItems | Where-Object { !$_.PSIsContainer -or $_.Name -ne "data" })
+    if ($unexpected.Count -gt 0) {
+        throw "运行时在 exe 同目录留下了文件：$($unexpected.Name -join ', ')"
     }
-    Write-Host "    OK：窗口已显示，exe 同目录无新增文件" -ForegroundColor Green
+    $sandboxData = Join-Path $sandbox "data"
+    if (Test-Path $sandboxData) {
+        $leaked = @(Get-ChildItem $sandboxData -Force | Where-Object { $_.Name -ne "inkfetch" })
+        if ($leaked.Count -gt 0) {
+            throw "exe 同目录的 data 里混进了引擎资源：$($leaked.Name -join ', ')"
+        }
+    }
+    Write-Host "    OK：窗口已显示，exe 同目录只有便携状态目录 data\inkfetch" -ForegroundColor Green
 
     # 解压目录带 Hidden 属性；必须用 -Force 才能核对真实资源及后续清理。
     $extracted = @(Get-ChildItem $env:TEMP -Force -Directory -ErrorAction SilentlyContinue |

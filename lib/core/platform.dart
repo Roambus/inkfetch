@@ -21,6 +21,68 @@ class SavedFile {
   const SavedFile({required this.uri, required this.name});
 }
 
+class SaveToTreeException implements Exception {
+  final String message;
+
+  const SaveToTreeException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 同步到 Android 前台服务的单任务通知状态。
+class AndroidNotificationState {
+  final String fileName;
+  final String phase;
+  final String text;
+  final int done;
+  final int total;
+  final bool indeterminate;
+
+  const AndroidNotificationState({
+    required this.fileName,
+    required this.phase,
+    required this.text,
+    required this.done,
+    required this.total,
+    required this.indeterminate,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'fileName': fileName,
+    'phase': phase,
+    'text': text,
+    'done': done,
+    'total': total,
+    'indeterminate': indeterminate,
+  };
+}
+
+/// 进度通知的最小更新间隔；阶段文案也遵守该间隔，避免阶段切换时连发。
+class AndroidNotificationThrottle {
+  final Duration interval;
+  DateTime? _lastSentAt;
+
+  AndroidNotificationThrottle({this.interval = const Duration(seconds: 1)});
+
+  Duration untilNextAllowed(DateTime now) {
+    final lastAt = _lastSentAt;
+    if (lastAt == null) return Duration.zero;
+    final remaining = interval - now.difference(lastAt);
+    return remaining > Duration.zero ? remaining : Duration.zero;
+  }
+
+  bool shouldSend(DateTime now) {
+    if (untilNextAllowed(now) > Duration.zero) return false;
+    _lastSentAt = now;
+    return true;
+  }
+
+  void reset() {
+    _lastSentAt = null;
+  }
+}
+
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel('app.inkfetch/native');
   static const EventChannel _events = EventChannel(
@@ -139,18 +201,57 @@ class NativeBridge {
       final uri = result['uri'] as String?;
       if (uri == null) return null;
       return SavedFile(uri: uri, name: result['name'] as String? ?? fileName);
+    } on PlatformException catch (error) {
+      throw SaveToTreeException(error.message ?? '复制到所选文件夹失败');
+    } catch (_) {
+      throw const SaveToTreeException('无法连接 Android 保存服务');
+    }
+  }
+
+  /// 删除通过 SAF 保存的文档。授权失效或系统拒绝时抛异常，
+  /// 调用方必须保留历史记录，不能把失败当成成功。
+  static Future<bool> deleteSavedDocument(String uri) async {
+    if (!isAndroid || !uri.startsWith('content://')) return false;
+    try {
+      return await _channel.invokeMethod<bool>('deleteSavedDocument', {
+            'uri': uri,
+          }) ??
+          false;
+    } on PlatformException catch (error) {
+      throw SaveToTreeException(error.message ?? '无法删除已保存文件');
+    }
+  }
+
+  /// 仅 Android 13+ 会弹出运行时授权；拒绝或低于 33 都返回 false/null，
+  /// 调用方不得因此停止下载。
+  static Future<bool?> requestNotificationPermission() async {
+    if (!isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<bool>('requestNotificationPermission');
     } catch (_) {
       return null;
     }
   }
 
-  /// 开始前台服务，避免应用切到后台后下载被系统回收。
-  static Future<void> startDownloadNotification({required String title}) async {
+  /// 开始前台服务，避免应用切到后台后下载或 SAF 复制被系统回收。
+  static Future<void> startDownloadNotification(
+    AndroidNotificationState state,
+  ) async {
     if (!isAndroid) return;
     try {
-      await _channel.invokeMethod<bool>('startDownloadService', {
-        'title': title,
-      });
+      await _channel.invokeMethod<bool>('startDownloadService', state.toMap());
+    } catch (_) {}
+  }
+
+  static Future<void> updateDownloadNotification(
+    AndroidNotificationState state,
+  ) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<bool>(
+        'updateDownloadNotification',
+        state.toMap(),
+      );
     } catch (_) {}
   }
 

@@ -94,6 +94,12 @@ class RepositoryDiscovery {
   final String? readmePath;
   final GitHubRelease? stable;
   final GitHubRelease? preview;
+
+  /// 首屏已加载的 Release（保留 API 顺序），供历史版本区继续分页。
+  final List<GitHubRelease> releases;
+  final int releasePage;
+  final bool releaseHasMore;
+  final DateTime? releasesUpdatedAt;
   final String? warning;
   final bool fromCache;
 
@@ -103,6 +109,10 @@ class RepositoryDiscovery {
     this.readmePath,
     this.stable,
     this.preview,
+    this.releases = const [],
+    this.releasePage = 1,
+    this.releaseHasMore = false,
+    this.releasesUpdatedAt,
     this.warning,
     this.fromCache = false,
   });
@@ -118,6 +128,415 @@ class RepositoryDiscovery {
         .toList();
     assets.sort((a, b) => b.downloadCount.compareTo(a.downloadCount));
     return assets;
+  }
+}
+
+/// 资产平台筛选。`any` 不过滤；选定平台时仍保留未标平台的校验/辅助文件。
+enum ReleaseAssetPlatform { any, windows, android, macos, linux, other }
+
+/// 资产形态筛选。安装包同时覆盖 Windows 安装程序、APK、deb/rpm 等。
+enum ReleaseAssetKind {
+  any,
+  installer,
+  portable,
+  archive,
+  package,
+  checksum,
+  executable,
+  other,
+}
+
+extension ReleaseAssetPlatformLabel on ReleaseAssetPlatform {
+  String get label => switch (this) {
+    ReleaseAssetPlatform.any => '全部平台',
+    ReleaseAssetPlatform.windows => 'Windows',
+    ReleaseAssetPlatform.android => 'Android',
+    ReleaseAssetPlatform.macos => 'macOS',
+    ReleaseAssetPlatform.linux => 'Linux',
+    ReleaseAssetPlatform.other => '其他平台',
+  };
+}
+
+extension ReleaseAssetKindLabel on ReleaseAssetKind {
+  String get label => switch (this) {
+    ReleaseAssetKind.any => '全部类型',
+    ReleaseAssetKind.installer => '安装版/安装包',
+    ReleaseAssetKind.portable => '便携版/单文件',
+    ReleaseAssetKind.archive => '压缩包',
+    ReleaseAssetKind.package => '其他软件包',
+    ReleaseAssetKind.checksum => '校验/辅助文件',
+    ReleaseAssetKind.executable => '可执行文件',
+    ReleaseAssetKind.other => '其他文件',
+  };
+}
+
+class ReleaseAssetFilter {
+  final String query;
+  final ReleaseAssetPlatform platform;
+  final ReleaseAssetKind kind;
+
+  const ReleaseAssetFilter({
+    this.query = '',
+    this.platform = ReleaseAssetPlatform.any,
+    this.kind = ReleaseAssetKind.any,
+  });
+
+  bool get isActive =>
+      query.trim().isNotEmpty ||
+      platform != ReleaseAssetPlatform.any ||
+      kind != ReleaseAssetKind.any;
+
+  ReleaseAssetFilter copyWith({
+    String? query,
+    ReleaseAssetPlatform? platform,
+    ReleaseAssetKind? kind,
+  }) => ReleaseAssetFilter(
+    query: query ?? this.query,
+    platform: platform ?? this.platform,
+    kind: kind ?? this.kind,
+  );
+}
+
+class ReleaseDeviceProfile {
+  final ReleaseAssetPlatform platform;
+
+  /// Android 首选 ABI，例如 `arm64-v8a`。
+  final String? androidAbi;
+
+  const ReleaseDeviceProfile({
+    this.platform = ReleaseAssetPlatform.other,
+    this.androidAbi,
+  });
+
+  bool get isAndroid => platform == ReleaseAssetPlatform.android;
+}
+
+class ReleaseAssetRating {
+  /// 越大越靠前；下载量只作为同分时的次级排序。
+  final int score;
+  final bool recommended;
+  final List<String> reasons;
+
+  const ReleaseAssetRating({
+    this.score = 0,
+    this.recommended = false,
+    this.reasons = const [],
+  });
+}
+
+ReleaseAssetPlatform classifyReleaseAssetPlatform(String rawName) {
+  final name = rawName.toLowerCase();
+  // darwin 中包含 win 字样，必须先识别 macOS。
+  if (name.contains('darwin') ||
+      name.contains('macos') ||
+      name.contains('mac-os') ||
+      name.contains('mac_os') ||
+      name.contains('osx') ||
+      name.contains('os-x') ||
+      name.endsWith('.dmg') ||
+      name.endsWith('.pkg')) {
+    return ReleaseAssetPlatform.macos;
+  }
+  if (name.contains('android') ||
+      name.endsWith('.apk') ||
+      name.endsWith('.aab') ||
+      name.contains('armeabi') ||
+      name.contains('arm64-v8a') ||
+      name.contains('armeabi-v7a')) {
+    return ReleaseAssetPlatform.android;
+  }
+  if (RegExp(
+    r'(^|[^a-z])(windows|win32|win64|win-x86|win-x64|win-arm64|pc-windows)([^a-z]|$)',
+  ).hasMatch(name)) {
+    return ReleaseAssetPlatform.windows;
+  }
+  if (name.endsWith('.exe') ||
+      name.endsWith('.msi') ||
+      name.endsWith('.msix') ||
+      name.endsWith('.msixbundle') ||
+      name.endsWith('.appx') ||
+      name.endsWith('.appxbundle')) {
+    return ReleaseAssetPlatform.windows;
+  }
+  if (name.contains('linux') ||
+      name.contains('appimage') ||
+      name.endsWith('.deb') ||
+      name.endsWith('.rpm')) {
+    return ReleaseAssetPlatform.linux;
+  }
+  return ReleaseAssetPlatform.other;
+}
+
+ReleaseAssetKind classifyReleaseAssetKind(String rawName) {
+  final name = rawName.toLowerCase();
+  if (name.endsWith('.sha256') ||
+      name.endsWith('.sha512') ||
+      name.endsWith('.sha1') ||
+      name.endsWith('.md5') ||
+      name.endsWith('.sig') ||
+      name.endsWith('.asc') ||
+      name.contains('sha256sums') ||
+      name.contains('sha512sums') ||
+      name.contains('checksums') ||
+      name.contains('checksum')) {
+    return ReleaseAssetKind.checksum;
+  }
+  if (name.endsWith('.deb') || name.endsWith('.rpm')) {
+    return ReleaseAssetKind.package;
+  }
+  // 便携版经常以 zip/7z 发布，显式的 portable 标记优先于扩展名。
+  if (name.contains('portable') ||
+      name.contains('green') ||
+      name.contains('standalone') ||
+      name.contains('single-file') ||
+      name.contains('single_exe') ||
+      name.endsWith('.appimage')) {
+    return ReleaseAssetKind.portable;
+  }
+  if (name.endsWith('.apk') ||
+      name.endsWith('.aab') ||
+      name.endsWith('.msi') ||
+      name.endsWith('.msix') ||
+      name.endsWith('.msixbundle') ||
+      name.endsWith('.appx') ||
+      name.endsWith('.appxbundle') ||
+      name.endsWith('.dmg') ||
+      name.endsWith('.pkg') ||
+      RegExp(r'(setup|installer|install[-_ ]|[-_ ]install([-_ .]|$))')
+          .hasMatch(name)) {
+    return ReleaseAssetKind.installer;
+  }
+  if (name.endsWith('.zip') ||
+      name.endsWith('.7z') ||
+      name.endsWith('.rar') ||
+      name.endsWith('.tar') ||
+      name.endsWith('.gz') ||
+      name.endsWith('.xz') ||
+      name.endsWith('.bz2') ||
+      name.endsWith('.tgz')) {
+    return ReleaseAssetKind.archive;
+  }
+  if (name.endsWith('.exe')) {
+    return ReleaseAssetKind.executable;
+  }
+  return ReleaseAssetKind.other;
+}
+
+bool _matchesAndroidAbi(String name, String? abi) {
+  if (abi == null || abi.isEmpty) return true;
+  final normalized = abi.toLowerCase().replaceAll('_', '-');
+  if (name.contains('universal') ||
+      name.contains('all-abi') ||
+      name.contains('noabi') ||
+      (!name.contains('arm64') &&
+          !name.contains('armeabi') &&
+          !name.contains('x86') &&
+          !name.contains('x64'))) {
+    return true;
+  }
+  if (normalized.contains('arm64')) return name.contains('arm64');
+  if (normalized.contains('armeabi') || normalized.contains('armv7')) {
+    return name.contains('armeabi') ||
+        name.contains('armv7') ||
+        name.contains('arm32');
+  }
+  if (normalized.contains('x86-64') || normalized.contains('x64')) {
+    return name.contains('x86_64') ||
+        name.contains('x86-64') ||
+        name.contains('x64');
+  }
+  if (normalized.contains('x86')) {
+    return name.contains('x86') && !name.contains('x86_64');
+  }
+  return true;
+}
+
+String? _androidAbiReason(String name, String? abi) {
+  if (abi == null || abi.isEmpty) return null;
+  if (name.contains('universal') ||
+      name.contains('all-abi') ||
+      name.contains('noabi')) {
+    return '通用 ABI';
+  }
+  final hasAbiMarker =
+      name.contains('arm64') ||
+      name.contains('armeabi') ||
+      name.contains('armv7') ||
+      name.contains('x86') ||
+      name.contains('x64');
+  if (!hasAbiMarker) return null;
+  if (_matchesAndroidAbi(name, abi)) return '匹配当前 ABI';
+  return '其他 ABI';
+}
+
+ReleaseAssetRating rateReleaseAsset(
+  GitHubReleaseAsset asset,
+  ReleaseDeviceProfile device,
+) {
+  final name = asset.name.toLowerCase();
+  final platform = classifyReleaseAssetPlatform(asset.name);
+  final kind = classifyReleaseAssetKind(asset.name);
+  final reasons = <String>[];
+  var score = 0;
+  var recommended = false;
+
+  if (kind == ReleaseAssetKind.checksum) {
+    score += 5;
+    reasons.add('校验文件');
+  }
+  if (kind == ReleaseAssetKind.installer) {
+    score += 12;
+    reasons.add('安装版');
+  } else if (kind == ReleaseAssetKind.portable) {
+    score += 12;
+    reasons.add('便携版');
+  } else if (kind == ReleaseAssetKind.archive) {
+    reasons.add('压缩包');
+  }
+
+  if (device.platform != ReleaseAssetPlatform.other &&
+      platform == device.platform) {
+    score += 100;
+    reasons.add('当前平台');
+    recommended = true;
+    if (device.isAndroid) {
+      final abiReason = _androidAbiReason(name, device.androidAbi);
+      if (abiReason != null) reasons.add(abiReason);
+      if (abiReason == '其他 ABI') {
+        score -= 70;
+        recommended = false;
+      } else if (abiReason == '匹配当前 ABI') {
+        score += 60;
+      } else if (abiReason == '通用 ABI') {
+        score += 25;
+      }
+    }
+  } else if (platform == ReleaseAssetPlatform.other) {
+    score += 8;
+  } else if (device.platform != ReleaseAssetPlatform.other) {
+    reasons.add('其他平台');
+  }
+
+  return ReleaseAssetRating(
+    score: score,
+    recommended: recommended,
+    reasons: reasons,
+  );
+}
+
+/// 名称使用不区分大小写的多关键词 AND 匹配；显式平台过滤保留未标注平台的
+/// 辅助文件，避免校验清单被平台条件一并藏掉。
+List<GitHubReleaseAsset> filterAndRankReleaseAssets(
+  Iterable<GitHubReleaseAsset> assets, {
+  ReleaseAssetFilter filter = const ReleaseAssetFilter(),
+  ReleaseDeviceProfile device = const ReleaseDeviceProfile(),
+}) {
+  final terms = filter.query
+      .trim()
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((term) => term.isNotEmpty)
+      .toList();
+  final filtered = <GitHubReleaseAsset>[];
+  for (final asset in assets) {
+    final name = asset.name.toLowerCase();
+    if (terms.any((term) => !name.contains(term))) continue;
+    final platform = classifyReleaseAssetPlatform(asset.name);
+    if (filter.platform != ReleaseAssetPlatform.any &&
+        platform != ReleaseAssetPlatform.other &&
+        platform != filter.platform) {
+      continue;
+    }
+    if (filter.kind != ReleaseAssetKind.any &&
+        classifyReleaseAssetKind(asset.name) != filter.kind) {
+      continue;
+    }
+    filtered.add(asset);
+  }
+  filtered.sort((a, b) {
+    final byScore = rateReleaseAsset(
+      b,
+      device,
+    ).score.compareTo(rateReleaseAsset(a, device).score);
+    if (byScore != 0) return byScore;
+    final byDownloads = b.downloadCount.compareTo(a.downloadCount);
+    if (byDownloads != 0) return byDownloads;
+    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+  return filtered;
+}
+
+/// 只记住平台和类型，不记住一次性的名称搜索词。
+class ReleaseAssetPreferences {
+  static const storageKey = 'inkfetch.release.asset-filter.v1';
+  final KeyValueStore _store;
+
+  ReleaseAssetPreferences({KeyValueStore? store})
+    : _store = store ?? defaultKeyValueStore();
+
+  Future<ReleaseAssetFilter> load() async {
+    try {
+      final raw = await _store.read(storageKey);
+      if (raw == null || raw.isEmpty) return const ReleaseAssetFilter();
+      final json = jsonDecode(raw);
+      if (json is! Map) return const ReleaseAssetFilter();
+      return ReleaseAssetFilter(
+        platform: _platformByName(json['platform'] as String?),
+        kind: _kindByName(json['kind'] as String?),
+      );
+    } catch (_) {
+      return const ReleaseAssetFilter();
+    }
+  }
+
+  Future<void> save(ReleaseAssetFilter filter) async {
+    try {
+      await _store.write(
+        storageKey,
+        jsonEncode({
+          'platform': filter.platform.name,
+          'kind': filter.kind.name,
+        }),
+      );
+    } catch (_) {
+      // 偏好无法持久化时仍保留本次会话内的筛选能力。
+    }
+  }
+
+  ReleaseAssetPlatform _platformByName(String? name) =>
+      ReleaseAssetPlatform.values.firstWhere(
+        (value) => value.name == name,
+        orElse: () => ReleaseAssetPlatform.any,
+      );
+
+  ReleaseAssetKind _kindByName(String? name) =>
+      ReleaseAssetKind.values.firstWhere(
+        (value) => value.name == name,
+        orElse: () => ReleaseAssetKind.any,
+      );
+}
+
+class GitHubReleasePage {
+  final List<GitHubRelease> releases;
+  final int page;
+  final bool hasMore;
+  final bool fromCache;
+  final bool stale;
+  final DateTime? updatedAt;
+
+  const GitHubReleasePage({
+    required this.releases,
+    required this.page,
+    required this.hasMore,
+    this.fromCache = false,
+    this.stale = false,
+    this.updatedAt,
+  });
+
+  String? get warning {
+    if (stale) return '网络不可用，当前显示缓存中的 Release 列表';
+    if (fromCache) return '当前显示最近一次缓存的 Release 列表';
+    return null;
   }
 }
 
@@ -188,8 +607,14 @@ class _CachedJson {
   final dynamic value;
   final bool stale;
   final bool fromCache;
+  final DateTime? cachedAt;
 
-  const _CachedJson(this.value, {this.stale = false, this.fromCache = false});
+  const _CachedJson(
+    this.value, {
+    this.stale = false,
+    this.fromCache = false,
+    this.cachedAt,
+  });
 }
 
 /// GitHub 元数据统一入口：识别输入、搜索、用户仓库、仓库详情和 README。
@@ -451,6 +876,9 @@ class GitHubDiscovery {
     GitHubRepository repository = fallback;
     GitHubRelease? stable;
     GitHubRelease? preview;
+    final loadedReleases = <GitHubRelease>[];
+    DateTime? releasesUpdatedAt;
+    var releaseHasMore = false;
     String? readme;
     String? readmePath;
 
@@ -487,13 +915,18 @@ class GitHubDiscovery {
       if (item is! Map<String, dynamic>) continue;
       final release = GitHubRelease.fromJson(item);
       if (release.draft || release.tag.isEmpty) continue;
+      loadedReleases.add(release);
       if (release.prerelease) {
         preview ??= release;
       } else {
         stable ??= release;
       }
-      if (stable != null && preview != null) break;
     }
+    // 满页判断基于 API 原始条目数；即使其中包含草稿，也不能提前终止翻页。
+    if (releaseJson is List && releaseJson.length >= 30) {
+      releaseHasMore = true;
+    }
+    releasesUpdatedAt = releases?.cachedAt;
     if (releases == null) {
       warnings.add('Release 列表暂不可用，仍可下载源码 ZIP 或从网页查看');
     } else if (releases.stale) {
@@ -516,8 +949,48 @@ class GitHubDiscovery {
       readmePath: readmePath,
       stable: stable,
       preview: preview,
+      releases: loadedReleases,
+      releaseHasMore: releaseHasMore,
+      releasesUpdatedAt: releasesUpdatedAt,
       warning: warnings.isEmpty ? null : warnings.join('；'),
       fromCache: fromCache,
+    );
+  }
+
+  /// 读取指定页的历史 Release。调用方负责把结果合并进已有列表；这里不抛掉
+  /// 首屏数据，失败时由 UI 保留旧页并提供重试。
+  Future<GitHubReleasePage> loadMoreReleases(
+    GitHubRepository repository, {
+    required int page,
+    bool refresh = false,
+  }) async {
+    final path =
+        '/repos/${Uri.encodeComponent(repository.owner)}'
+        '/${Uri.encodeComponent(repository.name)}'
+        '/releases?per_page=30&page=$page';
+    final data = await _getJson(
+      path,
+      ttl: const Duration(minutes: 30),
+      refresh: refresh,
+    );
+    final value = data.value;
+    if (value is! List) {
+      throw const DiscoveryException('Release 列表格式不正确，请稍后重试');
+    }
+    final releases = <GitHubRelease>[];
+    for (final item in value) {
+      if (item is! Map<String, dynamic>) continue;
+      final release = GitHubRelease.fromJson(item);
+      if (!release.draft && release.tag.isNotEmpty) releases.add(release);
+    }
+    return GitHubReleasePage(
+      releases: releases,
+      page: page,
+      // 即使这一页全是草稿，只要 API 仍返回满页，就允许继续尝试下一页。
+      hasMore: value.length >= 30,
+      fromCache: data.fromCache,
+      stale: data.stale,
+      updatedAt: data.cachedAt,
     );
   }
 
@@ -583,9 +1056,9 @@ class GitHubDiscovery {
         // 按「最可能有中文版」的顺序翻：readme_i18n 这类专门的目录
         // 排在 docs/doc 前面，一次请求就能命中。
         localeDirs.sort(
-          (a, b) => _readmeLocaleDirs.indexOf(
-            a.toLowerCase(),
-          ).compareTo(_readmeLocaleDirs.indexOf(b.toLowerCase())),
+          (a, b) => _readmeLocaleDirs
+              .indexOf(a.toLowerCase())
+              .compareTo(_readmeLocaleDirs.indexOf(b.toLowerCase())),
         );
         candidates.addAll(
           await _findLocalizedReadme(owner, repo, localeDirs, ref, refresh),
@@ -594,12 +1067,13 @@ class GitHubDiscovery {
 
       if (candidates.isEmpty) return null;
       candidates.sort((a, b) {
-        final byScore = _readmeScore(
-          b['name'] as String? ?? '',
-        ).compareTo(_readmeScore(a['name'] as String? ?? ''));
+        final byScore = _readmeScore(b['name'] as String? ?? '')
+            .compareTo(_readmeScore(a['name'] as String? ?? ''));
         if (byScore != 0) return byScore;
         // 同分时按路径排，保证同一个仓库每次拿到的都是同一个文件。
-        return (a['path'] as String? ?? '').compareTo(b['path'] as String? ?? '');
+        return (a['path'] as String? ?? '').compareTo(
+          b['path'] as String? ?? '',
+        );
       });
       final chosen = candidates.first;
       final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
@@ -775,7 +1249,7 @@ class GitHubDiscovery {
     if (fresh) {
       final value = _decode(cachedBody);
       if (value != null) {
-        return _CachedJson(value, fromCache: true);
+        return _CachedJson(value, fromCache: true, cachedAt: cachedAt);
       }
     }
 
@@ -791,20 +1265,26 @@ class GitHubDiscovery {
     if (response.ok) {
       final value = response.json;
       if (value != null) {
+        final fetchedAt = DateTime.now();
         await cache.writeRaw(
           cacheKey,
           jsonEncode({
-            'at': DateTime.now().toIso8601String(),
+            'at': fetchedAt.toIso8601String(),
             'body': response.body,
           }),
         );
-        return _CachedJson(value);
+        return _CachedJson(value, cachedAt: fetchedAt);
       }
     }
     if (cachedBody != null) {
       final value = _decode(cachedBody);
       if (value != null) {
-        return _CachedJson(value, stale: true, fromCache: true);
+        return _CachedJson(
+          value,
+          stale: true,
+          fromCache: true,
+          cachedAt: cachedAt,
+        );
       }
     }
     if (response.statusCode == 403 || response.statusCode == 429) {

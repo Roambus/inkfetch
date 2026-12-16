@@ -138,12 +138,17 @@ void _githubRepoIntrospection() {
               'https://github.com/owner/repo/releases/download/v1.2.3/'
               'app-linux-x64.tar.gz',
           detail: 'v1.2.3',
+          releaseAssetId: '101',
+          releaseUpdatedAt: null,
         );
         final chosen = selectChoice(base, asset);
         expect(chosen.kind, UrlKind.release);
         expect(chosen.gitRef, 'v1.2.3');
         expect(chosen.filename, 'app-linux-x64.tar.gz');
         expect(chosen.path, 'app-linux-x64.tar.gz');
+        expect(chosen.releaseResumeIdentity, contains('id:101'));
+        final restored = ParsedUrl.fromJson(chosen.toJson());
+        expect(restored.releaseResumeIdentity, chosen.releaseResumeIdentity);
       });
 
       test('选择提示项会抛异常而不是静默失败', () {

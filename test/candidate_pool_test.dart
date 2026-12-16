@@ -139,9 +139,7 @@ void main() {
       final options = ProbeOptions(probeBytes: 128 * 1024);
 
       final first = await probeCandidateBatch(
-        [
-          _candidate('good', 'http://127.0.0.1:${goodServer.port}/f.bin'),
-        ],
+        [_candidate('good', 'http://127.0.0.1:${goodServer.port}/f.bin')],
         parsed,
         options,
       );
@@ -151,9 +149,7 @@ void main() {
 
       // 用同一个基准去校验第二个源：内容不同必须被隔离。
       final second = await probeCandidateBatch(
-        [
-          _candidate('bad', 'http://127.0.0.1:${badServer.port}/f.bin'),
-        ],
+        [_candidate('bad', 'http://127.0.0.1:${badServer.port}/f.bin')],
         parsed,
         options,
         baselineHash: baseline,
@@ -165,9 +161,7 @@ void main() {
 
       // 内容相同的源必须通过——这是候选池能用的前提。
       final third = await probeCandidateBatch(
-        [
-          _candidate('good2', 'http://127.0.0.1:${goodServer.port}/f.bin'),
-        ],
+        [_candidate('good2', 'http://127.0.0.1:${goodServer.port}/f.bin')],
         parsed,
         options,
         baselineHash: baseline,
@@ -190,7 +184,10 @@ void main() {
 
       final parsed = parseSiteUrl('http://127.0.0.1:${bad.port}/f.bin');
       final badProbe = _probeFor(parsed, 'http://127.0.0.1:${bad.port}/f.bin');
-      final goodProbe = _probeFor(parsed, 'http://127.0.0.1:${good.port}/f.bin');
+      final goodProbe = _probeFor(
+        parsed,
+        'http://127.0.0.1:${good.port}/f.bin',
+      );
 
       final report = ProbeReport(
         parsed: parsed,
@@ -277,8 +274,14 @@ void main() {
       addTearDown(() => slow.close(force: true));
 
       final parsed = parseSiteUrl('http://127.0.0.1:${fast.port}/f.bin');
-      final fastProbe = _probeFor(parsed, 'http://127.0.0.1:${fast.port}/f.bin');
-      final slowProbe = _probeFor(parsed, 'http://127.0.0.1:${slow.port}/f.bin');
+      final fastProbe = _probeFor(
+        parsed,
+        'http://127.0.0.1:${fast.port}/f.bin',
+      );
+      final slowProbe = _probeFor(
+        parsed,
+        'http://127.0.0.1:${slow.port}/f.bin',
+      );
 
       final report = ProbeReport(
         parsed: parsed,
@@ -368,19 +371,11 @@ void main() {
           break;
         }
       }
-      expect(
-        changedMidway,
-        isTrue,
-        reason: '配额必须在下载途中就重新分配，而不是只在结尾',
-      );
+      expect(changedMidway, isTrue, reason: '配额必须在下载途中就重新分配，而不是只在结尾');
 
       final last = frames.last.$2;
       expect(last.length, 2);
-      expect(
-        last[0],
-        greaterThan(last[1]),
-        reason: '实测更快的源最终应该拿到更多连接',
-      );
+      expect(last[0], greaterThan(last[1]), reason: '实测更快的源最终应该拿到更多连接');
     });
   });
 }

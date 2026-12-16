@@ -7,6 +7,7 @@ project(runner LANGUAGES CXX)
 #
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
+  "close_channel.cpp"
   "flutter_window.cpp"
   "hosts.cpp"
   "hosts_channel.cpp"
@@ -60,12 +61,21 @@ target_link_libraries(${BINARY_NAME} PRIVATE "comctl32.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "cabinet.lib")
 # InternetSetOption：设置系统代理后通知系统刷新。
 target_link_libraries(${BINARY_NAME} PRIVATE "wininet.lib")
+# SHFileOperation：将不再需要的下载文件移入系统回收站。
+target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
 
 # 单文件版：引擎和插件 DLL 在运行时才解到临时目录，因此改成延迟加载，
 # 由 payload.cpp 里的 DelayLoadHook 按绝对路径 LoadLibrary。
+#
+# 这里漏掉一个插件 DLL，单文件版就会在加载阶段直接
+# STATUS_DLL_NOT_FOUND (0xC0000135) 退出——窗口都没机会出现，
+# payload 里的解包逻辑根本轮不到执行。connectivity_plus 就是这样漏过一次：
+# 它的 CMake 会把插件 DLL 静态写进导入表，不主动延迟加载就会在
+# 「exe 同目录什么都没有」的纯净环境里起不来。
 target_link_options(${BINARY_NAME} PRIVATE
   "/DELAYLOAD:flutter_windows.dll"
   "/DELAYLOAD:url_launcher_windows_plugin.dll"
+  "/DELAYLOAD:connectivity_plus_plugin.dll"
   "/DELAYLOAD:dwmapi.dll"
   "delayimp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

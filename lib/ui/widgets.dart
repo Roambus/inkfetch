@@ -432,10 +432,17 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
     begin: Offset(0, widget.dy / 100),
     end: Offset.zero,
   ).animate(CurvedAnimation(parent: _controller, curve: Motion.emphasized));
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.reduceMotionOf(context)) {
+      _controller.value = 1;
+      return;
+    }
+    if (_started) return;
+    _started = true;
     final delay = Duration(milliseconds: 40 * widget.index.clamp(0, 8));
     if (delay == Duration.zero) {
       _controller.forward();
@@ -462,16 +469,21 @@ class _AppearState extends State<Appear> with SingleTickerProviderStateMixin {
 }
 
 /// 按下反馈：整体略微下沉再弹回。用于卡片与自定义按钮。
+///
+/// 至少保留 48dp 的有效高度；视觉内容仍可保持原来的紧凑尺寸。
+/// 焦点、悬停和按压使用与按钮一致的色板状态遮罩。
 class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final BorderRadius? borderRadius;
+  final String? semanticLabel;
 
   const Pressable({
     super.key,
     required this.child,
     this.onTap,
     this.borderRadius,
+    this.semanticLabel,
   });
 
   @override
@@ -482,21 +494,46 @@ class _PressableState extends State<Pressable> {
   bool _down = false;
 
   @override
+  void didUpdateWidget(covariant Pressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onTap == null) _down = false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedScale(
-      scale: _down ? 0.985 : 1,
-      duration: Motion.tap,
-      curve: Motion.out,
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: widget.borderRadius,
-        child: InkWell(
-          onTap: widget.onTap,
-          borderRadius: widget.borderRadius,
-          onTapDown: (_) => setState(() => _down = true),
-          onTapUp: (_) => setState(() => _down = false),
-          onTapCancel: () => setState(() => _down = false),
-          child: widget.child,
+    final palette = AppPalette.of(context);
+    final enabled = widget.onTap != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: widget.semanticLabel,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: AnimatedOpacity(
+          opacity: enabled ? 1 : 0.45,
+          duration: Motion.durationOf(context, Motion.quick),
+          child: AnimatedScale(
+            scale: _down && enabled ? 0.985 : 1,
+            duration: Motion.durationOf(context, Motion.tap),
+            curve: Motion.out,
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: widget.borderRadius,
+              child: InkWell(
+                onTap: widget.onTap,
+                borderRadius: widget.borderRadius,
+                hoverColor: palette.ink.withValues(alpha: 0.05),
+                focusColor: palette.accent.withValues(alpha: 0.14),
+                highlightColor: palette.ink.withValues(alpha: 0.08),
+                onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+                onTapUp: enabled ? (_) => setState(() => _down = false) : null,
+                onTapCancel: enabled
+                    ? () => setState(() => _down = false)
+                    : null,
+                child: widget.child,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -525,10 +562,20 @@ class _SkeletonBoxState extends State<SkeletonBox>
     duration: const Duration(milliseconds: 900),
   );
 
+  bool _started = false;
+
   @override
-  void initState() {
-    super.initState();
-    _controller.repeat(count: 2);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.reduceMotionOf(context)) {
+      _controller.stop();
+      _controller.value = 0;
+      return;
+    }
+    if (!_started) {
+      _started = true;
+      _controller.repeat(count: 2);
+    }
   }
 
   @override
@@ -622,61 +669,73 @@ class _SegmentTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: tab.badge > 0 ? '${tab.label}，${tab.badge} 项' : tab.label,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: palette.ink.withValues(alpha: 0.05),
+          focusColor: palette.accent.withValues(alpha: 0.14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AnimatedDefaultTextStyle(
-                  duration: Motion.quick,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? palette.ink : palette.muted,
-                  ),
-                  child: Text(tab.label),
-                ),
-                if (tab.badge > 0) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: palette.accent,
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Text(
-                      '${tab.badge}',
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedDefaultTextStyle(
+                      duration: Motion.durationOf(context, Motion.quick),
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: palette.surface,
+                        fontSize: 14,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: selected ? palette.ink : palette.muted,
                       ),
+                      child: Text(tab.label),
                     ),
+                    if (tab.badge > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text(
+                          '${tab.badge}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: palette.surface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 7),
+                AnimatedContainer(
+                  duration: Motion.durationOf(context, Motion.base),
+                  curve: Motion.emphasized,
+                  height: 2.5,
+                  width: selected ? 22 : 0,
+                  decoration: BoxDecoration(
+                    color: palette.accent,
+                    borderRadius: BorderRadius.circular(2),
                   ),
-                ],
+                ),
               ],
             ),
-            const SizedBox(height: 7),
-            AnimatedContainer(
-              duration: Motion.base,
-              curve: Motion.emphasized,
-              height: 2.5,
-              width: selected ? 22 : 0,
-              decoration: BoxDecoration(
-                color: palette.accent,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -716,53 +775,58 @@ class _CollapsibleState extends State<Collapsible> {
         InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() => _open = !_open),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: palette.ink,
-                        ),
-                      ),
-                      if (widget.subtitle != null) ...[
-                        const SizedBox(height: 3),
+          hoverColor: palette.ink.withValues(alpha: 0.05),
+          focusColor: palette.accent.withValues(alpha: 0.14),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Text(
-                          widget.subtitle!,
+                          widget.title,
                           style: TextStyle(
-                            fontSize: 11.5,
-                            color: palette.muted,
-                            height: 1.5,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: palette.ink,
                           ),
                         ),
+                        if (widget.subtitle != null) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            widget.subtitle!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: palette.muted,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                if (widget.trailing != null) widget.trailing!,
-                const SizedBox(width: 6),
-                AnimatedRotation(
-                  turns: _open ? 0.5 : 0,
-                  duration: Motion.quick,
-                  child: Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: palette.muted,
+                  if (widget.trailing != null) widget.trailing!,
+                  const SizedBox(width: 6),
+                  AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: Motion.durationOf(context, Motion.quick),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: palette.muted,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
         AnimatedCrossFade(
-          duration: Motion.base,
+          duration: Motion.durationOf(context, Motion.base),
           sizeCurve: Motion.out,
           firstCurve: Motion.out,
           secondCurve: Motion.out,
@@ -795,20 +859,25 @@ class StatusDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _Dot(color: color, pulse: pulse),
-        const SizedBox(width: 7),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: color,
-          ),
+    return Semantics(
+      label: label,
+      child: ExcludeSemantics(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _Dot(color: color, pulse: pulse),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -829,15 +898,22 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
   );
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.pulse) _controller.repeat(count: 3);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.pulse || Motion.reduceMotionOf(context)) {
+      _controller.stop();
+      _controller.value = 0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(count: 3);
+    }
   }
 
   @override
   void didUpdateWidget(covariant _Dot oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.pulse && !oldWidget.pulse) _controller.repeat(count: 3);
+    if (widget.pulse && !oldWidget.pulse && !Motion.reduceMotionOf(context)) {
+      _controller.repeat(count: 3);
+    }
   }
 
   @override
@@ -1276,10 +1352,7 @@ class SiteLaneRow extends StatelessWidget {
       if (site.errors > 0)
         QuietTag(text: '${site.errors} 次失败', color: palette.danger),
       if (site.disabled)
-        Text(
-          '已停用',
-          style: TextStyle(fontSize: 10.5, color: palette.danger),
-        ),
+        Text('已停用', style: TextStyle(fontSize: 10.5, color: palette.danger)),
     ];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
@@ -1368,47 +1441,56 @@ class ShardBand extends StatelessWidget {
         style: TextStyle(fontSize: 12, color: palette.muted),
       );
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(height / 3),
-      child: SizedBox(
-        height: height,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final cells = constraints.maxWidth.floor().clamp(1, 4000);
-            final step = (chunkMap.length / cells).ceil().clamp(
-              1,
-              chunkMap.length,
-            );
-            final bars = <Widget>[];
-            for (var i = 0; i < chunkMap.length; i += step) {
-              final end = (i + step).clamp(0, chunkMap.length);
-              var chosen = 0;
-              for (var j = i; j < end; j++) {
-                final value = chunkMap[j];
-                if (value > 0) {
-                  chosen = value;
-                  break;
+    return Semantics(
+      label: '分片下载状态',
+      value:
+          '${chunkMap.where((value) => value > 0).length} 个分片已完成，'
+          '${chunkMap.where((value) => value < 0).length} 个失败，'
+          '共 ${chunkMap.length} 个分片',
+      child: ExcludeSemantics(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(height / 3),
+          child: SizedBox(
+            height: height,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cells = constraints.maxWidth.floor().clamp(1, 4000);
+                final step = (chunkMap.length / cells).ceil().clamp(
+                  1,
+                  chunkMap.length,
+                );
+                final bars = <Widget>[];
+                for (var i = 0; i < chunkMap.length; i += step) {
+                  final end = (i + step).clamp(0, chunkMap.length);
+                  var chosen = 0;
+                  for (var j = i; j < end; j++) {
+                    final value = chunkMap[j];
+                    if (value > 0) {
+                      chosen = value;
+                      break;
+                    }
+                    if (value < 0) chosen = value;
+                  }
+                  bars.add(
+                    Expanded(
+                      flex: end - i,
+                      child: ColoredBox(
+                        color: chosen > 0
+                            ? palette.site(chosen - 1)
+                            : chosen < 0
+                            ? palette.danger
+                            : palette.surfaceAlt,
+                      ),
+                    ),
+                  );
                 }
-                if (value < 0) chosen = value;
-              }
-              bars.add(
-                Expanded(
-                  flex: end - i,
-                  child: ColoredBox(
-                    color: chosen > 0
-                        ? palette.site(chosen - 1)
-                        : chosen < 0
-                        ? palette.danger
-                        : palette.surfaceAlt,
-                  ),
-                ),
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: bars,
-            );
-          },
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: bars,
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -1443,17 +1525,42 @@ class Meter extends StatelessWidget {
         minHeight: height,
         backgroundColor: palette.surfaceAlt,
         color: color ?? palette.accent,
+        semanticsLabel: '下载进度',
+        semanticsValue: value == null
+            ? '正在准备'
+            : '${(value.clamp(0.0, 1.0) * 100).round()}%',
       ),
     );
     if (!animate) return bar(value);
     return TweenAnimationBuilder<double>(
       tween: Tween(end: value ?? 0),
-      duration: Motion.base,
+      duration: Motion.durationOf(context, Motion.base),
       curve: Motion.out,
       builder: (context, animated, _) =>
           bar(value == null ? null : animated.clamp(0.0, 1.0)),
     );
   }
+}
+
+/// 传输中的速度文案。
+///
+/// 只把「确实有字节在动」的数字显示出来：换源重试、镜像迟迟不吐数据时
+/// `speedBps` 会归零，直接渲染成 `0 B/s` 会让界面看起来卡死——用户分不清
+/// 是速度真的掉到 0，还是程序已经不干活了。这种窗口期改说「等待响应」，
+/// 和分片色块里的「重试中」一起表达同一件事。
+String transferSpeedText(DownloadSnapshot snapshot) {
+  if (snapshot.phase == DownloadPhase.verifying) {
+    final speed = snapshot.verifySpeedBps ?? 0;
+    return speed > 0 ? humanSpeed(speed) : '校验中';
+  }
+  if (snapshot.phase == DownloadPhase.downloading) {
+    if (snapshot.speedBps > 0) return humanSpeed(snapshot.speedBps);
+    if (snapshot.total > 0 && snapshot.downloaded >= snapshot.total) {
+      return '收尾中';
+    }
+    return '等待响应';
+  }
+  return humanSpeed(snapshot.speedBps);
 }
 
 /// 图例。

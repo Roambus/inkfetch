@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkfetch/core/discovery.dart';
 import 'package:inkfetch/core/github_api.dart';
+import 'package:inkfetch/core/github_release.dart';
 import 'package:inkfetch/core/kv_store.dart';
 import 'package:inkfetch/core/models.dart';
 
@@ -226,22 +227,15 @@ void main() {
     };
     routes['/repos/flutter/flutter/contents/'] = [
       {'name': 'README.md', 'type': 'file', 'path': 'README.md'},
-      {
-        'name': '中文README.md',
-        'type': 'file',
-        'path': '中文README.md',
-      },
+      {'name': '中文README.md', 'type': 'file', 'path': '中文README.md'},
     ];
     routes['/repos/flutter/flutter/contents/中文README.md'] = {
       'content': base64Encode(utf8.encode('# 中文说明')),
     };
     // 上面那个键是「解码后」的路径；真实请求走的是百分号编码，
     // 两种写法都登记一下，测试桩怎么取路径都能命中。
-    routes[
-        '/repos/flutter/flutter/contents/${Uri.encodeComponent('中文README.md')}'] =
-        {
-      'content': base64Encode(utf8.encode('# 中文说明')),
-    };
+    routes['/repos/flutter/flutter/contents/${Uri.encodeComponent('中文README.md')}'] =
+        {'content': base64Encode(utf8.encode('# 中文说明'))};
 
     final detail = await createDiscovery().openRepository(repo());
     expect(detail.readme, contains('中文说明'));
@@ -269,5 +263,66 @@ void main() {
     expect(offline.fromCache, isTrue);
     expect(offline.warning, contains('缓存'));
     expect(offline.repositories.single.fullName, 'a/cached');
+  });
+
+  test('Task19 三十个混合资产可筛选清空，Android ABI 推荐不隐藏其他项', () {
+    GitHubReleaseAsset asset(String name) => GitHubReleaseAsset(
+      name: name,
+      size: 1,
+      downloadUrl: 'https://example.com/$name',
+    );
+
+    final assets = [
+      for (var i = 0; i < 30; i++) asset('windows-x64-$i.zip'),
+      asset('android-arm64-v8a.apk'),
+      asset('android-armeabi-v7a.apk'),
+      asset('SHA256SUMS.txt'),
+    ];
+    expect(assets, hasLength(33));
+    final filtered = filterAndRankReleaseAssets(
+      assets,
+      filter: const ReleaseAssetFilter(query: 'arm64'),
+      device: const ReleaseDeviceProfile(
+        platform: ReleaseAssetPlatform.android,
+        androidAbi: 'arm64-v8a',
+      ),
+    );
+    expect(filtered.single.name, 'android-arm64-v8a.apk');
+    expect(
+      filterAndRankReleaseAssets(
+        assets,
+        filter: const ReleaseAssetFilter(
+          platform: ReleaseAssetPlatform.windows,
+          kind: ReleaseAssetKind.archive,
+        ),
+      ),
+      hasLength(30),
+    );
+    expect(filterAndRankReleaseAssets(assets), hasLength(assets.length));
+
+    final android = filterAndRankReleaseAssets(
+      assets,
+      device: const ReleaseDeviceProfile(
+        platform: ReleaseAssetPlatform.android,
+        androidAbi: 'arm64-v8a',
+      ),
+    );
+    expect(android.first.name, 'android-arm64-v8a.apk');
+    expect(
+      android.map((item) => item.name),
+      contains('android-armeabi-v7a.apk'),
+    );
+  });
+
+  test('Task19 历史 Release 下一页保留满页判断', () async {
+    routes['/repos/flutter/flutter/releases'] = [
+      for (var i = 0; i < 30; i++)
+        {'tag_name': 'v2.$i.0', 'prerelease': false, 'assets': []},
+    ];
+    final page = await createDiscovery().loadMoreReleases(repo(), page: 2);
+    expect(page.page, 2);
+    expect(page.releases, hasLength(30));
+    expect(page.hasMore, isTrue);
+    expect(requested.single, contains('page=2'));
   });
 }

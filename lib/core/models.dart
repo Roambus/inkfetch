@@ -212,6 +212,13 @@ class ParseChoice {
   /// `prerelease` 标志直接映射到这里。
   final ReleaseChannel? channel;
 
+  /// GitHub 资产 ID 与更新时间；仅用于识别同 tag 下的资产替换。
+  final String? releaseAssetId;
+  final DateTime? releaseUpdatedAt;
+
+  /// 已构造好的资产身份（可包含 ID 与更新时间）。
+  final String? releaseAssetIdentity;
+
   const ParseChoice({
     required this.resourceKind,
     required this.label,
@@ -223,6 +230,9 @@ class ParseChoice {
     this.isNotice = false,
     this.group,
     this.channel,
+    this.releaseAssetId,
+    this.releaseUpdatedAt,
+    this.releaseAssetIdentity,
   });
 
   /// 是否可下载。
@@ -292,6 +302,9 @@ class ParsedUrl {
   /// 就该看到哪一版的文件。为 null 表示没指定，按最新 Release 处理。
   final String? releaseTag;
 
+  /// 同 tag 下资产被替换时用于让旧断点失效；未知时保持 null。
+  final String? releaseAssetIdentity;
+
   const ParsedUrl({
     required this.original,
     required this.normalized,
@@ -310,7 +323,17 @@ class ParsedUrl {
     this.choiceReason,
     this.expectedSha256,
     this.releaseTag,
+    this.releaseAssetIdentity,
   });
+
+  /// 用于断点身份比较的 Release 标识；资产 ID/更新时间优先于 tag。
+  String? get releaseResumeIdentity {
+    final asset = releaseAssetIdentity;
+    if (asset != null && asset.isNotEmpty) {
+      return '${releaseTag ?? ''}|$asset';
+    }
+    return releaseTag;
+  }
 
   /// 是否需要用户在下载前做一次选择（决定 UI 是否弹面板）。
   bool get needsUserChoice => choice != null && choice!.isNotEmpty;
@@ -369,6 +392,7 @@ class ParsedUrl {
     String? choiceReason,
     String? expectedSha256,
     String? releaseTag,
+    String? releaseAssetIdentity,
   }) {
     return ParsedUrl(
       original: original ?? this.original,
@@ -388,6 +412,7 @@ class ParsedUrl {
       choiceReason: choiceReason ?? this.choiceReason,
       expectedSha256: expectedSha256 ?? this.expectedSha256,
       releaseTag: releaseTag ?? this.releaseTag,
+      releaseAssetIdentity: releaseAssetIdentity ?? this.releaseAssetIdentity,
     );
   }
 
@@ -419,11 +444,15 @@ class ParsedUrl {
             'isNotice': c.isNotice,
             'group': c.group,
             'channel': c.channel?.name,
+            'releaseAssetId': c.releaseAssetId,
+            'releaseUpdatedAt': c.releaseUpdatedAt?.toIso8601String(),
+            'releaseAssetIdentity': c.releaseAssetIdentity,
           },
       ],
     'choiceReason': choiceReason,
     'expectedSha256': expectedSha256,
     'releaseTag': releaseTag,
+    'releaseAssetIdentity': releaseAssetIdentity,
   };
 
   factory ParsedUrl.fromJson(Map<String, dynamic> json) => ParsedUrl(
@@ -477,11 +506,18 @@ class ParsedUrl {
                           (c) => c.name == entry['channel'],
                           orElse: () => ReleaseChannel.stable,
                         ),
+                  releaseAssetId: entry['releaseAssetId']?.toString(),
+                  releaseUpdatedAt: DateTime.tryParse(
+                    entry['releaseUpdatedAt'] as String? ?? '',
+                  ),
+                  releaseAssetIdentity:
+                      entry['releaseAssetIdentity'] as String?,
                 ),
           ],
     choiceReason: json['choiceReason'] as String?,
     expectedSha256: json['expectedSha256'] as String?,
     releaseTag: json['releaseTag'] as String?,
+    releaseAssetIdentity: json['releaseAssetIdentity'] as String?,
   );
 }
 
@@ -667,6 +703,7 @@ class SourceProbe {
   final int? totalSize;
   final String? contentType;
   final String? etag;
+  final String? lastModified;
   final int latencyMs;
   final int speedBps;
   final String? firstHash;
@@ -687,6 +724,7 @@ class SourceProbe {
     this.totalSize,
     this.contentType,
     this.etag,
+    this.lastModified,
     required this.latencyMs,
     required this.speedBps,
     this.firstHash,
@@ -710,6 +748,7 @@ class SourceProbe {
     'totalSize': totalSize,
     'contentType': contentType,
     'etag': etag,
+    'lastModified': lastModified,
     'latencyMs': latencyMs,
     'speedBps': speedBps,
     'firstHash': firstHash,
@@ -734,6 +773,7 @@ class SourceProbe {
     totalSize: json['totalSize'] as int?,
     contentType: json['contentType'] as String?,
     etag: json['etag'] as String?,
+    lastModified: json['lastModified'] as String?,
     latencyMs: json['latencyMs'] as int? ?? 0,
     speedBps: json['speedBps'] as int? ?? 0,
     firstHash: json['firstHash'] as String?,
@@ -755,6 +795,9 @@ class SiteAllocation {
   final int speedBps;
   final int maxConns;
 
+  /// 探测阶段的响应耗时；用于初始化超时策略，后续由真实样本更新。
+  final int latencyMs;
+
   const SiteAllocation({
     required this.id,
     required this.name,
@@ -764,6 +807,7 @@ class SiteAllocation {
     required this.score,
     required this.speedBps,
     required this.maxConns,
+    this.latencyMs = 120,
   });
 
   Map<String, dynamic> toJson() => {
@@ -775,6 +819,7 @@ class SiteAllocation {
     'score': score,
     'speedBps': speedBps,
     'maxConns': maxConns,
+    'latencyMs': latencyMs,
   };
 
   factory SiteAllocation.fromJson(Map<String, dynamic> json) => SiteAllocation(
@@ -786,6 +831,7 @@ class SiteAllocation {
     score: (json['score'] as num?)?.toDouble() ?? 0.0,
     speedBps: json['speedBps'] as int? ?? 0,
     maxConns: json['maxConns'] as int? ?? 4,
+    latencyMs: json['latencyMs'] as int? ?? 120,
   );
 }
 
@@ -992,6 +1038,15 @@ class DownloadSnapshot {
   /// 可观测——不靠猜，也不用去数重复的 HTTP 请求。
   final int stealRuns;
 
+  /// 恢复版本无法完全确认等非致命提示；与失败错误分开显示。
+  final String? notice;
+
+  /// 校验阶段已读取的字节和总字节；非校验阶段为 null。
+  final int? verifiedBytes;
+  final int? verifyTotalBytes;
+  final int? verifySpeedBps;
+  final int? verifyEtaSecs;
+
   const DownloadSnapshot({
     required this.taskId,
     required this.phase,
@@ -1015,6 +1070,11 @@ class DownloadSnapshot {
     this.poolStandby = 0,
     this.promotedSites = 0,
     this.stealRuns = 0,
+    this.notice,
+    this.verifiedBytes,
+    this.verifyTotalBytes,
+    this.verifySpeedBps,
+    this.verifyEtaSecs,
   });
 
   DownloadSnapshot copyWith({
@@ -1038,6 +1098,11 @@ class DownloadSnapshot {
     int? poolStandby,
     int? promotedSites,
     int? stealRuns,
+    String? notice,
+    int? verifiedBytes,
+    int? verifyTotalBytes,
+    int? verifySpeedBps,
+    int? verifyEtaSecs,
   }) {
     return DownloadSnapshot(
       taskId: taskId,
@@ -1062,6 +1127,11 @@ class DownloadSnapshot {
       poolStandby: poolStandby ?? this.poolStandby,
       promotedSites: promotedSites ?? this.promotedSites,
       stealRuns: stealRuns ?? this.stealRuns,
+      notice: notice ?? this.notice,
+      verifiedBytes: verifiedBytes ?? this.verifiedBytes,
+      verifyTotalBytes: verifyTotalBytes ?? this.verifyTotalBytes,
+      verifySpeedBps: verifySpeedBps ?? this.verifySpeedBps,
+      verifyEtaSecs: verifyEtaSecs ?? this.verifyEtaSecs,
     );
   }
 }
@@ -1106,6 +1176,15 @@ class HistoryEntry {
   final DateTime? finishedAt;
   final String? error;
 
+  /// 完整文件仍在应用内部目录，只差复制到用户选择的 SAF 文件夹。
+  final bool copyPending;
+
+  /// SHA 不匹配时被重命名隔离的问题文件；不得作为正常完成文件打开。
+  final String? isolatedPath;
+
+  /// 不含 URL、请求头或本地授权 URI 的轻量运行指标。
+  final Map<String, Object?> metrics;
+
   const HistoryEntry({
     required this.taskId,
     required this.filename,
@@ -1121,7 +1200,38 @@ class HistoryEntry {
     required this.createdAt,
     this.finishedAt,
     this.error,
+    this.copyPending = false,
+    this.isolatedPath,
+    this.metrics = const {},
   });
+
+  HistoryEntry copyWith({
+    String? destPath,
+    String? savedUri,
+    String? folderUri,
+    String? error,
+    bool clearError = false,
+    bool? copyPending,
+    String? isolatedPath,
+  }) => HistoryEntry(
+    taskId: taskId,
+    filename: filename,
+    url: url,
+    destPath: destPath ?? this.destPath,
+    savedUri: savedUri ?? this.savedUri,
+    folderUri: folderUri ?? this.folderUri,
+    total: total,
+    downloaded: downloaded,
+    speedBps: speedBps,
+    sha256: sha256,
+    status: status,
+    createdAt: createdAt,
+    finishedAt: finishedAt,
+    error: clearError ? null : (error ?? this.error),
+    copyPending: copyPending ?? this.copyPending,
+    isolatedPath: isolatedPath ?? this.isolatedPath,
+    metrics: metrics,
+  );
 
   Map<String, dynamic> toJson() => {
     'taskId': taskId,
@@ -1138,6 +1248,9 @@ class HistoryEntry {
     'createdAt': createdAt.toIso8601String(),
     'finishedAt': finishedAt?.toIso8601String(),
     'error': error,
+    'copyPending': copyPending,
+    'isolatedPath': isolatedPath,
+    'metrics': metrics,
   };
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
@@ -1158,7 +1271,45 @@ class HistoryEntry {
         ? null
         : DateTime.tryParse(json['finishedAt'] as String),
     error: json['error'] as String?,
+    copyPending: json['copyPending'] as bool? ?? false,
+    isolatedPath: json['isolatedPath'] as String?,
+    metrics: _safeHistoryMetrics(json['metrics']),
   );
+}
+
+const Set<String> _historyMetricKeys = {
+  'networkBytes',
+  'duplicateBytes',
+  'writeWaitMs',
+  'writeDepth',
+  'retryCount',
+  'sourceSwitchCount',
+  'rangeRequests',
+  'hashVerifyMs',
+  'storageIssue',
+  'sourceIds',
+  'prepareMs',
+  'firstSourceMs',
+  'planReadyMs',
+  'firstFileRequestMs',
+  'resumedBytes',
+  'tailMs',
+  'tailReached',
+  'adaptiveDecisions',
+};
+
+Map<String, Object?> _safeHistoryMetrics(Object? raw) {
+  if (raw is! Map) return const {};
+  final result = <String, Object?>{};
+  for (final key in _historyMetricKeys) {
+    final value = raw[key];
+    if (value is num || value is bool || value is String || value == null) {
+      result[key] = value;
+    } else if (value is List && key == 'sourceIds') {
+      result[key] = value.whereType<String>().take(16).toList();
+    }
+  }
+  return result;
 }
 
 class AppSettings {
@@ -1171,6 +1322,25 @@ class AppSettings {
   bool deepProbeAll;
   bool verifySha;
   bool autoSaveToSelectedFolder;
+
+  /// 仅在 Wi‑Fi/以太网等非计费网络自动恢复未完成任务。
+  bool autoResumeUnmeteredOnly;
+
+  /// 移动数据下载超过阈值前要求确认；0 表示每次都确认。
+  bool confirmMobileDataDownload;
+  int mobileDataConfirmThresholdMb;
+
+  /// 同时运行的下载任务数；所有任务共享总连接预算。
+  int maxConcurrentTasks;
+
+  /// 连续添加 Release 资产后是否自动跳到传输页。
+  bool openTransferAfterAdd;
+
+  /// 关闭窗口时的保护提示；首次高风险关闭仍需用户明确选择。
+  bool confirmCloseWithActiveTasks;
+
+  /// 减少装饰动画，尊重系统无障碍设置。
+  bool reduceMotion;
 
   /// 用户选择「跳过这个版本」时记下的版本号。
   ///
@@ -1209,6 +1379,13 @@ class AppSettings {
     this.deepProbeAll = false,
     this.verifySha = true,
     this.autoSaveToSelectedFolder = true,
+    this.autoResumeUnmeteredOnly = true,
+    this.confirmMobileDataDownload = true,
+    this.mobileDataConfirmThresholdMb = 100,
+    this.maxConcurrentTasks = 2,
+    this.openTransferAfterAdd = false,
+    this.confirmCloseWithActiveTasks = true,
+    this.reduceMotion = false,
     this.skippedVersion,
     this.lastUpdateCheck,
     this.relayBaseUrl,
@@ -1225,6 +1402,13 @@ class AppSettings {
     'deepProbeAll': deepProbeAll,
     'verifySha': verifySha,
     'autoSaveToSelectedFolder': autoSaveToSelectedFolder,
+    'autoResumeUnmeteredOnly': autoResumeUnmeteredOnly,
+    'confirmMobileDataDownload': confirmMobileDataDownload,
+    'mobileDataConfirmThresholdMb': mobileDataConfirmThresholdMb,
+    'maxConcurrentTasks': maxConcurrentTasks,
+    'openTransferAfterAdd': openTransferAfterAdd,
+    'confirmCloseWithActiveTasks': confirmCloseWithActiveTasks,
+    'reduceMotion': reduceMotion,
     'skippedVersion': skippedVersion,
     'lastUpdateCheck': lastUpdateCheck,
     'relayBaseUrl': relayBaseUrl,
@@ -1243,6 +1427,17 @@ class AppSettings {
     deepProbeAll: json['deepProbeAll'] as bool? ?? false,
     verifySha: json['verifySha'] as bool? ?? true,
     autoSaveToSelectedFolder: json['autoSaveToSelectedFolder'] as bool? ?? true,
+    autoResumeUnmeteredOnly: json['autoResumeUnmeteredOnly'] as bool? ?? true,
+    confirmMobileDataDownload:
+        json['confirmMobileDataDownload'] as bool? ?? true,
+    mobileDataConfirmThresholdMb:
+        (json['mobileDataConfirmThresholdMb'] as num?)?.toInt() ?? 100,
+    maxConcurrentTasks:
+        (json['maxConcurrentTasks'] as num?)?.clamp(1, 3).toInt() ?? 2,
+    openTransferAfterAdd: json['openTransferAfterAdd'] as bool? ?? false,
+    confirmCloseWithActiveTasks:
+        json['confirmCloseWithActiveTasks'] as bool? ?? true,
+    reduceMotion: json['reduceMotion'] as bool? ?? false,
     skippedVersion: json['skippedVersion'] as String?,
     lastUpdateCheck: json['lastUpdateCheck'] as String?,
     // 老版本存下来的 JSON 里没有这个键：读成 null 就是「未配置」。

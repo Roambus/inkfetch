@@ -45,6 +45,12 @@ class GitHubReleaseAsset {
   /// 发布者上传的那一份」。
   final String? digest;
 
+  /// GitHub 资产 ID；同 tag 替换资产时会变化。
+  final String? id;
+
+  /// 资产最后更新时间，作为 ID 缺失时的补充身份。
+  final DateTime? updatedAt;
+
   /// 下载次数，用于排序（大家都下的那个通常就是想要的）。
   final int downloadCount;
 
@@ -53,8 +59,19 @@ class GitHubReleaseAsset {
     required this.size,
     required this.downloadUrl,
     this.digest,
+    this.id,
+    this.updatedAt,
     this.downloadCount = 0,
   });
+
+  /// 用于断点恢复比较的稳定资产身份。
+  String? get resumeIdentity {
+    final parts = <String>[
+      if (id != null && id!.isNotEmpty) 'id:$id',
+      if (updatedAt != null) 'updated:${updatedAt!.toUtc().toIso8601String()}',
+    ];
+    return parts.isEmpty ? null : parts.join('|');
+  }
 
   /// 期望的 SHA-256（十六进制）；没有则为 null。
   String? get sha256 {
@@ -76,6 +93,8 @@ class GitHubReleaseAsset {
       size: size is num ? size.toInt() : 0,
       downloadUrl: json['browser_download_url'] as String? ?? '',
       digest: json['digest'] as String?,
+      id: json['id']?.toString(),
+      updatedAt: DateTime.tryParse(json['updated_at'] as String? ?? ''),
       downloadCount: count is num ? count.toInt() : 0,
     );
   }
@@ -206,6 +225,9 @@ class GitHubReleaseResult {
           size: asset.size > 0 ? asset.size : null,
           detail: r.tag,
           sha256: asset.sha256,
+          releaseAssetId: asset.id,
+          releaseUpdatedAt: asset.updatedAt,
+          releaseAssetIdentity: asset.resumeIdentity,
         ),
     ];
   }

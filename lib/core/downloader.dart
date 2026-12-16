@@ -5,13 +5,21 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'adaptive_scheduler.dart';
+import 'adaptive_timeout.dart';
+import 'byte_range_set.dart';
 import 'models.dart';
 import 'probe.dart';
+import 'request_coordinator.dart';
+import 'resume_identity.dart';
 import 'resume_store.dart';
+import 'retry_policy.dart';
 import 'scheduler.dart';
+import 'storage_guard.dart';
 import 'steal_policy.dart';
+import 'tail_policy.dart';
 
 const int _maxAttempts = 9;
 const int _maxSiteErrors = 4;
@@ -88,7 +96,7 @@ class _Part {
   /// 本片可写到哪个字节（含）。结尾时会被别的线程「抢尾」往下压。
   int end;
 
-  /// 已写入的字节数，从 start 起算；只有持有者会改。
+  /// 已连续落盘的字节数，从 start 起算；只有 writeFrom 成功后才推进。
   int written = 0;
 
   /// 当前正在下载它的源下标（用于判断该连接是否停滞）。
@@ -97,10 +105,15 @@ class _Part {
   /// 这个分片最后一次收到新字节的时间，用于判断它是否已经停滞。
   DateTime lastProgressAt = DateTime.now();
 
+  /// 当前请求开始时的位置与时间，用于估算这条连接的真实吞吐。
+  DateTime requestStartedAt = DateTime.now();
+  int requestStartWritten = 0;
+  int requestReceived = 0;
+
   _Part(this.chunk, this.start, this.end);
 
   int get length => end - start + 1;
-  int get remaining => end - start + 1 - written;
+  int get remaining => end - start - written + 1;
 
   /// 还没写的那段是否够长，值得再对半切给空闲线程。
   ///
@@ -144,6 +157,27 @@ class DownloadResult {
   /// 与普通的网络 / 分片失败区分开，脚本才能决定是重试还是报警。
   final bool shaMismatch;
 
+  /// 用户主动跳过最终哈希；文件完整保留，但不能标记为已校验。
+  final bool verificationSkipped;
+
+  /// SHA 不匹配后保留下来的证据文件；正式目标路径不再指向它。
+  final String? isolatedPath;
+
+  /// 实际计算出的摘要（与 [sha256] 相同），便于结果消费者直接展示。
+  String? get actualSha256 => sha256;
+
+  /// 本次任务实际使用过的来源 id，而不只是显示名称（含 ip-* 源）。
+  final List<String> sourceIds;
+
+  /// 下载前空间/权限预检结果；null 表示未执行或无法查询。
+  final StorageCheck? storageCheck;
+
+  /// 有来源忽略 Range、只能整份顺序读取时为 true。
+  final bool rangeResumeUnsupported;
+
+  /// 可直接 JSON 编码的轻量运行指标；只包含数量、字节和毫秒数。
+  final Map<String, Object?> metrics;
+
   const DownloadResult({
     required this.success,
     required this.cancelled,
@@ -158,6 +192,12 @@ class DownloadResult {
     required this.sites,
     this.shaVerified = false,
     this.shaMismatch = false,
+    this.verificationSkipped = false,
+    this.isolatedPath,
+    this.sourceIds = const [],
+    this.storageCheck,
+    this.rangeResumeUnsupported = false,
+    this.metrics = const {},
   });
 }
 
@@ -167,7 +207,16 @@ class _AbortSignal implements Exception {}
 
 class _ChunkFailure implements Exception {
   final String message;
-  _ChunkFailure(this.message);
+  final DownloadFailureKind kind;
+  final Duration? retryAfter;
+  final bool fatalTask;
+
+  _ChunkFailure(
+    this.message, {
+    this.kind = DownloadFailureKind.unknown,
+    this.retryAfter,
+    this.fatalTask = false,
+  });
   @override
   String toString() => message;
 }
@@ -175,6 +224,8 @@ class _ChunkFailure implements Exception {
 class AsyncMutex {
   bool _locked = false;
   final List<Completer<void>> _waiters = [];
+
+  int get waitingLength => _waiters.length;
 
   Future<T> run<T>(Future<T> Function() action) async {
     if (_locked) {
@@ -240,6 +291,9 @@ class _DuplicateRun {
   /// 这一份已经下了多少字节。
   int written = 0;
 
+  /// 发起时预留的请求流量，防止多个异步复制同时越过预算。
+  int reservedBytes = 0;
+
   _DuplicateRun(this.target);
 }
 
@@ -249,9 +303,14 @@ class _DuplicateRun {
 /// 集中在一处，而不是散在 worker 循环里。
 class _StealContext {
   final StealPolicy policy;
+  final TailCostPolicy tailCostPolicy;
+  final int Function() totalMissingBytes;
 
   /// 正在重复下载的那些分片。
   final Map<int, List<_DuplicateRun>> runs = {};
+
+  /// 已发起、尚未结束的复制请求所预留的流量。
+  int reservedDuplicateBytes = 0;
 
   /// 上一轮判据用的快照时间，控制检查频率。
   DateTime lastCheck = DateTime.fromMillisecondsSinceEpoch(0);
@@ -264,7 +323,37 @@ class _StealContext {
   /// （每次检查只是遍历在途分片，开销很小）。
   static const checkInterval = Duration(milliseconds: 700);
 
-  _StealContext({required this.policy});
+  _StealContext({
+    required this.policy,
+    required this.tailCostPolicy,
+    required this.totalMissingBytes,
+  });
+
+  int duplicateCountFor(int chunk) => runs[chunk]?.length ?? 0;
+
+  bool reserve(_DuplicateRun run) {
+    final remaining = math.max(0, run.target.remaining);
+    if (!tailCostPolicy.canSpendDuplicate(
+      remainingBytes: remaining,
+      duplicateCount: duplicateCountFor(run.target.chunk),
+      outstandingDuplicateBytes: reservedDuplicateBytes,
+      totalMissingBytes: totalMissingBytes(),
+    )) {
+      return false;
+    }
+    run.reservedBytes = remaining;
+    reservedDuplicateBytes += remaining;
+    return true;
+  }
+
+  void release(_DuplicateRun run) {
+    if (run.reservedBytes <= 0) return;
+    reservedDuplicateBytes = math.max(
+      0,
+      reservedDuplicateBytes - run.reservedBytes,
+    );
+    run.reservedBytes = 0;
+  }
 
   int get activeCount {
     var n = 0;
@@ -328,6 +417,7 @@ class _StealContext {
       final existing = runs[chunk];
       if (existing != null && existing.any((r) => !r.cancelled)) continue;
       final run = _DuplicateRun(part);
+      if (!reserve(run)) continue;
       (runs[chunk] ??= []).add(run);
       part.stealAttempts += 1;
       created.add(run);
@@ -337,6 +427,7 @@ class _StealContext {
 
   /// 一份重复下载结束了，从记录里摘掉。
   void finish(int chunk, _DuplicateRun run) {
+    release(run);
     final list = runs[chunk];
     if (list == null) return;
     list.remove(run);
@@ -424,6 +515,17 @@ class _StealSupervisor {
   }
 }
 
+/// 最终 SHA 计算的可注入签名；实现需通过 [onCancelReady] 注册取消动作。
+typedef DownloadVerifier = Future<String> Function(
+  String path, {
+  required void Function(int bytes, int speedBps, int? etaSecs) onProgress,
+  required void Function(void Function() cancel) onCancelReady,
+});
+
+/// 测试 verifier 可用它模拟真实 SHA Isolate 被取消的终态。
+@visibleForTesting
+Exception verificationCancelledException() => const _VerificationCancelled();
+
 class DownloadJob {
   final String taskId;
   final ParsedUrl parsed;
@@ -435,9 +537,21 @@ class DownloadJob {
 
   /// 抢占策略。默认值保守，由调用方按需要换（例如命令行可以用 aggressive）。
   final StealPolicy stealPolicy;
+  final TailCostPolicy tailCostPolicy;
 
   /// 断点续传状态写到哪里：Windows 注入注册表实现，其他平台用默认的文件实现。
   final ResumeStore resumeStore;
+
+  /// 可选的任务级 HTTP 客户端工厂。IP 桥接可在每个新建 client 上安装
+  /// connectionFactory；client 的生命周期仍归本任务，关闭它不会关闭桥接。
+  final HttpClient Function()? clientFactory;
+
+  /// 空间查询可注入，便于纯逻辑和下载前预检测试。
+  final Future<int?> Function(String path)? availableSpaceQuery;
+
+  /// 仅用于确定性校验取消/异常测试。
+  @visibleForTesting
+  final DownloadVerifier? verifierOverride;
 
   final Stopwatch _clock = Stopwatch();
   HttpClient? _client;
@@ -451,10 +565,28 @@ class DownloadJob {
   int _chunkSize = 0;
   int _chunkCount = 0;
   int _completedBytes = 0;
+  int _initialCompletedBytes = 0;
   int _sessionBytes = 0;
   List<int> _chunkMap = [];
   final Set<int> _completedChunkSet = {};
   final List<int> _chunkDoneBytes = [];
+
+  /// 已成功写入目标文件的绝对字节区间。
+  ///
+  /// 与 [_completedBytes] 不同，这里保存的是可恢复的实际位置，不受界面
+  /// 进度累计口径影响。定时刷盘后，这些区间会进入续传 JSON 的 `ranges`。
+  final ByteRangeSet _committedRanges = ByteRangeSet();
+
+  /// 已经完成 flush、可以安全写入 sidecar 的区间副本。
+  ByteRangeSet _flushedRanges = ByteRangeSet();
+
+  /// 本次启动从旧状态恢复的覆盖字节数，用于诊断重复下载量。
+  int _resumedBytes = 0;
+  int get resumedBytes => _resumedBytes;
+
+  /// 恢复时无法取得足够的远端版本证据。仅用于提示，不代表文件已损坏。
+  String? _resumeWarning;
+  String? get resumeWarning => _resumeWarning;
 
   /// 上一轮 [_loadResume] 因分片尺寸变化而迁移出的已完成分片数。
   ///
@@ -607,7 +739,18 @@ class DownloadJob {
   /// ETA 指数平滑，只用于展示（见 _emit）。
   final EtaSmoother _etaSmoother = EtaSmoother();
 
-  int _inflightBytes = 0;
+  int _duplicateBytes = 0;
+  int _networkBytes = 0;
+  int _writeWaitMs = 0;
+  int _retryCount = 0;
+  int _sourceSwitchCount = 0;
+  int _rangeRequests = 0;
+  int _hashVerifyMs = 0;
+  int _tailMs = 0;
+  int _writeDepthMax = 0;
+  final Stopwatch _tailWatch = Stopwatch();
+  bool _tailStarted = false;
+  StorageCheck? _storageCheck;
   int _lastSampleBytes = 0;
   int _currentSpeed = 0;
   Timer? _sampleTimer;
@@ -617,8 +760,19 @@ class DownloadJob {
   bool _cancelled = false;
   String? _fatalError;
   bool _verifying = false;
+  bool _verifyCancelled = false;
+  int _verifiedBytes = 0;
+  int _verifySpeedBps = 0;
+  int? _verifyEtaSecs;
+  void Function()? _cancelHashOperation;
   bool _shaVerified = false;
   bool _resumeActive = false;
+  final RetryPolicy _retryPolicy = RetryPolicy();
+  final RequestCoordinator _requestCoordinator = sharedRequestCoordinator;
+  final StorageGuard _storageGuard = const StorageGuard();
+  final Map<int, AdaptiveTimeoutPolicy> _timeoutsBySite = {};
+  final Set<String> _usedSourceIds = {};
+  String? _isolatedPath;
   Timer? _sidecarTimer;
   Future<void> _sidecarPending = Future<void>.value();
   DateTime _lastSidecarWrite = DateTime.fromMillisecondsSinceEpoch(0);
@@ -633,6 +787,10 @@ class DownloadJob {
     required this.onUpdate,
     this.resumeStore = const FileResumeStore(),
     this.stealPolicy = const StealPolicy(),
+    this.tailCostPolicy = const TailCostPolicy(),
+    this.clientFactory,
+    this.availableSpaceQuery,
+    @visibleForTesting this.verifierOverride,
   });
 
   bool get isPaused => _paused;
@@ -656,14 +814,31 @@ class DownloadJob {
     if (!_running) return;
     _cancelled = true;
     _abort = true;
+    _verifyCancelled = true;
+    _cancelHashOperation?.call();
     try {
       _client?.close(force: true);
     } catch (_) {}
     _emit(DownloadPhase.cancelled);
   }
 
+  /// 只停止最终哈希读取，不删除已经完整下载的文件。
+  void cancelVerification() {
+    if (!_running || !_verifying) return;
+    _verifyCancelled = true;
+    _cancelHashOperation?.call();
+    _emit(DownloadPhase.verifying);
+  }
+
   Future<DownloadResult> run() async {
     _running = true;
+    _verifyCancelled = false;
+    _verifying = false;
+    _verifiedBytes = 0;
+    _verifySpeedBps = 0;
+    _verifyEtaSecs = null;
+    _cancelHashOperation = null;
+    _shaVerified = false;
     _clock.start();
     // 每次新 job 都清空自适应引擎的跨窗口记忆。
     //
@@ -687,6 +862,21 @@ class DownloadJob {
     _globalDegraded = false;
     _windowTicks = 0;
     _etaSmoother.reset();
+    _usedSourceIds.clear();
+    _timeoutsBySite.clear();
+    _isolatedPath = null;
+    _networkBytes = 0;
+    _duplicateBytes = 0;
+    _writeWaitMs = 0;
+    _retryCount = 0;
+    _sourceSwitchCount = 0;
+    _rangeRequests = 0;
+    _hashVerifyMs = 0;
+    _tailMs = 0;
+    _writeDepthMax = 0;
+    _tailWatch.reset();
+    _tailStarted = false;
+    _usedSourceIds.clear();
 
     // 槽位与候选池是每场下载独有的，不能跨场沿用。
     _slots = [];
@@ -732,6 +922,24 @@ class DownloadJob {
     _emit(DownloadPhase.downloading);
 
     try {
+      if (_total > 0) {
+        var existingBytes = 0;
+        final existing = File(destPath);
+        if (await existing.exists()) {
+          existingBytes = await existing.length();
+        }
+        _storageCheck = await _storageGuard.preflightDownload(
+          destinationPath: destPath,
+          requiredBytes: math.max(0, _total - existingBytes),
+          query: availableSpaceQuery,
+        );
+        if (_storageCheck!.issue == StorageIssue.insufficientSpace) {
+          final message = _storageCheck!.userMessage;
+          _fatalError = message;
+          _emit(DownloadPhase.failed, error: message);
+          return _result(false, error: message);
+        }
+      }
       if (_sites.isEmpty || plan.totalConnections == 0) {
         throw _ChunkFailure('没有可用下载源，无法开始下载');
       }
@@ -768,29 +976,98 @@ class DownloadJob {
       String? hash;
       if (verifySha) {
         _verifying = true;
+        final hashWatch = Stopwatch()..start();
         _emit(DownloadPhase.verifying);
         try {
-          hash = await _hashFile(destPath);
+          hash = await (verifierOverride ?? _hashFile)(
+            destPath,
+            onCancelReady: (cancel) => _cancelHashOperation = cancel,
+            onProgress: (done, speedBps, etaSecs) {
+              _verifiedBytes = done;
+              _verifySpeedBps = speedBps;
+              _verifyEtaSecs = etaSecs;
+              if (!_verifyCancelled) _emit(DownloadPhase.verifying);
+            },
+          );
+        } on _VerificationCancelled {
+          _verifying = false;
+          if (_cancelled) {
+            return _result(false, cancelled: true, error: '下载已取消');
+          }
+          await _deleteResume();
+          if (_cancelled) {
+            return _result(false, cancelled: true, error: '下载已取消');
+          }
+          _completedBytes = _total;
+          _emit(DownloadPhase.completed, error: null);
+          return _result(
+            true,
+            error: '已跳过 SHA-256 校验；完整文件已保留，可稍后重新校验',
+            verificationSkipped: true,
+          );
         } catch (error) {
+          if (_cancelled) {
+            return _result(false, cancelled: true, error: '下载已取消');
+          }
           return _result(false, error: '校验文件失败：$error');
+        } finally {
+          hashWatch.stop();
+          _hashVerifyMs = hashWatch.elapsedMilliseconds;
+        }
+        if (_cancelled) {
+          return _result(false, cancelled: true, error: '下载已取消');
         }
         final expected = report.expectedSha256;
         if (expected != null && expected.isNotEmpty) {
+          if (!_isValidSha256(hash)) {
+            return _result(false, error: '校验文件失败：未取得有效的 SHA-256');
+          }
           if (hash.toLowerCase() != expected.toLowerCase()) {
+            if (_cancelled) {
+              return _result(false, cancelled: true, error: '下载已取消');
+            }
             await _deleteResume();
+            if (_cancelled) {
+              return _result(false, cancelled: true, error: '下载已取消');
+            }
+            final isolated = await _isolateMismatchFile(hash);
+            if (_cancelled) {
+              // 隔离是重命名操作，可能在等待期间收到取消；仍把实际隔离
+              // 路径返回给控制器，删除任务时才能清理它。
+              _isolatedPath = isolated;
+              return _result(
+                false,
+                cancelled: true,
+                error: '下载已取消',
+                sha256: hash,
+                shaMismatch: true,
+                isolatedPath: isolated,
+              );
+            }
+            _isolatedPath = isolated;
             return _result(
               false,
-              error: 'SHA-256 校验失败：镜像文件可能被篡改',
+              error: isolated == null
+                  ? 'SHA-256 校验失败：镜像文件可能被篡改，且问题文件无法隔离；'
+                        '为避免误用，目标文件不会显示为完成'
+                  : 'SHA-256 校验失败：文件已隔离为 $isolated，未保留为完成文件',
               sha256: hash,
               shaMismatch: true,
+              isolatedPath: isolated,
             );
           }
           _shaVerified = true;
         }
       }
+      if (_cancelled) {
+        return _result(false, cancelled: true, error: '下载已取消');
+      }
       _completedBytes = _total;
-      _emit(DownloadPhase.completed, sha256: hash);
       await _deleteResume();
+      if (_cancelled) {
+        return _result(false, cancelled: true, error: '下载已取消');
+      }
+      _emit(DownloadPhase.completed, sha256: hash);
       return _result(true, sha256: hash);
     } catch (error) {
       if (_cancelled) {
@@ -809,6 +1086,11 @@ class DownloadJob {
       _raf = null;
       if (_cancelled) {
         await _cleanupCancelled();
+      } else if (_total > 0 && _completedBytes >= _total) {
+        // 字节已经齐了（校验失败、隔离、跳过校验等收尾分支）：断点不再
+        // 有任何可续的内容，留着它只会让下一次运行以为还有活要干。
+        // 开头那次「预分配后立刻落盘」的记录也在这里一起收掉。
+        await _deleteResume();
       }
       try {
         _client?.close(force: true);
@@ -819,33 +1101,63 @@ class DownloadJob {
 
   Future<void> _runChunked() async {
     final file = File(destPath);
-    final completed = await _loadResume();
-    final resuming = completed.isNotEmpty;
-    final openMode = resuming ? FileMode.append : FileMode.write;
-    _raf = await file.open(mode: openMode);
-    if (resuming) {
-      final length = await file.length();
-      if (length != _total) {
-        completed.clear();
+    final resumeRanges = await _loadResume();
+    final hasResumeData = resumeRanges.isNotEmpty;
+    if (!await file.exists()) await file.create();
+    final previousLength = await file.length();
+    // append 不会像 FileMode.write 那样先截断文件；RandomAccessFile 仍可
+    // 通过 setPosition 定位到任意缺失区间。无可靠复用状态时再显式清空旧内容。
+    _raf = await file.open(mode: FileMode.append);
+    if (!hasResumeData && previousLength > 0) {
+      await _raf!.truncate(0);
+    }
+    var usableRanges = resumeRanges;
+    if (hasResumeData) {
+      if (previousLength < _total) {
+        // 状态声称某些区间存在，但文件比预期短：裁剪到实际文件长度，
+        // 缺失部分会自然重新进入队列。
+        usableRanges = resumeRanges.intersect(
+          0,
+          previousLength > 0 ? previousLength - 1 : -1,
+        );
+      } else if (previousLength > _total) {
+        // 文件比远端更大，无法可靠判断尾部是否仍属于同一对象。
+        usableRanges = ByteRangeSet();
       }
     }
     await _raf!.truncate(_total);
     _resumeActive = true;
 
+    _resumedBytes = usableRanges.length;
+    _initialCompletedBytes = usableRanges.length;
+    _restoreCommittedRanges(usableRanges);
+
     for (var i = 0; i < _chunkCount; i++) {
-      if (completed.contains(i)) {
+      final start = i * _chunkSize;
+      final end = start + _chunkLength(i) - 1;
+      final done = usableRanges.intersect(start, end).length;
+      _chunkDoneBytes[i] = done;
+      _completedBytes += done;
+      if (done >= _chunkLength(i)) {
         _chunkMap[i] = 1;
         _completedChunkSet.add(i);
-        _chunkDoneBytes[i] = _chunkLength(i);
-        _completedBytes += _chunkLength(i);
       } else {
-        final start = i * _chunkSize;
-        _queue.add(_Part(i, start, start + _chunkLength(i) - 1));
+        for (final missing in usableRanges.missing(start, end)) {
+          _queue.add(_Part(i, missing.$1, missing.$2));
+        }
       }
     }
     if (_queue.isEmpty) {
       return;
     }
+
+    // 预分配之后立刻落一次断点记录，不等 3 秒的定时器。
+    //
+    // 文件在这一步已经是「满尺寸」的空壳；如果这时进程被强杀（任务管理器、
+    // 断电、崩溃），没有记录的满尺寸文件会被下一次运行当成「同名文件已存在」
+    // 而另存成 `xxx (1).exe`——用户看到的是一份看起来完整、实际全是零的
+    // 文件，外加一份重复的下载。先写记录，重启就能按断点续上。
+    _maybePersistResume(force: true);
 
     _client = _createClient();
     // 槽位要先于采样定时器建好：定时器一开就可能结算第一个窗口并重配配额，
@@ -871,7 +1183,11 @@ class DownloadJob {
       _replan(allowReexplore: pass >= 1);
 
       final workers = <Future<void>>[];
-      final stealCtx = _StealContext(policy: stealPolicy);
+      final stealCtx = _StealContext(
+        policy: stealPolicy,
+        tailCostPolicy: tailCostPolicy,
+        totalMissingBytes: () => math.max(1, _total - _initialCompletedBytes),
+      );
       _stealCtx = stealCtx;
       for (final slot in _slots) {
         if (_abort) break;
@@ -1111,36 +1427,25 @@ class DownloadJob {
     _siteInFlight[siteIndex] = (_siteInFlight[siteIndex] ?? 0) + 1;
     _siteAssigned[siteIndex] = (_siteAssigned[siteIndex] ?? 0) + 1;
     try {
-      final written = await _downloadChunk(worker, part);
-      _inflightBytes = math.max(0, _inflightBytes - written);
-      // 只计入「本次新增」的字节：part.written 里可能已经有上一轮的进度。
-      _completedBytes += written;
-      _sessionBytes += written;
-      _chunkDoneBytes[chunkIndex] += written;
+      await _downloadChunk(worker, part);
       _chunkMap[chunkIndex] = siteIndex + 1;
       worker.activeChunk = -1;
-      worker.activeWritten = 0;
-      if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
-        _completedChunkSet.add(chunkIndex);
-      }
     } on _PauseSignal {
-      _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
-      // 暂停前已经落盘的字节也要记账：重试/继续时会从 part.written 接着下，
-      // 不再重下这一段，若不在这里入账，总进度会永远差一截。
-      _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
       _queue.insert(0, part);
       worker.activeChunk = -1;
-      worker.activeWritten = 0;
       await _idleWhilePaused();
     } on _AbortSignal {
       return;
     } catch (error) {
-      _inflightBytes = math.max(0, _inflightBytes - worker.activeWritten);
-      // 同理：这次失败前写进文件的字节是有效的，要先记上。
-      _creditPartial(chunkIndex, siteIndex, worker.activeWritten);
+      if (error is _ChunkFailure && error.fatalTask) {
+        _abort = true;
+        _fatalError = error.message;
+        _queue.clear();
+        rethrow;
+      }
       worker.activeChunk = -1;
-      worker.activeWritten = 0;
       _attempts[chunkIndex] += 1;
+      _retryCount += 1;
       _chunkMap[chunkIndex] = -1 - siteIndex;
       final progress = _progressByIndex[siteIndex]!;
       progress.errors += 1;
@@ -1164,16 +1469,31 @@ class DownloadJob {
         _topUpFromPool();
         _rebindSlots();
       }
-      if (_attempts[chunkIndex] >= _maxAttempts) {
-        // 这个分片在所有源上都试够了：挂起它，别让整场下载作废。
+      final failureKind = error is _ChunkFailure
+          ? error.kind
+          : DownloadFailureKind.transientNetwork;
+      final decision = _retryPolicy.decide(
+        kind: failureKind,
+        attempt: _attempts[chunkIndex],
+        retryAfterDelay: error is _ChunkFailure ? error.retryAfter : null,
+      );
+      if (decision.sourceCooldown != null) {
+        _disableSite(siteIndex, decision.sourceCooldown!, fatalIfLast: false);
+      }
+      if (!decision.retry || _attempts[chunkIndex] >= _maxAttempts) {
         _poisonChunk(chunkIndex);
       } else {
         _queue.insert(0, part);
-        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await _waitBeforeRetry(decision.delay);
+        if (_abort) return;
+        if (_paused) await _idleWhilePaused();
       }
     } finally {
       _inFlight.remove(part);
-      _siteInFlight[siteIndex] = math.max(0, (_siteInFlight[siteIndex] ?? 1) - 1);
+      _siteInFlight[siteIndex] = math.max(
+        0,
+        (_siteInFlight[siteIndex] ?? 1) - 1,
+      );
     }
   }
 
@@ -1237,6 +1557,10 @@ class DownloadJob {
   /// 改槽位的绑定，并维护每个源已绑定的槽位数。
   void _bindSlot(_Slot slot, int site) {
     if (slot.siteIndex == site) return;
+    if (slot.siteIndex >= 0 && site >= 0) _sourceSwitchCount++;
+    if (site >= 0 && site < _sites.length) {
+      _usedSourceIds.add(_sites[site].id);
+    }
     if (slot.siteIndex >= 0) {
       final n = (_siteBound[slot.siteIndex] ?? 1) - 1;
       _siteBound[slot.siteIndex] = n < 0 ? 0 : n;
@@ -1268,10 +1592,11 @@ class DownloadJob {
         }
       }
     }
-    final wanted = _targetQuota.entries
-        .where((e) => e.value > 0 && !_siteDisabled.contains(e.key))
-        .toList()
-      ..sort((a, b) => _siteRank(b.key).compareTo(_siteRank(a.key)));
+    final wanted =
+        _targetQuota.entries
+            .where((e) => e.value > 0 && !_siteDisabled.contains(e.key))
+            .toList()
+          ..sort((a, b) => _siteRank(b.key).compareTo(_siteRank(a.key)));
     for (final entry in wanted) {
       final site = entry.key;
       var have = _siteBound[site] ?? 0;
@@ -1326,24 +1651,6 @@ class DownloadJob {
     }
     final worker = _WorkerState(site, _sites[site]);
     await _runDuplicate(worker, run);
-  }
-
-  /// 把「已经写进文件、但本次请求还没成功结束」的字节计入总进度。
-  /// 这些字节不会因为重试被重下（part.written 会跳过它们），
-  /// 所以必须在这里入账一次。
-  void _creditPartial(int chunkIndex, int siteIndex, int bytes) {
-    if (bytes <= 0) return;
-    _completedBytes += bytes;
-    _sessionBytes += bytes;
-    _chunkDoneBytes[chunkIndex] = math.min(
-      _chunkLength(chunkIndex),
-      _chunkDoneBytes[chunkIndex] + bytes,
-    );
-    // 各源的字节数由 [_siteBytes] 连续记账（见那里的说明），
-    // 这里不再重复累加，否则界面上的分源字节会翻倍。
-    if (_chunkDoneBytes[chunkIndex] >= _chunkLength(chunkIndex)) {
-      _completedChunkSet.add(chunkIndex);
-    }
   }
 
   /// 还能再开几个「重复下载」。
@@ -1475,33 +1782,19 @@ class DownloadJob {
     final bytes = buffer.takeBytes();
     if (bytes.length != expected) return;
 
-    await _writeMutex.run(() async {
-      await _raf!.setPosition(start);
-      await _raf!.writeFrom(bytes);
-    });
+    await _writeAt(
+      start,
+      bytes,
+      chunkIndex: target.chunk,
+      siteIndex: worker.siteIndex,
+      duplicate: true,
+    );
 
     // 让原持有者立刻收手：把它的可写上界压到它已经写到的位置之前，
     // 它下一轮读 part.end 时会当作「被抢尾」正常结束。
     final holderWritten = target.start + target.written;
     target.end = holderWritten - 1;
-
-    // 这一片现在从 start 到 end 都有数据了。完成量取「已写到的位置」
-    // 与原来进度的较大者——不是相加，否则会和原持有者的进度重复计算。
-    final reached = end + 1 - target.start;
-    _chunkDoneBytes[target.chunk] = math.min(
-      _chunkLength(target.chunk),
-      math.max(_chunkDoneBytes[target.chunk], reached),
-    );
-    if (_chunkDoneBytes[target.chunk] >= _chunkLength(target.chunk)) {
-      _completedChunkSet.add(target.chunk);
-    }
-    // 进度按真实新增量补记，避免总进度跳变
-    final added = math.max(0, reached - holderWritten + target.start);
-    if (added > 0) {
-      _completedBytes += added;
-      _sessionBytes += added;
-      _siteBytes[worker.siteIndex] = (_siteBytes[worker.siteIndex] ?? 0) + added;
-    }
+    // 新增字节、chunk 完成量、会话与源吞吐均由 _writeAt 统一记账。
   }
 
   /// 从队列里取一片。
@@ -1548,6 +1841,34 @@ class DownloadJob {
     }
     final remaining = donor.remaining;
     if (remaining <= 0) return null;
+    final siteIndex = donor.ownerSite >= 0
+        ? donor.ownerSite
+        : (_chunkMap[donor.chunk] - 1);
+    final elapsed = math.max(
+      1,
+      DateTime.now().difference(donor.requestStartedAt).inMilliseconds,
+    );
+    final requestBytes = math.max(0, donor.requestReceived);
+    final speed = requestBytes * 1000 ~/ elapsed;
+    final timeout = siteIndex >= 0 && siteIndex < _timeoutsBySite.length
+        ? _timeoutForSite(siteIndex)
+        : const AdaptiveTimeoutPolicy();
+    final helperSite = _fastestEnabledSite();
+    final helperSpeed = helperSite >= 0
+        ? (_windowBps[helperSite] ?? _sites[helperSite].speedBps)
+        : speed;
+    final missing = math.max(1, _total - _initialCompletedBytes);
+    if (!tailCostPolicy.shouldSplit(
+      remainingBytes: remaining,
+      rttMs: timeout.rttEwmaMs,
+      currentSpeedBps: speed,
+      helperSpeedBps: helperSpeed,
+      outstandingDuplicateBytes:
+          _stealCtx?.reservedDuplicateBytes ?? _duplicateBytes,
+      totalMissingBytes: missing,
+    )) {
+      return null;
+    }
     final mid = donor.start + donor.written + (remaining ~/ 2);
     if (mid <= donor.start + donor.written || mid > donor.end) return null;
     final tail = _Part(donor.chunk, mid, donor.end);
@@ -1581,21 +1902,50 @@ class DownloadJob {
   }
 
   Future<int> _downloadChunk(_WorkerState worker, _Part part) async {
-    final start = part.start + part.written;
-    // end 是活的：空闲线程可能在我们开始之后把后半段抢走，
-    // 所以只在发请求时读一次，抢尾发生在发请求之前即可。
-    final end = part.end;
-    final expected = end - start + 1;
+    final requestStart = part.start + part.written;
+    final requestEnd = part.end;
+    final expected = requestEnd - requestStart + 1;
     if (expected <= 0) return 0;
-    final client = _client!;
-    final request = await client.getUrl(Uri.parse(worker.site.url));
-    request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+    part.requestStartedAt = DateTime.now();
+    part.requestStartWritten = part.written;
+    part.requestReceived = 0;
+    part.lastProgressAt = part.requestStartedAt;
+    final host = _requestCoordinator.hostForUrl(worker.site.url);
+    if (!await _requestCoordinator.waitForHost(
+      host,
+      cancelled: () => _abort || _cancelled || _paused,
+    )) {
+      throw _PauseSignal();
+    }
+    final timeout = _timeoutForSite(worker.siteIndex);
+    final headersWatch = Stopwatch()..start();
+    final request = await _client!.getUrl(Uri.parse(worker.site.url));
+    request.headers.set(
+      HttpHeaders.rangeHeader,
+      'bytes=$requestStart-$requestEnd',
+    );
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
-    final response = await request.close().timeout(const Duration(seconds: 40));
+    _rangeRequests++;
+    final response = await request.close().timeout(timeout.responseHeaders);
+    headersWatch.stop();
+    _recordResponseRtt(worker.siteIndex, headersWatch.elapsedMilliseconds);
+    part.lastProgressAt = DateTime.now();
     if (response.statusCode != HttpStatus.partialContent) {
+      final status = response.statusCode;
+      final kind = RetryPolicy.classifyHttp(status);
+      final retryAfter = RetryPolicy.retryAfter(
+        response.headers.value(HttpHeaders.retryAfterHeader),
+      );
+      _requestCoordinator.recordFailure(host, kind, retryAfter: retryAfter);
       await response.drain<void>().catchError((_) {});
-      throw _ChunkFailure('镜像未返回分片响应（HTTP ${response.statusCode}）');
+      throw _ChunkFailure(
+        '镜像未返回分片响应（HTTP $status）',
+        kind: kind == DownloadFailureKind.unknown
+            ? DownloadFailureKind.rangeMismatch
+            : kind,
+        retryAfter: retryAfter,
+      );
     }
     final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
     if (encoding != null && encoding.toLowerCase() != 'identity') {
@@ -1607,8 +1957,8 @@ class DownloadJob {
         ? null
         : parseContentRange(contentRange);
     if (parsedRange == null ||
-        parsedRange.$1 != start ||
-        parsedRange.$2 != end ||
+        parsedRange.$1 != requestStart ||
+        parsedRange.$2 != requestEnd ||
         (parsedRange.$3 != null && parsedRange.$3 != _total)) {
       await response.drain<void>().catchError((_) {});
       throw _ChunkFailure('分片范围不匹配');
@@ -1621,52 +1971,104 @@ class DownloadJob {
       throw _ChunkFailure('镜像返回了错误的响应长度');
     }
 
+    var received = 0;
     var written = 0;
+    var writeOffset = requestStart;
+    final pending = BytesBuilder(copy: false);
+    const flushThreshold = 256 * 1024;
+
+    Future<void> flushPending() async {
+      if (pending.isEmpty) return;
+      var bytes = pending.takeBytes();
+      final allowedEnd = math.min(requestEnd, part.end);
+      final allowed = allowedEnd - writeOffset + 1;
+      if (allowed <= 0) return;
+      if (bytes.length > allowed) bytes = bytes.sublist(0, allowed);
+      if (bytes.isEmpty) return;
+      await _writeAt(
+        writeOffset,
+        bytes,
+        chunkIndex: part.chunk,
+        siteIndex: worker.siteIndex,
+      );
+      writeOffset += bytes.length;
+      written += bytes.length;
+      part.written += bytes.length;
+      worker.activeWritten = written;
+    }
+
     try {
-      // stream.timeout() 是「两次事件之间的间隔」超时，正好用来检测停滞：
-      // 尾部只剩几十 KB 时，一条堵住的连接会静默挂很久，靠 35 秒的整体
-      // 超时等不起。这里收紧到 8 秒，停滞就抛错、让别的连接接手。
-      await for (final chunk in response.timeout(_stallTimeout)) {
-        if (_abort) throw _AbortSignal();
+      await for (final chunk in response.timeout(timeout.stall)) {
+        if (_abort || _cancelled) throw _AbortSignal();
         if (_paused) throw _PauseSignal();
-        if (_cancelled) throw _AbortSignal();
         if (chunk.isEmpty) continue;
-        // 每块都重新读 part.end：别的线程可能已经把尾巴抢走了。
-        // 注意 remain 是「这一段还剩多少」，written 是「本次已写多少」，
-        // 两者不能混用。
-        final remain = (part.end - start + 1) - written;
+        // received 是网络接收游标，written 是实际落盘游标；抢尾时只提交
+        // 当前仍归本连接负责的前缀，超出部分交给新持有者重新请求。
+        final remain = math.min(
+          expected - received,
+          part.end - requestStart + 1 - received,
+        );
         if (remain <= 0) break;
         final take = chunk.length <= remain ? chunk : chunk.sublist(0, remain);
-        final offset = start + written;
-        await _writeMutex.run(() async {
-          await _raf!.setPosition(offset);
-          await _raf!.writeFrom(take);
-        });
-        written += take.length;
-        part.written = (start - part.start) + written;
-        part.lastProgressAt = DateTime.now();
-        worker.activeWritten = written;
-        _inflightBytes += take.length;
-        _siteBytes[worker.siteIndex] =
-            (_siteBytes[worker.siteIndex] ?? 0) + take.length;
+        pending.add(take);
+        received += take.length;
+        part.requestReceived += take.length;
+        _networkBytes += take.length;
+        final chunkAt = DateTime.now();
+        final chunkInterval = chunkAt.difference(part.lastProgressAt);
+        part.lastProgressAt = chunkAt;
+        _recordChunkSample(worker.siteIndex, chunkInterval, receiving: true);
         _chunkMap[part.chunk] = worker.siteIndex + 1;
+        if (pending.length >= flushThreshold) await flushPending();
       }
+      await flushPending();
     } on TimeoutException {
-      throw _ChunkFailure('连接停滞超过 ${_stallTimeout.inSeconds} 秒');
+      try {
+        await flushPending();
+      } catch (_) {}
+      throw _ChunkFailure('连接停滞超过 ${timeout.stall.inSeconds} 秒');
+    } catch (_) {
+      try {
+        await flushPending();
+      } catch (_) {}
+      rethrow;
     }
-    // 被抢尾时提前收手是正常结束，不算数据不完整：
-    // 只要 part.end 被压下来了，少写的那部分就归抢尾的线程。
-    final truncated = part.end < end;
+    final truncated = part.end < requestEnd;
     if (!truncated && written < expected) {
       throw _ChunkFailure('分片数据不完整（$written/$expected 字节）');
     }
+    _requestCoordinator.recordSuccess(host);
     return written;
   }
 
   Future<void> _runSingleStream() async {
     _client = _createClient();
     final file = File(destPath);
-    _raf = await file.open(mode: FileMode.write);
+    final savedRanges = await _loadResume();
+    var resumeOffset = 0;
+    if (savedRanges.ranges.isNotEmpty && savedRanges.ranges.first.$1 == 0) {
+      final savedEnd = savedRanges.ranges.first.$2;
+      if (await file.exists()) {
+        final length = await file.length();
+        resumeOffset = math.min(savedEnd + 1, length);
+      }
+    }
+    if (!await file.exists()) await file.create();
+    _raf = await file.open(mode: FileMode.append);
+    if (resumeOffset == 0 && await file.length() > 0) {
+      await _raf!.truncate(0);
+    } else if (resumeOffset > 0) {
+      await _raf!.truncate(resumeOffset);
+    }
+    _restoreCommittedRanges(
+      resumeOffset > 0
+          ? (ByteRangeSet()..add(0, resumeOffset - 1))
+          : ByteRangeSet(),
+    );
+    _resumeActive = true;
+    _completedBytes = resumeOffset;
+    _initialCompletedBytes = resumeOffset;
+    _startSidecarTimer();
     _startSampling();
     _emit(DownloadPhase.downloading);
 
@@ -1679,82 +2081,160 @@ class DownloadJob {
       throw _ChunkFailure('没有可用下载源');
     }
 
-    for (final source in sources) {
-      if (_abort) break;
-      int written = 0;
-      try {
-        await _raf!.setPosition(0);
-        final request = await _client!.getUrl(Uri.parse(source.url));
-        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-        request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
-        final response = await request.close().timeout(
-          const Duration(seconds: 40),
-        );
-        if (response.statusCode != HttpStatus.ok &&
-            response.statusCode != HttpStatus.partialContent) {
-          await response.drain<void>().catchError((_) {});
-          continue;
-        }
-        final encoding = response.headers.value(
-          HttpHeaders.contentEncodingHeader,
-        );
-        // 单流下载可以接受压缩响应，分片下载不能。
-        //
-        //   分片：解压后字节偏移与文件位置对不上，拼出来是坏文件，绝不能用。
-        //   单流：整份文件从头到尾一次写完，没有偏移问题，解压后就是原文件。
-        //         实测 hf-mirror 对部分小文件即使请求了 identity 仍返回 gzip，
-        //         这时若直接放弃，用户就永远下不了那个文件。
-        //
-        // HttpClient 的 autoUncompress 在创建时统一关掉了（分片需要原始字节），
-        // 所以这里自己解压。
-        final encodingName = encoding?.toLowerCase();
-        final compressed = encodingName != null && encodingName != 'identity';
-        if (compressed && _total != 0) {
-          // 已知总大小的场景走的是分片路径，不该到这里；
-          // 真到了说明源被标错，跳过更安全。
-          await response.drain<void>().catchError((_) {});
-          continue;
-        }
-        if (_total == 0 && response.contentLength > 0 && !compressed) {
-          _total = response.contentLength;
-        }
-        // 按响应头挑解压流；未知编码只能放弃这个源。
-        Stream<List<int>> body = response.timeout(const Duration(seconds: 35));
-        if (compressed) {
-          if (encodingName == 'gzip' || encodingName == 'x-gzip') {
-            body = response
-                .timeout(const Duration(seconds: 35))
-                .transform(gzip.decoder);
-          } else if (encodingName == 'deflate') {
-            body = response
-                .timeout(const Duration(seconds: 35))
-                .transform(zlib.decoder);
-          } else {
+    var fullRestarts = 0;
+    // 每轮允许所有来源各试一次；只有上一轮确实写入了新字节才进入下一轮，
+    // 因此“传到一半断开”可续传，而 404/连接失败不会空转三轮。
+    for (var round = 0; round < 3 && !_abort; round++) {
+      final bytesAtRoundStart = _completedBytes;
+      for (final source in sources) {
+        if (_abort) break;
+        var requestOffset = resumeOffset;
+        var written = 0;
+        try {
+          final request = await _client!.getUrl(Uri.parse(source.url));
+          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+          request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
+          if (requestOffset > 0) {
+            request.headers.set(
+              HttpHeaders.rangeHeader,
+              'bytes=$requestOffset-',
+            );
+          }
+          final response = await request.close().timeout(
+            const Duration(seconds: 40),
+          );
+          final status = response.statusCode;
+          if (requestOffset > 0 && status == HttpStatus.ok) {
+            // 源忽略了 Range。只允许整场任务发生一次安全的整份重启，避免每个
+            // 镜像、每次重试都从头下载。当前 200 响应仍可直接使用。
+            if (fullRestarts >= 1) {
+              await response.drain<void>().catchError((_) {});
+              continue;
+            }
+            fullRestarts++;
+            requestOffset = 0;
+            written = 0;
+            resumeOffset = 0;
+            _completedBytes = 0;
+            _committedRanges.clear();
+            _flushedRanges.clear();
+            await _writeMutex.run(() => _raf!.truncate(0));
+            _resumeWarning = '当前来源不支持断点，已从头下载一次';
+          } else if (status != HttpStatus.ok &&
+              status != HttpStatus.partialContent) {
             await response.drain<void>().catchError((_) {});
             continue;
           }
-        }
-        await for (final chunk in body) {
-          if (_abort) throw _AbortSignal();
-          if (_paused) {
-            await _idleWhilePaused();
+
+          final encoding = response.headers.value(
+            HttpHeaders.contentEncodingHeader,
+          );
+          final encodingName = encoding?.toLowerCase();
+          final compressed = encodingName != null && encodingName != 'identity';
+          if (requestOffset > 0 &&
+              (compressed || status != HttpStatus.partialContent)) {
+            await response.drain<void>().catchError((_) {});
+            throw _ChunkFailure('来源无法从已有偏移继续');
           }
-          if (chunk.isEmpty) continue;
-          await _writeMutex.run(() => _raf!.writeFrom(chunk));
-          written += chunk.length;
-          _completedBytes = written;
-          _sessionBytes = written;
-        }
-        if (_total > 0 && written < _total) {
+          if (status == HttpStatus.partialContent) {
+            final rawRange = response.headers.value(
+              HttpHeaders.contentRangeHeader,
+            );
+            final range = rawRange == null ? null : parseContentRange(rawRange);
+            if (range == null ||
+                range.$1 != requestOffset ||
+                (range.$3 != null && _total > 0 && range.$3 != _total)) {
+              await response.drain<void>().catchError((_) {});
+              throw _ChunkFailure('单流续传的 Content-Range 不匹配');
+            }
+            if (range.$3 != null && range.$3! > 0) _total = range.$3!;
+          }
+
+          // 单流可以整份解码；但压缩流的“已解码字节偏移”不等于远端偏移，
+          // 中断后不能拿它请求 Range，只能从头再来。
+          if (compressed && requestOffset == 0) {
+            if (_total > 0) {
+              await response.drain<void>().catchError((_) {});
+              continue;
+            }
+            _committedRanges.clear();
+          }
+          if (_total == 0 && response.contentLength > 0 && !compressed) {
+            _total = response.contentLength + requestOffset;
+          }
+          Stream<List<int>> body = response.timeout(
+            const Duration(seconds: 35),
+          );
+          if (compressed) {
+            if (encodingName == 'gzip' || encodingName == 'x-gzip') {
+              body = response
+                  .timeout(const Duration(seconds: 35))
+                  .transform(gzip.decoder);
+            } else if (encodingName == 'deflate') {
+              body = response
+                  .timeout(const Duration(seconds: 35))
+                  .transform(zlib.decoder);
+            } else {
+              await response.drain<void>().catchError((_) {});
+              continue;
+            }
+          }
+          await for (final chunk in body) {
+            if (_abort) throw _AbortSignal();
+            if (_paused) {
+              await _idleWhilePaused();
+            }
+            if (chunk.isEmpty) continue;
+            final offset = requestOffset + written;
+            if (compressed) {
+              try {
+                await _writeMutex.run(() async {
+                  await _raf!.setPosition(offset);
+                  await _raf!.writeFrom(chunk);
+                });
+              } catch (error) {
+                final kind = _storageFailureKind(error);
+                if (kind != null) {
+                  throw _ChunkFailure(
+                    _storageFailureMessage(kind),
+                    kind: kind,
+                    fatalTask: true,
+                  );
+                }
+                rethrow;
+              }
+            } else {
+              await _writeAt(offset, chunk);
+            }
+            written += chunk.length;
+            _completedBytes = offset + chunk.length;
+            _sessionBytes += chunk.length;
+          }
+          if (_total > 0 && _completedBytes < _total) {
+            await _flushAndPersist();
+            resumeOffset = compressed ? 0 : _completedBytes;
+            if (compressed) await _raf!.truncate(0);
+            continue;
+          }
+          if (_total == 0) _total = _completedBytes;
+          return;
+        } on _AbortSignal {
+          rethrow;
+        } catch (_) {
+          await _flushAndPersist();
+          if (written > 0 &&
+              resumeOffset == 0 &&
+              !_committedRanges.isNotEmpty) {
+            // 压缩流或无法确认偏移的响应不留下虚假前缀。
+            resumeOffset = 0;
+          } else {
+            resumeOffset = math.max(resumeOffset, _completedBytes);
+          }
           continue;
         }
-        if (_total == 0) _total = written;
-        return;
-      } on _AbortSignal {
-        rethrow;
-      } catch (_) {
-        continue;
       }
+      // 一整轮都没有新增落盘字节：继续重试只会重复同一个错误。
+      if (_completedBytes <= bytesAtRoundStart) break;
     }
     if (_abort && _cancelled) {
       throw _AbortSignal();
@@ -1762,14 +2242,51 @@ class DownloadJob {
     throw _ChunkFailure('所有下载源单流下载均失败');
   }
 
+  AdaptiveTimeoutPolicy _timeoutForSite(int siteIndex) {
+    return _timeoutsBySite.putIfAbsent(
+      siteIndex,
+      () => AdaptiveTimeoutPolicy(
+        rttEwmaMs: math.max(20, _sites[siteIndex].latencyMs),
+      ),
+    );
+  }
+
+  void _recordResponseRtt(int siteIndex, int sampleMs) {
+    final current = _timeoutForSite(siteIndex);
+    _timeoutsBySite[siteIndex] = current.recordRtt(sampleMs);
+  }
+
+  void _recordChunkSample(
+    int siteIndex,
+    Duration elapsed, {
+    required bool receiving,
+  }) {
+    final current = _timeoutForSite(siteIndex);
+    _timeoutsBySite[siteIndex] = current.recordChunk(
+      elapsed,
+      receiving: receiving,
+    );
+  }
+
   HttpClient _createClient() {
-    return HttpClient()
+    return (clientFactory?.call() ?? HttpClient())
       ..connectionTimeout = const Duration(seconds: 20)
       ..idleTimeout = const Duration(seconds: 30)
       ..maxConnectionsPerHost = 48
       ..autoUncompress = false
       ..userAgent = 'InkFetch/1.0'
       ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
+  }
+
+  Future<void> _waitBeforeRetry(Duration delay) async {
+    var remaining = delay;
+    while (remaining > Duration.zero && !_abort && !_paused) {
+      final step = remaining > const Duration(milliseconds: 100)
+          ? const Duration(milliseconds: 100)
+          : remaining;
+      await Future<void>.delayed(step);
+      remaining -= step;
+    }
   }
 
   Future<void> _idleWhilePaused() async {
@@ -1891,10 +2408,7 @@ class DownloadJob {
       ..addAll(decision.coldUntil);
 
     _globalDegraded = detectGlobalDegradation(
-      predictedBps: _sites.fold<int>(
-        0,
-        (sum, site) => sum + site.speedBps,
-      ),
+      predictedBps: _sites.fold<int>(0, (sum, site) => sum + site.speedBps),
       recentWindows: _recentWindowTotals,
     );
 
@@ -1911,7 +2425,12 @@ class DownloadJob {
   /// 空闲连接只能靠抢尾来帮忙。
   bool get _workScarce {
     if (_slots.isEmpty) return false;
-    return _queue.isEmpty && _inFlight.length < _slots.length;
+    final scarce = _queue.isEmpty && _inFlight.length < _slots.length;
+    if (scarce && !_tailStarted && _inFlight.isNotEmpty) {
+      _tailStarted = true;
+      _tailWatch.start();
+    }
+    return scarce;
   }
 
   /// 这个源是不是当前唯一活着的源。
@@ -2273,37 +2792,75 @@ class DownloadJob {
     return math.min(_chunkSize, _total - start);
   }
 
-  Future<Set<int>> _loadResume() async {
+  Future<ByteRangeSet> _loadResume() async {
+    final empty = ByteRangeSet();
     try {
       final json = await resumeStore.load(destPath);
-      if (json == null) return <int>{};
+      if (json == null) return empty;
       // 不同 URL 的数据绝不能混；总长度不同则连字节坐标系都不一样。
-      if (json['url'] != parsed.normalized) return <int>{};
-      if (json['total'] != _total) return <int>{};
+      if (json['url'] != parsed.normalized) return empty;
+      if (json['total'] != _total) return empty;
+
+      final savedSourceId = json['sourceId'] as String?;
+      SourceProbe? sameSource;
+      for (final source in report.sources) {
+        if (source.id == savedSourceId) {
+          sameSource = source;
+          break;
+        }
+      }
+      final identity = ResumeIdentity.compare(
+        saved: json,
+        currentEtag: sameSource?.etag,
+        currentLastModified: () {
+          for (final source in report.sources) {
+            final value = source.lastModified;
+            if (value != null && value.isNotEmpty) return value;
+          }
+          return null;
+        }(),
+        currentExpectedSha256: report.expectedSha256,
+        currentReleaseIdentity: parsed.releaseResumeIdentity,
+      );
+      if (identity.changed) {
+        _resumeWarning = '远端文件已变化，旧断点已作废，将重新下载';
+        return empty;
+      }
+      if (identity.decision == ResumeIdentityDecision.unverifiable) {
+        _resumeWarning = report.expectedSha256 != null
+            ? '无法确认远端文件是否更新，将继续恢复并在完成后核对官方摘要'
+            : '无法确认远端文件是否更新，将保守恢复；如有疑问请重新下载';
+      }
+
+      // 新格式：绝对字节区间。它不依赖当前分片边界，因此布局变化、抢尾
+      // 和一个分片被拆成多个缺失段时都能恢复。
+      if (json['ranges'] is List) {
+        final ranges = ByteRangeSet.fromJson(json['ranges'], total: _total);
+        _resumedBytes = ranges.length;
+        return ranges;
+      }
+
       final completed = (json['completed'] as List<dynamic>? ?? [])
-          .map((e) => (e as num).toInt())
+          .whereType<num>()
+          .map((e) => e.toInt())
           .toList();
       if (json['chunkSize'] == _chunkSize &&
           json['chunkCount'] == _chunkCount) {
-        return completed
-            .where((index) => index >= 0 && index < _chunkCount)
-            .toSet();
+        final ranges = ByteRangeSet();
+        for (final index in completed) {
+          if (index < 0 || index >= _chunkCount) continue;
+          final start = index * _chunkSize;
+          ranges.add(start, start + _chunkLength(index) - 1);
+        }
+        _resumedBytes = ranges.length;
+        return ranges;
       }
-      // 分片布局变了（例如 kMinChunk 从 256KB 提到 1MB，几乎所有文件的
-      // plan.chunkSize 都跟着变）。这里以前直接丢弃整份状态，导致升级前
-      // 没下完的几 GB 任务从头重下——用户看到的是「续传坏了」。
-      //
-      // 改成按字节区间迁移：chunkCount 必然随 chunkSize 一起变，所以两者
-      // 一起归到这个可迁移分支，不能让 chunkCount 单独提前 return。
-      // 迁移只复用「被旧已完成区间完整覆盖」的新分片，宁可多下几片也不
-      // 把「一半有数据一半是零」的分片标成完成（那会让 SHA 校验失败）。
-      //
-      // 没有加用户可见提示：DownloadSnapshot 里的 chunkMap / progress 本身
-      // 就会把恢复出来的分片显示成已完成，加文字提示需要改 models.dart 与
-      // UI 通道，代价明显大于收益。migratedChunks 留作可观测的钩子。
+      // 旧格式布局变化时仍走保守迁移：只复用被旧完整分片完全覆盖的新分片。
+      // 不能把旧分片的部分前缀当成完整数据，因为旧 sidecar 根本没有记录
+      // 那些字节的位置。
       final oldChunkSize = json['chunkSize'];
       final oldChunkCount = json['chunkCount'];
-      if (oldChunkSize is! num || oldChunkCount is! num) return <int>{};
+      if (oldChunkSize is! num || oldChunkCount is! num) return empty;
       final migrated = migrateCompletedChunks(
         total: _total,
         oldChunkSize: oldChunkSize.toInt(),
@@ -2312,10 +2869,111 @@ class DownloadJob {
         oldCompleted: completed,
       );
       _migratedChunks = migrated.length;
-      return migrated;
+      final ranges = ByteRangeSet();
+      for (final index in migrated) {
+        final start = index * _chunkSize;
+        ranges.add(start, start + _chunkLength(index) - 1);
+      }
+      _resumedBytes = ranges.length;
+      return ranges;
     } catch (_) {
-      return <int>{};
+      return empty;
     }
+  }
+
+  void _restoreCommittedRanges(ByteRangeSet ranges) {
+    _committedRanges.clear();
+    for (final range in ranges.ranges) {
+      _committedRanges.add(range.$1, range.$2);
+    }
+    _flushedRanges = _committedRanges.clone();
+  }
+
+  /// 只有 [offset, offset+length) 的 writeFrom 成功返回后才调用。
+  DownloadFailureKind? _storageFailureKind(Object error) {
+    final issue = _storageGuard.classifyFileSystemError(error);
+    return switch (issue) {
+      StorageIssue.insufficientSpace => DownloadFailureKind.diskFull,
+      StorageIssue.permissionDenied => DownloadFailureKind.permission,
+      StorageIssue.readOnly => DownloadFailureKind.readOnly,
+      StorageIssue.fileLocked => DownloadFailureKind.fileLocked,
+      StorageIssue.fileTooLarge => DownloadFailureKind.fileTooLarge,
+      _ => null,
+    };
+  }
+
+  String _storageFailureMessage(DownloadFailureKind kind) {
+    return switch (kind) {
+      DownloadFailureKind.diskFull => '磁盘空间不足，下载已停止；请清理空间或更换保存目录',
+      DownloadFailureKind.permission => '没有写入权限，请重新选择保存目录',
+      DownloadFailureKind.readOnly => '保存位置为只读，请更换目录',
+      DownloadFailureKind.fileLocked => '目标文件被其他程序占用，请关闭后重试',
+      DownloadFailureKind.fileTooLarge => '当前文件系统不支持这么大的文件，请更换磁盘',
+      _ => '写入本地文件失败',
+    };
+  }
+
+  Future<int> _writeAt(
+    int offset,
+    List<int> bytes, {
+    int? chunkIndex,
+    int? siteIndex,
+    bool duplicate = false,
+  }) async {
+    if (bytes.isEmpty) return 0;
+    final watch = Stopwatch()..start();
+    _writeDepthMax = math.max(_writeDepthMax, _writeMutex.waitingLength + 1);
+    try {
+      return await _writeMutex.run(() async {
+        final before = _committedRanges.length;
+        final index = chunkIndex;
+        final chunkStart = index == null || index < 0
+            ? null
+            : index * _chunkSize;
+        await _raf!.setPosition(offset);
+        await _raf!.writeFrom(bytes);
+        _recordCommittedWrite(offset, bytes.length);
+        final added = math.max(0, _committedRanges.length - before);
+        if (index != null && chunkStart != null) {
+          final afterChunk = _committedRanges
+              .intersect(chunkStart, chunkStart + _chunkLength(index) - 1)
+              .length;
+          _chunkDoneBytes[index] = afterChunk;
+          if (afterChunk >= _chunkLength(index)) {
+            _completedChunkSet.add(index);
+          }
+        }
+        if (added > 0) {
+          _completedBytes += added;
+          _sessionBytes += added;
+        }
+        if (siteIndex != null && siteIndex >= 0) {
+          _siteBytes[siteIndex] = (_siteBytes[siteIndex] ?? 0) + bytes.length;
+        }
+        if (duplicate) _duplicateBytes += bytes.length;
+        return added;
+      });
+    } catch (error) {
+      final kind = _storageFailureKind(error);
+      if (kind != null) {
+        throw _ChunkFailure(
+          _storageFailureMessage(kind),
+          kind: kind,
+          fatalTask: true,
+        );
+      }
+      rethrow;
+    } finally {
+      watch.stop();
+      _writeWaitMs += watch.elapsedMilliseconds;
+    }
+  }
+
+  void _recordCommittedWrite(int offset, int length) {
+    if (length <= 0 || offset < 0) return;
+    final proposedEnd = offset + length - 1;
+    final end = _total > 0 ? math.min(_total - 1, proposedEnd) : proposedEnd;
+    if (end >= offset) _committedRanges.add(offset, end);
   }
 
   void _startSidecarTimer() {
@@ -2333,7 +2991,8 @@ class DownloadJob {
     } catch (_) {
       return;
     }
-    // 只有刷盘成功后才记录分片状态，避免重启后读到“已完成但未落盘”的分片。
+    // 只有刷盘成功后才推进可持久化区间，避免重启后读到“已保存但未落盘”的数据。
+    _flushedRanges = _committedRanges.clone();
     _maybePersistResume(force: true);
   }
 
@@ -2342,19 +3001,38 @@ class DownloadJob {
     final now = DateTime.now();
     if (!force && now.difference(_lastSidecarWrite).inSeconds < 2) return;
     _lastSidecarWrite = now;
+    final ranges = _flushedRanges;
     final completed = <int>[];
-    for (final index in _completedChunkSet) {
-      completed.add(index);
+    for (var i = 0; i < _chunkCount; i++) {
+      final start = i * _chunkSize;
+      final length = _chunkLength(i);
+      if (ranges.intersect(start, start + length - 1).length >= length) {
+        completed.add(i);
+      }
     }
-    completed.sort();
+    SourceProbe? identitySource;
+    for (final site in _sites) {
+      for (final source in report.sources) {
+        if (source.id == site.id) {
+          identitySource = source;
+          break;
+        }
+      }
+      if (identitySource != null) break;
+    }
     final payload = <String, dynamic>{
-      'version': 1,
+      'version': 2,
       'url': parsed.normalized,
       'total': _total,
-      'etag': report.sources.isNotEmpty ? report.sources.first.etag : null,
+      'sourceId': identitySource?.id,
+      'etag': identitySource?.etag,
+      'lastModified': identitySource?.lastModified,
+      'expectedSha256': report.expectedSha256,
+      'releaseIdentity': parsed.releaseResumeIdentity,
       'chunkSize': _chunkSize,
       'chunkCount': _chunkCount,
       'completed': completed,
+      'ranges': ranges.toJson(),
     };
     try {
       _sidecarPending = _sidecarPending.then((_) async {
@@ -2467,9 +3145,7 @@ class DownloadJob {
   }
 
   int _downloadedNow() {
-    return (_completedBytes + _inflightBytes)
-        .clamp(0, _total > 0 ? _total : 1 << 62)
-        .toInt();
+    return _completedBytes.clamp(0, _total > 0 ? _total : 1 << 62).toInt();
   }
 
   /// 下载阶段展示用的进度。
@@ -2555,6 +3231,13 @@ class DownloadJob {
         poolStandby: _poolStandby.length,
         promotedSites: _promotedCount,
         stealRuns: _stealRuns,
+        notice: _resumeWarning,
+        verifiedBytes: _verifying ? _verifiedBytes : null,
+        verifyTotalBytes: _verifying && _total > 0 ? _total : null,
+        verifySpeedBps: _verifying && _verifySpeedBps > 0
+            ? _verifySpeedBps
+            : null,
+        verifyEtaSecs: _verifying ? _verifyEtaSecs : null,
       ),
     );
   }
@@ -2565,8 +3248,12 @@ class DownloadJob {
     String? error,
     String? sha256,
     bool shaMismatch = false,
+    bool verificationSkipped = false,
+    String? isolatedPath,
   }) {
     _clock.stop();
+    _tailWatch.stop();
+    _tailMs = _tailWatch.elapsedMilliseconds;
     final elapsed = _clock.elapsedMilliseconds;
     final avg = success && elapsed > 0
         ? (_total / math.max(0.001, elapsed / 1000.0)).round()
@@ -2585,7 +3272,40 @@ class DownloadJob {
       sites: _siteProgress,
       shaVerified: _shaVerified,
       shaMismatch: shaMismatch,
+      verificationSkipped: verificationSkipped,
+      isolatedPath: isolatedPath ?? _isolatedPath,
+      metrics: <String, Object?>{
+        'networkBytes': _networkBytes,
+        'duplicateBytes': _duplicateBytes,
+        'writeWaitMs': _writeWaitMs,
+        'writeDepth': _writeDepthMax,
+        'retryCount': _retryCount,
+        'sourceSwitchCount': _sourceSwitchCount,
+        'rangeRequests': _rangeRequests,
+        'hashVerifyMs': _hashVerifyMs,
+        'storageIssue': _storageCheck?.issue?.name,
+        'sourceIds': _usedSourceIds.toList(growable: false),
+        'resumedBytes': _resumedBytes,
+        'tailMs': _tailMs,
+        'tailReached': _tailStarted,
+        'adaptiveDecisions': _replanCount,
+      },
     );
+  }
+
+  static bool _isValidSha256(String value) =>
+      RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(value);
+
+  Future<String?> _isolateMismatchFile(String actualHash) async {
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final shortHash = actualHash.toLowerCase().substring(0, 12);
+    final isolated = '$destPath.invalid-$stamp-$shortHash';
+    try {
+      await File(destPath).rename(isolated);
+      return isolated;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _deleteResume() async {
@@ -2614,17 +3334,146 @@ class DownloadJob {
     return '下载失败：$error';
   }
 
-  static Future<String> _hashFile(String path) async {
-    return Isolate.run(() async {
-      final sink = _DigestSink();
-      final input = sha256.startChunkedConversion(sink);
-      final file = File(path);
-      await for (final chunk in file.openRead()) {
-        input.add(chunk);
-      }
-      input.close();
-      return sink.value?.toString() ?? '';
+  static Future<String> _hashFile(
+    String path, {
+    required void Function(void Function() cancel) onCancelReady,
+    required void Function(int bytes, int speedBps, int? etaSecs) onProgress,
+  }) async {
+    final receive = ReceivePort();
+    final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
+    Isolate? isolate;
+    var cancelled = false;
+    var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+    var doneBytes = 0;
+    onCancelReady(() {
+      cancelled = true;
+      isolate?.kill(priority: Isolate.immediate);
     });
+    final completer = Completer<String>();
+    late StreamSubscription<dynamic> subscription;
+    subscription = receive.listen((message) {
+      if (message is int) {
+        doneBytes = message;
+        final now = DateTime.now();
+        if (now.difference(lastReport).inMilliseconds >= 120) {
+          lastReport = now;
+          onProgress(doneBytes, 0, null);
+        }
+      } else if (message is Map && message['done'] is int) {
+        doneBytes = message['done'] as int;
+        final now = DateTime.now();
+        if (now.difference(lastReport).inMilliseconds >= 120) {
+          lastReport = now;
+          onProgress(
+            doneBytes,
+            (message['speed'] as num?)?.toInt() ?? 0,
+            (message['eta'] as num?)?.toInt(),
+          );
+        }
+      } else if (message is Map && message['error'] != null) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            FileSystemException('校验进程读取文件失败：${message['error']}'),
+          );
+        }
+      } else if (message is String &&
+          message.length == 64 &&
+          !completer.isCompleted) {
+        onProgress(doneBytes, 0, null);
+        completer.complete(message);
+      }
+    });
+    errorPort.listen((error) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('校验进程失败：$error'));
+      }
+    });
+    try {
+      isolate = await Isolate.spawn<_HashRequest>(
+        _hashIsolateEntry,
+        _HashRequest(path, receive.sendPort),
+        onError: errorPort.sendPort,
+        onExit: exitPort.sendPort,
+      );
+      if (cancelled) isolate.kill(priority: Isolate.immediate);
+      exitPort.listen((_) {
+        if (!completer.isCompleted) {
+          if (cancelled) {
+            completer.completeError(const _VerificationCancelled());
+          } else {
+            completer.completeError(StateError('校验进程意外退出'));
+          }
+        }
+      });
+      return await completer.future;
+    } finally {
+      await subscription.cancel();
+      receive.close();
+      errorPort.close();
+      exitPort.close();
+      isolate?.kill(priority: Isolate.beforeNextEvent);
+    }
+  }
+}
+
+class _VerificationCancelled implements Exception {
+  const _VerificationCancelled();
+}
+
+class _HashRequest {
+  final String path;
+  final SendPort sendPort;
+  const _HashRequest(this.path, this.sendPort);
+}
+
+void _hashIsolateEntry(_HashRequest request) {
+  final sink = _DigestSink();
+  final input = sha256.startChunkedConversion(sink);
+  var total = 0;
+  var lastReport = DateTime.fromMillisecondsSinceEpoch(0);
+  final started = DateTime.now();
+  final fileLength = File(request.path).lengthSync();
+  void report() {
+    final elapsedMs = DateTime.now().difference(started).inMilliseconds;
+    final speed = elapsedMs > 0 ? total * 1000 ~/ elapsedMs : 0;
+    final remaining = fileLength > total ? fileLength - total : 0;
+    final eta = speed > 0 ? (remaining / speed).ceil() : null;
+    request.sendPort.send(<String, int?>{
+      'done': total,
+      'speed': speed,
+      'eta': eta,
+    });
+  }
+
+  try {
+    final file = File(request.path);
+    // 同步顺序读取比 openRead 的异步流更少调度开销；每 8MB 报告一次，
+    // 并按时间兜底，使小文件密集读取时也能看到进度。
+    final access = file.openSync();
+    try {
+      final buffer = Uint8List(1024 * 1024);
+      while (true) {
+        final read = access.readIntoSync(buffer);
+        if (read == 0) break;
+        input.add(buffer.sublist(0, read));
+        total += read;
+        final now = DateTime.now();
+        if (total % (8 * 1024 * 1024) < 1024 * 1024 ||
+            now.difference(lastReport).inMilliseconds >= 120) {
+          lastReport = now;
+          report();
+        }
+      }
+    } finally {
+      access.closeSync();
+    }
+    input.close();
+    report();
+    request.sendPort.send(sink.value?.toString() ?? '');
+  } catch (error) {
+    request.sendPort.send(<String, String>{'error': error.toString()});
+    Isolate.exit();
   }
 }
 
