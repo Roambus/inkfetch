@@ -68,12 +68,39 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   @override
   void initState() {
     super.initState();
+    widget.translation.addListener(_onTranslationChanged);
     _scheduleMeasure();
+    _prefetchIfNeeded();
+  }
+
+  @override
+  void dispose() {
+    widget.translation.removeListener(_onTranslationChanged);
+    super.dispose();
+  }
+
+  void _onTranslationChanged() {
+    if (!mounted) return;
+    if (widget.translation.modelStatus.isReady) {
+      _prefetchIfNeeded();
+    }
+  }
+
+  void _prefetchIfNeeded() {
+    if (!_canTranslate) return;
+    widget.translation.prefetchMarkdown(
+      markdown: _raw,
+      discriminator: widget.discriminator,
+    );
   }
 
   @override
   void didUpdateWidget(covariant MarkdownDocumentCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.translation != widget.translation) {
+      oldWidget.translation.removeListener(_onTranslationChanged);
+      widget.translation.addListener(_onTranslationChanged);
+    }
     if (oldWidget.markdown != widget.markdown ||
         oldWidget.discriminator != widget.discriminator) {
       _expanded = false;
@@ -83,6 +110,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translated = null;
       _error = null;
       _scheduleMeasure();
+      _prefetchIfNeeded();
     }
   }
 
@@ -126,6 +154,15 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
           if (!mounted || !_translating) return;
           setState(() => _progress = message);
         },
+        onPartial: (translated) {
+          if (!mounted || !_translating) return;
+          // 已译出的尾部先展示，未译部分暂留原文；后续批次继续覆盖。
+          setState(() {
+            _translated = translated;
+            _showTranslation = true;
+          });
+          _scheduleMeasure();
+        },
       );
       if (!mounted) return;
       setState(() {
@@ -139,6 +176,8 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       if (!mounted) return;
       setState(() {
         _translating = false;
+        _translated = null;
+        _showTranslation = false;
         _error = error.toString();
       });
     }
@@ -221,7 +260,11 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         tapTargetSize: MaterialTapTargetSize.padded,
                       ),
-                      child: Text(_showTranslation ? '查看原文' : '翻译'),
+                      child: Text(
+                        _translating
+                            ? '翻译中…'
+                            : (_showTranslation ? '查看原文' : '翻译'),
+                      ),
                     ),
                   if (_overflowing)
                     TextButton(

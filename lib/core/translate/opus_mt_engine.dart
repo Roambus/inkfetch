@@ -8,8 +8,12 @@ import 'opus_tokenizer.dart';
 import 'translation_engine.dart';
 
 /// 离线 OPUS-MT 英译中引擎。模型包解压后包含：
-/// encoder_model_quantized.onnx、decoder_model_quantized.onnx、tokenizer.json、
-/// config.json（可选）。
+/// encoder_model_quantized.onnx、decoder_last_logits_quantized.onnx、
+/// tokenizer.json、config.json（可选）。
+///
+/// 新版解码器只输出最后一个时间步的 logits（形状 [1, 1, vocab]），
+/// 避免每步把整段序列的 logits 与 present 张量都搬回 Dart 侧；
+/// 同时兼容旧版 decoder_model_quantized.onnx。
 class OpusMtOnnxEngine implements TranslationEngine {
   final String modelDir;
   OpusTokenizer? _tokenizer;
@@ -18,14 +22,26 @@ class OpusMtOnnxEngine implements TranslationEngine {
   int _decoderStartId = 65000;
   int _eosId = 0;
   Future<void>? _initializing;
-  final int _maxOutputTokens = 192;
+  bool _disposed = false;
+
+  /// 单句最多 256 个源 token，避免超长文本拖垮移动端。
+  static const int _maxInputTokens = 256;
+
+  /// 单次解码最多输出多少个 token。
+  static const int _maxOutputTokens = 160;
 
   OpusMtOnnxEngine({required this.modelDir});
 
   @override
   String get displayName => '离线英译中（OPUS-MT）';
 
+  /// 预加载模型与分词器，避免用户点击翻译时才承担首次加载耗时。
+  Future<void> warmUp() => _ensureReady();
+
   Future<void> _ensureReady() {
+    if (_disposed) {
+      return Future.error(const TranslationException('离线翻译引擎已释放'));
+    }
     return _initializing ??= _init();
   }
 
@@ -57,27 +73,31 @@ class OpusMtOnnxEngine implements TranslationEngine {
       }
     }
     final encoderFile = File(_path('encoder_model_quantized.onnx'));
-    final decoderFile = File(_path('decoder_model_quantized.onnx'));
-    if (!await encoderFile.exists() || !await decoderFile.exists()) {
+    final optimizedDecoder = File(_path('decoder_last_logits_quantized.onnx'));
+    final legacyDecoder = File(_path('decoder_model_quantized.onnx'));
+    File? decoderFile;
+    if (await optimizedDecoder.exists()) {
+      decoderFile = optimizedDecoder;
+    } else if (await legacyDecoder.exists()) {
+      decoderFile = legacyDecoder;
+    }
+    if (!await encoderFile.exists() || decoderFile == null) {
       throw const TranslationException('离线模型文件不完整，请在设置中重新下载模型');
     }
     try {
       final ort = OnnxRuntime();
-      _encoder = await ort.createSession(
-        encoderFile.path,
-        options: OrtSessionOptions(intraOpNumThreads: 2),
-      );
-      _decoder = await ort.createSession(
-        decoderFile.path,
-        options: OrtSessionOptions(intraOpNumThreads: 2),
-      );
+      final threads = Platform.numberOfProcessors >= 4
+          ? 4
+          : Platform.numberOfProcessors;
+      final options = OrtSessionOptions(intraOpNumThreads: threads);
+      _encoder = await ort.createSession(encoderFile.path, options: options);
+      _decoder = await ort.createSession(decoderFile.path, options: options);
     } catch (error) {
       throw TranslationException('离线模型加载失败：$error');
     }
   }
 
-  String _path(String name) =>
-      '$modelDir${Platform.pathSeparator}$name';
+  String _path(String name) => '$modelDir${Platform.pathSeparator}$name';
 
   @override
   Future<List<String>> translate(
@@ -90,18 +110,194 @@ class OpusMtOnnxEngine implements TranslationEngine {
     final tokenizer = _tokenizer!;
     final result = <String>[];
     for (final text in texts) {
-      result.add(await _translateOne(text, tokenizer));
+      result.add(await _translateText(text, tokenizer));
     }
     return result;
   }
 
-  Future<String> _translateOne(String text, OpusTokenizer tokenizer) async {
+  /// 长段落按句子 / 从句拆开分别解码：既限制单次解码长度（解码计算随序列
+  /// 长度平方增长），也让首段结果更快产出。
+  Future<String> _translateText(String text, OpusTokenizer tokenizer) async {
     final source = text.trim();
     if (source.isEmpty) return text;
+    final segments = _splitSegments(source, tokenizer);
+    if (segments.length == 1) {
+      return _translateSegment(source, tokenizer);
+    }
+    final buffer = StringBuffer();
+    for (final segment in segments) {
+      final translated = await _translateSegment(segment, tokenizer);
+      if (translated.isEmpty) continue;
+      buffer.write(translated);
+    }
+    final joined = buffer.toString().trim();
+    return joined.isEmpty ? source : joined;
+  }
+
+  /// 按句末标点切分，再按从句 / 单词拆分过长的部分，保证每段编码长度可控。
+  List<String> _splitSegments(String text, OpusTokenizer tokenizer) {
+    final sentences = _splitSentences(text);
+    final segments = <String>[];
+    for (final sentence in sentences) {
+      final trimmedSentence = sentence.trim();
+      if (trimmedSentence.isEmpty) continue;
+      final encoded = tokenizer.encode(trimmedSentence);
+      if (encoded.length <= 48) {
+        segments.add(trimmedSentence);
+        continue;
+      }
+      for (final piece in _splitLongSentence(trimmedSentence, tokenizer)) {
+        if (piece.isNotEmpty) segments.add(piece);
+      }
+    }
+    if (segments.isEmpty) return [text];
+    return segments;
+  }
+
+  List<String> _splitSentences(String text) {
+    final result = <String>[];
+    var start = 0;
+    var i = 0;
+    while (i < text.length) {
+      final char = text[i];
+      final isBoundary = char == '.' ||
+          char == '!' ||
+          char == '?' ||
+          char == ';' ||
+          char == '。' ||
+          char == '！' ||
+          char == '？' ||
+          char == '；';
+      if (isBoundary) {
+        // 英文句点后需跟空白才算句子结束，避免拆开 3.4.0、e.g. 等内容。
+        var end = i + 1;
+        while (end < text.length && text[end] == '.') {
+          end++;
+        }
+        final hasSpace = end < text.length && _isWhitespace(text[end]);
+        final atEnd = end >= text.length;
+        if (hasSpace || atEnd) {
+          if (char == '.' && _looksLikeAbbreviation(text, start, i)) {
+            i = end;
+            continue;
+          }
+          result.add(text.substring(start, end).trim());
+          while (end < text.length && _isWhitespace(text[end])) {
+            end++;
+          }
+          start = end;
+          i = end;
+          continue;
+        }
+      }
+      i++;
+    }
+    if (start < text.length) {
+      final tail = text.substring(start).trim();
+      if (tail.isNotEmpty) result.add(tail);
+    }
+    return result;
+  }
+
+  static bool _isWhitespace(String char) =>
+      char == ' ' || char == '\t' || char == '\n' || char == '\r';
+
+  static const _abbreviations = {
+    'e.g',
+    'i.e',
+    'etc',
+    'vs',
+    'mr',
+    'mrs',
+    'ms',
+    'dr',
+    'prof',
+    'sr',
+    'jr',
+    'st',
+    'no',
+    'fig',
+    'al',
+    'approx',
+  };
+
+  static bool _looksLikeAbbreviation(String text, int start, int dotIndex) {
+    if (dotIndex <= 0) return false;
+    if (dotIndex + 1 < text.length && !_isWhitespace(text[dotIndex + 1])) {
+      return true;
+    }
+    var wordStart = dotIndex - 1;
+    while (wordStart >= start && _isLetter(text[wordStart])) {
+      wordStart--;
+    }
+    final word = text.substring(wordStart + 1, dotIndex).toLowerCase();
+    if (word.isEmpty) return false;
+    if (word.length == 1) {
+      // U.S.、a. 这类单字母缩写不单独成句；但 "I." 也可能用于句子（罕见）。
+      return true;
+    }
+    return _abbreviations.contains(word);
+  }
+
+  static bool _isLetter(String char) {
+    final code = char.codeUnitAt(0);
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+  }
+
+  List<String> _splitLongSentence(String sentence, OpusTokenizer tokenizer) {
+    final clauses = <String>[];
+    var start = 0;
+    var i = 0;
+    void flushClause(int end) {
+      final clause = sentence.substring(start, end).trim();
+      if (clause.isNotEmpty) clauses.add(clause);
+      start = end;
+    }
+
+    while (i < sentence.length) {
+      final char = sentence[i];
+      if (char == ',' || char == '，' || char == ':' || char == '：') {
+        flushClause(i + 1);
+        i++;
+        while (i < sentence.length && _isWhitespace(sentence[i])) {
+          i++;
+        }
+        start = i;
+        continue;
+      }
+      i++;
+    }
+    if (start < sentence.length) flushClause(sentence.length);
+
+    final pieces = <String>[];
+    for (final clause in clauses) {
+      if (tokenizer.encode(clause).length <= 48) {
+        pieces.add(clause);
+        continue;
+      }
+      // 从句仍然过长时按空白切分，逐词累加到接近上限。
+      final words = clause.split(RegExp(r'\s+'));
+      var current = <String>[];
+      for (final word in words) {
+        current.add(word);
+        final candidate = current.join(' ');
+        if (tokenizer.encode(candidate).length > 48 && current.length > 1) {
+          current.removeLast();
+          pieces.add(current.join(' '));
+          current = [word];
+        }
+      }
+      if (current.isNotEmpty) pieces.add(current.join(' '));
+    }
+    return pieces;
+  }
+
+  Future<String> _translateSegment(String text, OpusTokenizer tokenizer) async {
+    final source = text.trim();
+    if (source.isEmpty) return '';
     var inputIds = tokenizer.encode(source);
-    // 单句最多 256 个源 token，避免超长文本拖垮移动端。
-    if (inputIds.length > 256) {
-      inputIds = [...inputIds.take(255), tokenizer.eosId];
+    if (inputIds.length > _maxInputTokens) {
+      inputIds = [...inputIds.take(_maxInputTokens - 1), tokenizer.eosId];
     }
     final seqLen = inputIds.length;
     final inputTensor = await OrtValue.fromList(
@@ -126,8 +322,13 @@ class OpusMtOnnxEngine implements TranslationEngine {
     final hidden = hiddenEntry.value;
     final generated = <int>[];
     final decoderIds = <int>[_decoderStartId];
+    final maxOutput = (_maxOutputTokens < seqLen * 3
+            ? _maxOutputTokens
+            : seqLen * 3)
+        .clamp(24, _maxOutputTokens)
+        .toInt();
     try {
-      for (var step = 0; step < _maxOutputTokens; step++) {
+      for (var step = 0; step < maxOutput; step++) {
         final decoderInput = await OrtValue.fromList(
           Int64List.fromList(decoderIds),
           [1, decoderIds.length],
@@ -149,13 +350,19 @@ class OpusMtOnnxEngine implements TranslationEngine {
         }
         try {
           final logitsEntry = outputs.entries.firstWhere(
-            (entry) => entry.key == 'logits',
-            orElse: () => outputs.entries.first,
+            (entry) => entry.key == 'logits_last',
+            orElse: () => outputs.entries.firstWhere(
+              (entry) => entry.key == 'logits',
+              orElse: () => outputs.entries.first,
+            ),
           );
           final logits = logitsEntry.value;
           final flat = await logits.asFlattenedList();
           final vocabSize = tokenizer.vocabSize;
-          final offset = (decoderIds.length - 1) * vocabSize;
+          // 新版解码器只返回最后一步 logits；旧版返回整段序列。
+          final offset = flat.length <= vocabSize
+              ? 0
+              : (decoderIds.length - 1) * vocabSize;
           var bestId = _decoderStartId;
           var bestValue = double.negativeInfinity;
           for (var i = 0; i < vocabSize; i++) {
@@ -185,6 +392,7 @@ class OpusMtOnnxEngine implements TranslationEngine {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
     try {
       await _encoder?.close();
       await _decoder?.close();
@@ -193,5 +401,6 @@ class OpusMtOnnxEngine implements TranslationEngine {
     }
     _encoder = null;
     _decoder = null;
+    _initializing = null;
   }
 }

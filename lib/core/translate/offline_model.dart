@@ -37,19 +37,22 @@ class OfflineModelSpec {
   }
 }
 
-/// OPUS-MT 英译中 int8 量化模型包（encoder 52.9MB + decoder 59.8MB + tokenizer）。
+/// OPUS-MT 英译中 int8 量化模型包（encoder 52.9MB + 裁剪解码器 59.8MB + tokenizer）。
+///
+/// 解码器只输出最后一步 logits，推理时不再把整段序列的 logits 与缓存张量
+/// 搬回 Dart 侧，首次点击即可明显更快完成翻译。
 const OfflineModelSpec opusMtEnZhModel = OfflineModelSpec(
   id: 'opus-mt-en-zh-q8',
   displayName: '英译中离线模型（OPUS-MT int8）',
-  fileName: 'InkFetch-translate-opus-mt-en-zh-q8.zip',
+  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v2.zip',
   downloadUrl:
       'https://github.com/Roambus/inkfetch/releases/download/'
-      'translation-model-v1/InkFetch-translate-opus-mt-en-zh-q8.zip',
-  sha256: '1f4bd904d20ab597c017916c0fe209a8f07d40439e29db5d1bf6847cd4bb48d6',
-  sizeBytes: 80725539,
+      'translation-model-v2/InkFetch-translate-opus-mt-en-zh-q8-v2.zip',
+  sha256: '6fbc05b677c16251560d245b7d664dbed426e1810dbc3711cc93160bd70785ef',
+  sizeBytes: 80691477,
   requiredFiles: [
     'encoder_model_quantized.onnx',
-    'decoder_model_quantized.onnx',
+    'decoder_last_logits_quantized.onnx',
     'tokenizer.json',
   ],
 );
@@ -166,6 +169,16 @@ class OfflineModelManager {
           final file = File('${dir.path}${Platform.pathSeparator}$name');
           if (!await file.exists() || await file.length() == 0) {
             throw TranslationException('模型包缺少文件：$name');
+          }
+        }
+        // 清理旧版模型包留下的、当前版本不再需要的模型文件。
+        await for (final entity in dir.list()) {
+          if (entity is! File) continue;
+          final name = entity.uri.pathSegments.isEmpty
+              ? ''
+              : entity.uri.pathSegments.last;
+          if (name.endsWith('.onnx') && !spec.requiredFiles.contains(name)) {
+            await _deleteIfExists(entity);
           }
         }
         final marker = File('${dir.path}${Platform.pathSeparator}.ready');

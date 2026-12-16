@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -21,6 +23,7 @@ class TranslationController extends ChangeNotifier {
   );
   bool loaded = false;
   Future<void>? _loadFuture;
+  Future<void>? _downloadFuture;
   bool _downloading = false;
 
   TranslationController({
@@ -62,6 +65,10 @@ class TranslationController extends ChangeNotifier {
     try {
       settings = await _settingsStore.load();
       await refreshModelStatus(notify: false);
+      if (settings.provider == TranslationProvider.offline &&
+          modelStatus.isReady) {
+        unawaited(service.warmUpOffline());
+      }
     } finally {
       loaded = true;
       _loadFuture = null;
@@ -73,19 +80,54 @@ class TranslationController extends ChangeNotifier {
     settings = next;
     await _settingsStore.save(next);
     notifyListeners();
+    if (next.provider == TranslationProvider.offline && modelStatus.isReady) {
+      unawaited(service.warmUpOffline());
+    }
+  }
+
+  /// 后台预取离线翻译：仅在已选择离线源且模型就绪时执行，
+  /// 用户真正点击翻译时直接命中缓存或复用同一翻译任务。
+  void prefetchMarkdown({
+    required String markdown,
+    required String discriminator,
+  }) {
+    unawaited(_prefetch(markdown, discriminator));
+  }
+
+  Future<void> _prefetch(String markdown, String discriminator) async {
+    try {
+      await ensureLoaded();
+      if (settings.provider != TranslationProvider.offline) return;
+      if (!await _modelManager.isReady()) return;
+      await service.translateMarkdown(
+        markdown: markdown,
+        settings: settings,
+        discriminator: discriminator,
+      );
+    } catch (_) {
+      // 预取失败保持静默，用户点击时会得到明确错误提示。
+    }
   }
 
   Future<String> translateMarkdown({
     required String markdown,
     required String discriminator,
     void Function(String message)? onProgress,
+    void Function(String translated)? onPartial,
   }) async {
     await ensureLoaded();
+    if (settings.provider == TranslationProvider.offline &&
+        !await _modelManager.isReady()) {
+      // 模型按需下载：首次点击离线翻译时自动下载，完成后立即继续翻译。
+      onProgress?.call('首次使用离线翻译，正在准备模型…');
+      await _downloadModelOnce(onProgress: onProgress);
+    }
     return service.translateMarkdown(
       markdown: markdown,
       settings: settings,
       discriminator: discriminator,
       onProgress: onProgress,
+      onPartial: onPartial,
     );
   }
 
@@ -110,8 +152,23 @@ class TranslationController extends ChangeNotifier {
   }
 
   Future<void> downloadModel() async {
-    if (_downloading) return;
     await ensureLoaded();
+    await _downloadModelOnce();
+  }
+
+  Future<void> _downloadModelOnce({
+    void Function(String message)? onProgress,
+  }) {
+    final existing = _downloadFuture;
+    if (existing != null) return existing;
+    final future = _runDownload(onProgress);
+    _downloadFuture = future;
+    return future.whenComplete(() {
+      if (identical(_downloadFuture, future)) _downloadFuture = null;
+    });
+  }
+
+  Future<void> _runDownload(void Function(String message)? onProgress) async {
     _downloading = true;
     modelStatus = const OfflineModelStatus(
       OfflineModelState.downloading,
@@ -119,18 +176,29 @@ class TranslationController extends ChangeNotifier {
       message: '准备下载模型',
     );
     notifyListeners();
+    void report(OfflineModelStatus status) {
+      modelStatus = status;
+      notifyListeners();
+      final progress = status.progress;
+      if (status.state == OfflineModelState.downloading &&
+          progress != null &&
+          progress > 0) {
+        onProgress?.call('正在下载离线模型 ${(progress * 100).round()}%');
+      } else if (status.message != null) {
+        onProgress?.call(status.message!);
+      }
+    }
+
     try {
-      await _modelManager.download(
-        onStatus: (status) {
-          modelStatus = status;
-          notifyListeners();
-        },
-      );
+      await _modelManager.download(onStatus: report);
       modelStatus = const OfflineModelStatus(
         OfflineModelState.ready,
         progress: 1,
         message: '离线模型已就绪',
       );
+      notifyListeners();
+      onProgress?.call('离线模型已就绪，正在翻译…');
+      unawaited(service.warmUpOffline());
     } on TranslationException catch (error) {
       modelStatus = OfflineModelStatus(
         OfflineModelState.failed,
@@ -152,6 +220,7 @@ class TranslationController extends ChangeNotifier {
   }
 
   Future<void> deleteModel() async {
+    service.resetOfflineEngine();
     await _modelManager.delete();
     modelStatus = const OfflineModelStatus(OfflineModelState.missing);
     notifyListeners();

@@ -13,9 +13,10 @@ typedef TranslateBatch = Future<List<String>> Function(List<String> texts);
 
 Future<String> translateMarkdownDocument(
   String markdown,
-  TranslateBatch translateBatch,
-) =>
-    _MarkdownTranslator(translateBatch).run(markdown);
+  TranslateBatch translateBatch, {
+  void Function(String markdown)? onPartial,
+}) =>
+    _MarkdownTranslator(translateBatch).run(markdown, onPartial: onPartial);
 
 class _Part {
   final String text;
@@ -104,7 +105,10 @@ class _MarkdownTranslator {
 
   _MarkdownTranslator(this._translate);
 
-  Future<String> run(String markdown) async {
+  Future<String> run(
+    String markdown, {
+    void Function(String markdown)? onPartial,
+  }) async {
     final rawLines = markdown.split('\n');
     _lines
       ..clear()
@@ -156,48 +160,67 @@ class _MarkdownTranslator {
 
     final templates = <String>[];
     final seen = <String>{};
+    final unitsByTemplate = <String, List<_Unit>>{};
     for (final unit in units) {
       final template = unit.template;
       if (seen.add(template)) templates.add(template);
-    }
-    final translated = await _translate(templates);
-    if (translated.length != templates.length) {
-      throw StateError('翻译结果数量与请求不一致');
-    }
-    final byTemplate = <String, String>{
-      for (var i = 0; i < templates.length; i++) templates[i]: translated[i],
-    };
-
-    final failed = <_Unit>[];
-    for (final unit in units) {
-      final restored = unit.restore(byTemplate[unit.template] ?? '');
-      if (restored != null) {
-        _lines[unit.lineIndex] = restored;
-      } else {
-        failed.add(unit);
-      }
+      unitsByTemplate.putIfAbsent(template, () => []).add(unit);
     }
 
-    if (failed.isNotEmpty) {
-      final texts = <String>[];
-      for (final unit in failed) {
-        texts.addAll(unit.textParts);
+    // 分批翻译模板：首批尽量小，让页面顶部内容最快出现在译文里；
+    // 后续按较大批次处理，减少引擎调用次数。
+    var cursor = 0;
+    var batchIndex = 0;
+    while (cursor < templates.length) {
+      final batchSize = batchIndex == 0 ? 3 : 6;
+      final end = (cursor + batchSize).clamp(0, templates.length).toInt();
+      final batch = templates.sublist(cursor, end);
+      cursor = end;
+      batchIndex++;
+
+      final translated = await _translate(batch);
+      if (translated.length != batch.length) {
+        throw StateError('翻译结果数量与请求不一致');
       }
-      final fallback = await _translate(texts);
-      if (fallback.length != texts.length) {
-        throw StateError('逐段翻译结果数量与请求不一致');
-      }
-      var cursor = 0;
-      for (final unit in failed) {
-        final buffer = StringBuffer();
-        for (final part in unit.parts) {
-          if (part.literal) {
-            buffer.write(part.text);
+
+      final failed = <_Unit>[];
+      for (var i = 0; i < batch.length; i++) {
+        final affected = unitsByTemplate[batch[i]]!;
+        for (final unit in affected) {
+          final restored = unit.restore(translated[i]);
+          if (restored != null) {
+            _lines[unit.lineIndex] = restored;
           } else {
-            buffer.write(fallback[cursor++]);
+            failed.add(unit);
           }
         }
-        _lines[unit.lineIndex] = buffer.toString();
+      }
+
+      if (failed.isNotEmpty) {
+        final texts = <String>[];
+        for (final unit in failed) {
+          texts.addAll(unit.textParts);
+        }
+        final fallback = await _translate(texts);
+        if (fallback.length != texts.length) {
+          throw StateError('逐段翻译结果数量与请求不一致');
+        }
+        var fallbackCursor = 0;
+        for (final unit in failed) {
+          final buffer = StringBuffer();
+          for (final part in unit.parts) {
+            if (part.literal) {
+              buffer.write(part.text);
+            } else {
+              buffer.write(fallback[fallbackCursor++]);
+            }
+          }
+          _lines[unit.lineIndex] = buffer.toString();
+        }
+      }
+
+      if (onPartial != null && cursor < templates.length) {
+        onPartial(_lines.join('\n'));
       }
     }
 

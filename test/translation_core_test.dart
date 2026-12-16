@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -15,6 +16,7 @@ import 'package:inkfetch/core/translate/translation_cache.dart';
 import 'package:inkfetch/core/translate/translation_engine.dart';
 import 'package:inkfetch/core/translate/translation_service.dart';
 import 'package:inkfetch/core/translate/translation_settings.dart';
+import 'package:inkfetch/state/translation_controller.dart';
 
 class _MemoryStore implements KeyValueStore {
   final Map<String, String> values = {};
@@ -64,6 +66,38 @@ class _FakeEngine implements TranslationEngine {
     sourceLangs.add(sourceLang);
     return [
       for (final text in texts) '$prefix${_fakeTranslatePreservingTokens(text)}',
+    ];
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _GatedEngine implements TranslationEngine {
+  final Future<void> gate;
+  final Completer<void> started;
+  final List<List<String>> calls = [];
+  bool _gated = true;
+
+  _GatedEngine(this.gate, this.started);
+
+  @override
+  String get displayName => 'gated';
+
+  @override
+  Future<List<String>> translate(
+    List<String> texts, {
+    String sourceLang = 'auto',
+    String targetLang = 'zh',
+  }) async {
+    calls.add(List<String>.from(texts));
+    if (_gated) {
+      _gated = false;
+      started.complete();
+      await gate;
+    }
+    return [
+      for (final text in texts) _fakeTranslatePreservingTokens(text),
     ];
   }
 
@@ -509,6 +543,98 @@ value = 1  # Set value
         TranslationSettings(provider: TranslationProvider.offline),
       );
       expect(result, startsWith('测试：'));
+    });
+
+    test('首次点击离线翻译自动下载模型，完成后继续翻译', () async {
+      final store = _MemoryStore();
+      final manager = OfflineModelManager(
+        spec: spec,
+        client: http.Client(),
+        supportDirectory: () async => temp,
+      );
+      final engine = _FakeEngine()..prefix = '离线：';
+      var factoryCalls = 0;
+      final service = TranslationService(
+        store: store,
+        modelManager: manager,
+        offlineEngineFactory: (_) {
+          factoryCalls++;
+          return engine;
+        },
+      );
+      final controller =
+          TranslationController(
+                store: store,
+                modelManager: manager,
+                service: service,
+              )
+              ..loaded = true
+              ..settings = TranslationSettings(
+                provider: TranslationProvider.offline,
+              );
+      addTearDown(controller.dispose);
+      expect(await manager.isReady(), isFalse);
+      final messages = <String>[];
+      final result = await controller.translateMarkdown(
+        markdown: 'Hello world from InkFetch.',
+        discriminator: 'readme:o/auto-download',
+        onProgress: messages.add,
+      );
+      expect(result, startsWith('离线：'));
+      expect(await manager.isReady(), isTrue);
+      expect(factoryCalls, 1);
+      expect(
+        messages.any((message) => message.contains('下载') || message.contains('模型')),
+        isTrue,
+      );
+    });
+
+    test('分批翻译先回调已译部分，预取与点击共享同一任务', () async {
+      final manager = OfflineModelManager(
+        spec: spec,
+        client: http.Client(),
+        supportDirectory: () async => temp,
+      );
+      await manager.download();
+      final gate = Completer<void>();
+      final started = Completer<void>();
+      final engine = _GatedEngine(gate.future, started);
+      final service = TranslationService(
+        store: _MemoryStore(),
+        modelManager: manager,
+        offlineEngineFactory: (_) => engine,
+      );
+      addTearDown(service.dispose);
+      final settings = TranslationSettings(
+        provider: TranslationProvider.offline,
+      );
+      const doc =
+          '# Title One\n\nFirst paragraph here.\n\nSecond paragraph here.\n\n'
+          'Third paragraph here.\n\nFourth paragraph here.\n\nFifth paragraph here.\n';
+      // 模拟后台预取先启动，用户随后点击同一份说明。
+      final prefetch = service.translateMarkdown(
+        markdown: doc,
+        settings: settings,
+        discriminator: 'readme:o/partial',
+      );
+      await started.future;
+      final partials = <String>[];
+      final click = service.translateMarkdown(
+        markdown: doc,
+        settings: settings,
+        discriminator: 'readme:o/partial',
+        onPartial: partials.add,
+      );
+      gate.complete();
+      final results = await Future.wait([prefetch, click]);
+      expect(results[0], results[1]);
+      expect(partials, isNotEmpty);
+      // 首批译文已回调，尚未翻译的段落暂时保留原文。
+      expect(partials.first, contains('Fourth paragraph here.'));
+      expect(results.first, isNot(contains('Fourth paragraph here.')));
+      expect(results.first, isNot(contains('Title One')));
+      // 两路请求共享一次翻译任务：6 个模板按 3 + 3 分批，只调用两批。
+      expect(engine.calls.length, 2);
     });
   });
 }
