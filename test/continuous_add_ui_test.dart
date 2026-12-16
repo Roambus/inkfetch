@@ -105,12 +105,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    // 先输入一个与资产相关的筛选词，确认连续添加不会清除用户上下文。
-    final search = find.byKey(const ValueKey('release-asset-name-filter'));
-    expect(search, findsOneWidget);
-    await tester.enterText(search, 'windows');
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    // 记录当前滚动位置，确认连续添加不会重置或大幅移动页面。
     final scrollBefore = tester
         .widget<CustomScrollView>(find.byType(CustomScrollView))
         .controller!
@@ -164,7 +159,7 @@ void main() {
       hasLength(2),
     );
     expect(controller.urlInput, isEmpty, reason: '资产添加不应覆盖首页搜索输入');
-    expect(find.text('windows'), findsOneWidget);
+    expect(find.text('版本与文件'), findsOneWidget);
     final scrollAfter = tester
         .widget<CustomScrollView>(find.byType(CustomScrollView))
         .controller!

@@ -76,6 +76,7 @@ target_link_options(${BINARY_NAME} PRIVATE
   "/DELAYLOAD:flutter_windows.dll"
   "/DELAYLOAD:url_launcher_windows_plugin.dll"
   "/DELAYLOAD:connectivity_plus_plugin.dll"
+  "/DELAYLOAD:flutter_onnxruntime_plugin.dll"
   "/DELAYLOAD:dwmapi.dll"
   "delayimp.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

@@ -22,6 +22,10 @@
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0"
 #endif
+; Windows 版本资源需要纯数字版本号；预发布版展示用 MyAppVersion，资源用这个。
+#ifndef MyAppNumericVersion
+  #define MyAppNumericVersion "0.0.0"
+#endif
 
 ; 某些由低完整性进程创建的工作区（例如浏览器/沙箱工具的目录）会带
 ; Mandatory Label\Low。新产生的 Setup EXE 会继承该标签，从那里启动时
@@ -47,11 +51,11 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppUrl}
 AppSupportURL={#MyAppUrl}
 AppUpdatesURL={#MyAppUrl}
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppNumericVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppNumericVersion}
 
 ; 装到当前用户目录：全程不需要管理员权限，因此**不会**弹 UAC 的
 ; 「你要允许此应用对你的设备进行更改吗（发布者：未知）」那一屏。

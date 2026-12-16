@@ -42,9 +42,11 @@ if (!(Test-Path (Join-Path $releaseDir "InkFetch.exe"))) {
     throw "Build output not found: $releaseDir\InkFetch.exe"
 }
 
-$version = (Select-String -Path (Join-Path $root "pubspec.yaml") -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' |
+$versionRaw = (Select-String -Path (Join-Path $root "pubspec.yaml") -Pattern '^version:\s*(\S+)' |
     Select-Object -First 1).Matches.Groups[1].Value
-if (-not $version) { throw "Cannot read version from pubspec.yaml" }
+if (-not $versionRaw) { throw "Cannot read version from pubspec.yaml" }
+# 去掉 +build 号；保留 -beta.1 之类的预发布后缀，产物名与版本号保持一致。
+$version = ($versionRaw -split '\+')[0]
 
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null

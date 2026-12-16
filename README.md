@@ -16,6 +16,7 @@
 - **闲置源抢占**：慢源攥着分片不放时，空闲连接会把那段重新拉一遍，谁先完成算谁的；输的一方丢弃缓冲，不影响最终文件
 - **IP 池入源**：同一域名的不同 IP 当作独立源，靠连接工厂拨号到指定 IP 而 Host/SNI 不变；池子为空时静默退回系统解析
 - **动态配权**：按实测速度重新分配连接，被限流的源不会永久作废
+- **动态镜像发现**：探测下载链接时自动读取重定向、`Link` 与常见镜像 / CDN 响应头以及 SourceForge 镜像页，发现源与内置源去重后参与加速
 - **断点续传**：状态记在目标文件旁的 `.octopart`（命令行与桌面端一致；桌面端另有一份应用数据目录副本），取消或退出后可继续；预分配完立刻落一次记录，强杀重启也能接着下，不会另存成 `xxx (1)`
 - **SHA-256 校验**：完成后计算哈希；Release 资产与 GitHub 官方 digest 比对，Hugging Face 走仓库文件树下载时用 `lfs.oid` 核对（直接给文件直链时拿不到远端摘要，只记录本地 SHA-256）
 - **统一搜索式发现**：项目名按 star 搜索；用户/组织页列出公开仓库与简介；仓库页集中显示中文优先 README、源码 ZIP、最新稳定版和预览版资产
@@ -28,6 +29,8 @@
 - **实时可视化**：分片热力图、实时速度 / 剩余时间、每个源的线程与流量统计
 - **无需全部存储权限**：Android 首次启动选择并授权一个文件夹，之后下载到该目录，也可在设置中更改；持久化授权便于外部应用打开文件
 - **Markdown 阅读**：README 按标题、列表、代码、表格、引用和图片排版，相对链接可直接打开
+- **版本选择器与版本说明**：仓库页用版本选择器切换 Release（默认最新含预发布，支持加载更多），项目说明与版本说明默认折叠并可展开收起
+- **离线 / 在线翻译**：说明卡片支持英译中离线 OPUS-MT 模型（按需下载）及 DeepL、Google、Azure、百度、腾讯、阿里、有道、OpenAI 兼容、LibreTranslate 等在线 API；翻译时保护代码块与专有名词，仅翻译代码块注释
 - **即时下载反馈**：点击下载立即进入准备任务，显示解析、探测和连接阶段，可取消或重试
 - **应用内更新**：只与本仓库 GitHub 最新 Release 比较，更新包在应用内加速下载，完成后调起安装
 
@@ -83,12 +86,12 @@ $p.ExitCode
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-3.3.2-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-3.3.2-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-3.3.2-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-3.3.2-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-3.3.2-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
-| `InkFetch-3.3.2-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
+| `InkFetch-3.4.0-beta.1-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.4.0-beta.1-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.4.0-beta.1-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.4.0-beta.1-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.4.0-beta.1-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.4.0-beta.1-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 

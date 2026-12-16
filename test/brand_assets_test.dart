@@ -62,7 +62,7 @@ void main() {
     test('pubspec 版本与产品主页一致', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
       final m = RegExp(
-        r'^version:\s*([\d.]+)\+(\d+)',
+        r'^version:\s*([^\s+]+)\+(\d+)',
         multiLine: true,
       ).firstMatch(pubspec);
       expect(m, isNotNull, reason: 'pubspec 里应当有 version');
@@ -85,7 +85,7 @@ void main() {
       final text = versionJson.readAsStringSync();
       final pubspec = File('pubspec.yaml').readAsStringSync();
       final version = RegExp(
-        r'^version:\s*([\d.]+)',
+        r'^version:\s*([^\s+]+)',
         multiLine: true,
       ).firstMatch(pubspec)!.group(1)!;
       expect(text.contains('"version": "$version"'), isTrue);

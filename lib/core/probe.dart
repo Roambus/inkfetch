@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'github_api.dart';
 import 'mirrors.dart';
 import 'models.dart';
+import 'source_discovery.dart';
 import 'scheduler.dart';
 
 /// 一次探测会话的取消信号。
@@ -715,8 +716,9 @@ Future<ProbeReport> probeSources(
 }) async {
   final started = Stopwatch()..start();
   cancelToken?.throwIfCancelled();
-  final candidates =
-      candidatesOverrideForTest ?? buildCandidates(parsed, disabledMirrors);
+  final candidates = [
+    ...(candidatesOverrideForTest ?? buildCandidates(parsed, disabledMirrors)),
+  ];
   if (candidates.isEmpty) {
     throw StateError('该链接没有可用的下载源');
   }
@@ -724,7 +726,7 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.3.2'
+    ..userAgent = 'InkFetch/3.4.0-beta.1'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);
@@ -761,6 +763,24 @@ Future<ProbeReport> probeSources(
   final sources = <SourceProbe>[];
   try {
     final digestFuture = _releaseDigest(parsed, cancelToken: cancelToken);
+
+    // 下载源动态发现：与第一批探测并行执行，最多等一小段宽限时间；
+    // 发现失败、超时或返回空都不会拖慢或阻断原下载流程。
+    Future<List<DiscoveredSource>>? discoveryFuture;
+    final discoveryHost = Uri.tryParse(parsed.normalized)?.host ?? '';
+    final canDiscover =
+        candidatesOverrideForTest == null &&
+        discoveryHost.isNotEmpty &&
+        !isLocalOrPrivateHost(discoveryHost);
+    if (canDiscover) {
+      discoveryFuture = discoverDownloadSources(
+        parsed: parsed,
+        existing: candidates,
+        timeout: const Duration(milliseconds: 1500),
+        isCancelled: () => cancelToken?.isCancelled ?? false,
+      );
+      unawaited(discoveryFuture.then((_) {}, onError: (_) {}));
+    }
 
     final curated = candidates
         .where((c) => !c.experimental && c.priority <= 40)
@@ -819,7 +839,7 @@ Future<ProbeReport> probeSources(
         ..connectionTimeout = firstPhaseOptions.timeout
         ..autoUncompress = false
         ..idleTimeout = const Duration(seconds: 15)
-        ..userAgent = 'InkFetch/3.3.2'
+        ..userAgent = 'InkFetch/3.4.0-beta.1'
         ..findProxy = HttpClient.findProxyFromEnvironment;
       void closeBatch() => batchClient.close(force: true);
       cancelToken?.addListener(closeBatch);
@@ -892,6 +912,69 @@ Future<ProbeReport> probeSources(
           kind: parsed.kind,
         );
         if (retryFailure != null) throw ProbeFailure(retryFailure);
+      }
+    }
+
+    if (discoveryFuture != null) {
+      final discovered = await discoveryFuture.timeout(
+        const Duration(milliseconds: 700),
+        onTimeout: () => const <DiscoveredSource>[],
+      );
+      cancelToken?.throwIfCancelled();
+      if (discovered.isNotEmpty) {
+        final existingIds = candidates.map((c) => c.id).toSet();
+        final found = <SourceCandidate>[];
+        for (var i = 0; i < discovered.length; i++) {
+          final source = discovered[i];
+          var id = 'discovered-$i';
+          var suffix = i;
+          while (!existingIds.add(id)) {
+            suffix++;
+            id = 'discovered-$suffix';
+          }
+          found.add(
+            SourceCandidate(
+              id: id,
+              name: source.name,
+              url: source.url,
+              lane: source.lane,
+              maxConns: 6,
+              priority: 45,
+              experimental: false,
+            ),
+          );
+        }
+        if (found.isNotEmpty) {
+          candidates.addAll(found);
+          candidateById.addEntries(found.map((c) => MapEntry(c.id, c)));
+          probedIds.addAll(found.map((c) => c.id));
+          onProgress?.call('正在测试服务器发现的镜像与 CDN（共 ${found.length} 个）…');
+          final discoveredClient = HttpClient()
+            ..connectionTimeout = firstPhaseOptions.timeout
+            ..autoUncompress = false
+            ..idleTimeout = const Duration(seconds: 15)
+            ..userAgent = 'InkFetch/3.4.0-beta.1'
+            ..findProxy = HttpClient.findProxyFromEnvironment;
+          void closeDiscovered() => discoveredClient.close(force: true);
+          cancelToken?.addListener(closeDiscovered);
+          try {
+            sources.addAll(
+              await _probeBatch(
+                found,
+                parsed,
+                discoveredClient,
+                _withTimeout(options, _firstProbeTimeout),
+                onTick: (done, total) =>
+                    onProgress?.call('正在测试服务器发现的源 $done/$total…'),
+                cancelToken: cancelToken,
+                budget: const Duration(seconds: 3),
+              ),
+            );
+          } finally {
+            cancelToken?.removeListener(closeDiscovered);
+            discoveredClient.close(force: true);
+          }
+        }
       }
     }
     final healthySoFar = rangeImpossible
@@ -1124,7 +1207,7 @@ Future<List<SourceProbe>> probeCandidateBatch(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.3.2'
+    ..userAgent = 'InkFetch/3.4.0-beta.1'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);

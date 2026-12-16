@@ -116,6 +116,9 @@ class GitHubRelease {
 
   final List<GitHubReleaseAsset> assets;
 
+  /// Release 说明正文（Markdown），没有说明时为空字符串。
+  final String body;
+
   const GitHubRelease({
     required this.tag,
     required this.name,
@@ -123,6 +126,7 @@ class GitHubRelease {
     required this.assets,
     this.draft = false,
     this.publishedAt,
+    this.body = '',
   });
 
   String get displayName => name.trim().isEmpty ? tag : name;
@@ -133,6 +137,7 @@ class GitHubRelease {
     prerelease: json['prerelease'] as bool? ?? false,
     draft: json['draft'] as bool? ?? false,
     publishedAt: DateTime.tryParse(json['published_at'] as String? ?? ''),
+    body: json['body'] as String? ?? '',
     assets: [
       for (final asset in (json['assets'] as List<dynamic>? ?? []))
         if (asset is Map<String, dynamic>) GitHubReleaseAsset.fromJson(asset),

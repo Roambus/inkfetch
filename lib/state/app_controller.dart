@@ -27,6 +27,7 @@ import '../core/storage.dart';
 import '../core/task_journal.dart';
 import '../core/update_check.dart';
 import '../core/url_parser.dart';
+import 'translation_controller.dart';
 
 /// 用户主动取消更新下载时由下载结果转成的内部信号，
 /// 用于让自动重试逻辑识别「不该再试」的失败。
@@ -191,13 +192,18 @@ class AppController extends ChangeNotifier {
     TaskJournalStore? journal,
     NetworkStatusService? networkStatus,
     NetworkPolicy? networkPolicy,
+    TranslationController? translation,
   }) : _store = store ?? AppStore(),
        // Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
        // 测试可以注入文件实现，免得在测试里碰平台通道。
        _resume = resume ?? defaultResumeStore(),
        _journalOverride = journal,
        _networkStatusOverride = networkStatus,
-       _networkPolicy = networkPolicy ?? const NetworkPolicy();
+       _networkPolicy = networkPolicy ?? const NetworkPolicy(),
+       translation = translation ?? TranslationController();
+
+  /// 翻译设置、离线模型状态与说明卡片翻译入口。
+  final TranslationController translation;
 
   /// Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
   final ResumeStore _resume;
@@ -577,7 +583,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.3.2';
+  String currentAppVersion = '3.4.0-beta.1';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -669,6 +675,7 @@ class AppController extends ChangeNotifier {
     _initializing = true;
     _listenNativeEvents();
     _syncDesktopProtection();
+    unawaited(translation.ensureLoaded());
     unawaited(NativeBridge.loadAndroidAbi());
     var legacyQueue = <String>[];
     try {
@@ -4466,6 +4473,7 @@ class AppController extends ChangeNotifier {
     unawaited(_networkSub?.cancel() ?? Future<void>.value());
     if (_networkStatusOverride == null) unawaited(_networkStatus?.dispose());
     unawaited(_nativeSub?.cancel() ?? Future<void>.value());
+    translation.dispose();
     super.dispose();
   }
 }

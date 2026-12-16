@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/relay.dart';
 import '../state/app_controller.dart';
 import 'theme.dart';
+import 'translation_settings_card.dart';
 import 'widgets.dart';
 
 /// 设置页：整页都是点缀，所以按「多久会动一次」排序——
@@ -71,6 +72,8 @@ class SettingsPage extends StatelessWidget {
                   _buildDiscovery(context),
                   const SizedBox(height: 12),
                   _buildRelay(context),
+                  const SizedBox(height: 12),
+                  TranslationSettingsCard(controller: c.translation),
                   const SizedBox(height: 12),
                   _buildAppearance(context),
                   const SizedBox(height: 12),

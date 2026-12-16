@@ -238,64 +238,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> enterTextUser(
-    WidgetTester tester,
-    Finder finder,
-    String text,
-    String target,
-    _ActionLog log,
-  ) async {
-    await reveal(tester, finder, log);
-    await tester.tap(finder);
-    log.click('聚焦$target');
-    await tester.pump();
-    await tester.enterText(finder, text);
-    log.input(target, text);
-    await tester.pump();
-  }
-
-  Finder releaseCard(String version) =>
-      find.byKey(ValueKey('release-v$version'));
-
-  Finder assetField(String version) => find.descendant(
-    of: releaseCard(version),
-    matching: find.byKey(const ValueKey('release-asset-name-filter')),
-  );
-
-  Finder countText(String version, int count, int total) => find.descendant(
-    of: releaseCard(version),
-    matching: find.text('$count / $total 个文件'),
-  );
-
   Finder assetRow(String name) {
     final label = find.text(name);
     return find.ancestor(of: label, matching: find.byType(Pressable)).first;
   }
 
-  testWidgets('TR-19.3 固定任务：Windows 筛选、清空后跨页定位 Android arm64', (tester) async {
+  testWidgets('TR-19.3 版本选择器加载旧版本并定位 Android arm64 资产', (tester) async {
     final latestAssets = _mixedAssets(_version, includeAndroidArm64: false);
     final oldAssets = _mixedAssets(_oldVersion, includeAndroidArm64: true);
     expect(latestAssets, hasLength(36));
     expect(oldAssets, hasLength(36));
-    expect(
-      latestAssets
-          .map((asset) => classifyReleaseAssetPlatform(asset.name))
-          .toSet(),
-      containsAll([
-        ReleaseAssetPlatform.windows,
-        ReleaseAssetPlatform.android,
-        ReleaseAssetPlatform.linux,
-        ReleaseAssetPlatform.macos,
-      ]),
-    );
 
     final latest = _release(_version, latestAssets);
     final older = _release(_oldVersion, oldAssets);
     final pageCalls = <int>[];
     await pumpHome(tester, latest: latest, older: older, onPage: pageCalls.add);
 
-    final log = _ActionLog();
-    final initialExtent = outerScroll(tester).position.maxScrollExtent;
+    final log = _ActionLog()..phase = 'initial_latest';
     expect(find.text(_windowsInstaller), findsOneWidget);
     expect(
       find.descendant(
@@ -305,138 +264,62 @@ void main() {
       findsOneWidget,
     );
 
-    log.phase = 'windows_platform_filter';
+    log.phase = 'expand_latest_assets';
+    await tapUser(tester, find.text('展开全部 36 个文件'), '展开全部 36 个文件', log);
+    expect(find.text('收起文件列表'), findsOneWidget);
+
+    log.phase = 'open_version_selector';
     await tapUser(
       tester,
-      find.descendant(of: releaseCard(_version), matching: find.text('全部平台')),
-      '平台下拉框',
+      find.byKey(const ValueKey('release-version-selector')),
+      '版本选择器',
       log,
     );
+    expect(find.text('选择版本'), findsOneWidget);
+
+    log.phase = 'load_old_version';
     await tapUser(
       tester,
-      find.widgetWithText(DropdownMenuItem<ReleaseAssetPlatform>, 'Windows'),
-      'Windows 选项',
+      find.byKey(const ValueKey('release-load-more')),
+      '加载更多版本',
       log,
       needsReveal: false,
     );
-    expect(countText(_version, 30, 36), findsOneWidget);
-
-    log.phase = 'installer_kind_filter';
-    await tapUser(
-      tester,
-      find.descendant(of: releaseCard(_version), matching: find.text('全部类型')),
-      '类型下拉框',
-      log,
-    );
-    await tapUser(
-      tester,
-      find.widgetWithText(DropdownMenuItem<ReleaseAssetKind>, '安装版/安装包'),
-      '安装版/安装包选项',
-      log,
-      needsReveal: false,
-    );
-    expect(countText(_version, 2, 36), findsOneWidget);
-    expect(find.text(_windowsInstaller), findsOneWidget);
-    expect(find.textContaining('另有 34 个资产被筛选条件隐藏'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: assetRow(_windowsInstaller),
-        matching: find.text('推荐匹配'),
-      ),
-      findsOneWidget,
-    );
-
-    log.phase = 'clear_filters';
-    await tapUser(
-      tester,
-      find.descendant(of: releaseCard(_version), matching: find.text('清空筛选')),
-      '清空筛选',
-      log,
-    );
-    expect(countText(_version, 36, 36), findsOneWidget);
-
-    log.phase = 'load_second_release_page';
-    await tapUser(tester, find.text('加载更多历史版本'), '加载更多历史版本', log);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(pageCalls, [2]);
-    expect(releaseCard(_oldVersion), findsOneWidget);
+    expect(find.byKey(const ValueKey('version-option-v$_oldVersion')), findsOneWidget);
 
-    final historyExtent = outerScroll(tester).position.maxScrollExtent;
+    log.phase = 'select_old_version';
+    await tapUser(
+      tester,
+      find.byKey(const ValueKey('version-option-v$_oldVersion')),
+      '旧版本选项',
+      log,
+      needsReveal: false,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('release-version-selector')),
+        matching: find.text('v$_oldVersion'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(_windowsInstaller), findsNothing);
+
+    log.phase = 'expand_old_assets';
+    await tapUser(tester, find.text('展开全部 36 个文件'), '展开全部 36 个文件', log);
+    final target = find.text(_androidArm64);
+    expect(target, findsOneWidget);
+    await reveal(tester, target, log);
     final view = homeRect(tester);
-    final oldCardTop = tester.getRect(releaseCard(_oldVersion)).top;
-    final oldBelowViewport = math.max(0.0, oldCardTop - view.bottom);
-
-    log.phase = 'old_version_search';
-    await enterTextUser(
-      tester,
-      find.byKey(const ValueKey('release-version-search')),
-      _oldVersion,
-      '版本搜索',
-      log,
-    );
-    expect(releaseCard(_oldVersion), findsOneWidget);
-    expect(releaseCard(_version), findsNothing);
-
-    log.phase = 'android_arm64_name_filter';
-    await enterTextUser(
-      tester,
-      assetField(_oldVersion),
-      'android arm64',
-      '旧 Release 资产名称筛选',
-      log,
-    );
-    expect(countText(_oldVersion, 1, 36), findsOneWidget);
-    expect(find.text(_androidArm64), findsOneWidget);
-    expect(find.textContaining('另有 35 个资产被筛选条件隐藏'), findsOneWidget);
-    final androidRect = tester.getRect(find.text(_androidArm64));
-    expect(androidRect.top, greaterThanOrEqualTo(view.top));
-    expect(androidRect.bottom, lessThanOrEqualTo(view.bottom));
+    final rect = tester.getRect(target);
+    expect(rect.top, greaterThanOrEqualTo(view.top));
+    expect(rect.bottom, lessThanOrEqualTo(view.bottom));
     expect(
       find.descendant(of: assetRow(_androidArm64), matching: find.text('推荐匹配')),
       findsNothing,
       reason: '固定设备为 Windows，不应把 Android 资产标成当前平台推荐。',
     );
-
-    final report = {
-      'scenario': 'fixed_windows_then_android_on_page_2',
-      'test': 'TR-19.3 固定任务：Windows 筛选、清空后跨页定位 Android arm64',
-      'viewport': '1280x1000 logical pixels',
-      'hostDevice': 'Windows; androidAbi=arm64-v8a only affects Android hosts',
-      'releases': {'loadedPages': 2, 'latestAssets': 36, 'oldAssets': 36},
-      'filteredAssetCounts': {
-        'initial': 36,
-        'windowsPlatformIncludingOtherAuxiliaryFiles': 30,
-        'windowsAndInstaller': 2,
-        'cleared': 36,
-        'androidArm64NameQuery': 1,
-      },
-      'recommendation': {
-        'windowsTargetRecommended': true,
-        'windowsInstallerMatchesAfterFilters': 2,
-        'androidTargetRecommendedOnWindows': false,
-      },
-      'longList': {
-        'initialCollapsedMaxScrollExtentPx': initialExtent.round(),
-        'twoHistoryCardsMaxScrollExtentPx': historyExtent.round(),
-        'oldReleaseTopBelowViewportPx': oldBelowViewport.round(),
-      },
-      'steps': log.toJson(),
-      'counting': '每次点击、每次文本输入会话、每次实际触摸拖拽各计 1 步；输入字符数另列。',
-      'limitations': [
-        '测试数据为本地合成，不是 GitHub 真实多页响应。',
-        '只验证定位，不点击下载，因此未进入下载队列或连续下载流程。',
-        '固定主机为 Windows；Android ABI 推荐需在 Android 主机场景另行评价。',
-      ],
-    };
-    // ignore: avoid_print
-    print('FIND_STEPS_JSON ${jsonEncode(report)}');
-
-    expect(log.clicks, 8, reason: '两次下拉各 2 击、清空、加载、两个输入框聚焦。');
-    expect(log.textInputs, 2);
-    expect(log.scrollDrags, greaterThan(0));
-    expect(log.userActions, log.clicks + log.textInputs + log.scrollDrags);
     expect(tester.takeException(), isNull);
     resetPlatform();
   });

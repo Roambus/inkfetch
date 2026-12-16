@@ -46,12 +46,14 @@ GitHubRelease _release(
   String tag, {
   bool prerelease = false,
   List<GitHubReleaseAsset>? assets,
+  String body = '',
 }) => GitHubRelease(
   tag: tag,
   name: tag,
   prerelease: prerelease,
   assets: assets ?? [_asset('$tag-windows-x64.exe')],
   publishedAt: DateTime.utc(2026, 12, 1),
+  body: body,
 );
 
 Future<void> tapVisible(WidgetTester tester, Finder finder) async {
@@ -290,21 +292,27 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
       return controller;
     }
 
-    testWidgets('版本搜索、预发布筛选与资产清空在真实首页生效', (tester) async {
+    testWidgets('版本选择器默认最新版本（含预发布），版本说明与资产同步切换', (tester) async {
       final stable = _release(
         'v3.3.1',
-        assets: [
-          for (var i = 0; i < 8; i++)
-            _asset('windows-x64-$i.zip', downloads: i),
-          _asset('android-arm64-v8a.apk'),
-          _asset('SHA256SUMS.txt'),
-        ],
+        body: '# Stable Notes\n\nStable release body.',
+        assets: [_asset('stable-windows-x64.zip')],
       );
-      final beta = _release('v3.4.0-beta.1', prerelease: true);
-      final old = _release('v3.2.0');
+      final beta = _release(
+        'v3.4.0-beta.1',
+        prerelease: true,
+        body: '# Beta Notes\n\nBeta release body.',
+        assets: [_asset('beta-windows-x64.zip')],
+      );
+      final old = _release(
+        'v3.2.0',
+        body: '# Old Notes\n\nOld release body.',
+        assets: [_asset('old-windows-x64.zip')],
+      );
       final discovery = RepositoryDiscovery(
         repository: const GitHubRepository(
           owner: 'o',
@@ -317,7 +325,7 @@ void main() {
         stable: stable,
         preview: beta,
         releases: [beta, stable, old],
-        releaseHasMore: true,
+        releaseHasMore: false,
         releasesUpdatedAt: DateTime.utc(2026, 12, 10, 8),
       );
       await pumpHome(
@@ -326,55 +334,65 @@ void main() {
         onPage: (page, refresh) async =>
             GitHubReleasePage(releases: const [], page: page, hasMore: false),
       );
+
+      // 旧的版本与历史卡片、搜索、预发布筛选和资产筛选全部移除。
+      expect(find.text('版本与历史 Release'), findsNothing);
+      expect(find.byKey(const ValueKey('release-version-search')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('release-asset-name-filter')),
+        findsNothing,
+      );
+      expect(find.text('最新稳定版'), findsNothing);
+      expect(find.text('最新预览版'), findsNothing);
+      expect(find.text('包含预发布'), findsNothing);
+
+      // 默认选中最新的版本（即使它是预发布）。
+      final selector = find.byKey(const ValueKey('release-version-selector'));
+      expect(selector, findsOneWidget);
+      expect(
+        find.descendant(of: selector, matching: find.text('v3.4.0-beta.1')),
+        findsOneWidget,
+      );
+      expect(find.text('beta-windows-x64.zip'), findsOneWidget);
+      expect(find.text('Beta Notes'), findsOneWidget);
+      expect(find.text('Stable Notes'), findsNothing);
+
+      // 打开版本选择器，切换到旧版本。
+      await tapVisible(tester, selector);
+      await tester.pumpAndSettle();
+      expect(find.text('选择版本'), findsOneWidget);
+      expect(find.byKey(const ValueKey('version-option-v3.3.1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('version-option-v3.2.0')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('version-option-v3.2.0')));
       await tester.pumpAndSettle();
 
-      expect(find.text('最新稳定版'), findsOneWidget);
-      expect(find.text('最新预览版'), findsOneWidget);
-      await tester.enterText(
-        find.byKey(const ValueKey('release-version-search')),
-        '3.2.0',
-      );
-      await tester.pump();
-      expect(find.textContaining('v3.2.0'), findsWidgets);
-      expect(find.text('正式版本'), findsOneWidget);
-      expect(find.text('最新稳定版'), findsNothing);
-
-      await tapVisible(tester, find.byTooltip('清空版本搜索'));
-      await tapVisible(tester, find.text('包含预发布'));
-      await tester.pump();
-      expect(find.text('预发布版本'), findsNothing);
-      await tapVisible(tester, find.text('包含预发布'));
-
-      final assetField = find.byKey(
-        const ValueKey('release-asset-name-filter'),
-      );
-      expect(assetField, findsNWidgets(2));
-      await tester.enterText(assetField.first, 'android');
-      await tester.pump();
-      expect(find.text('android-arm64-v8a.apk'), findsOneWidget);
-      expect(find.text('windows-x64-7.zip'), findsNothing);
-      expect(find.textContaining('个资产被筛选条件隐藏'), findsOneWidget);
-      await tapVisible(tester, find.text('清空筛选').first);
-      expect(find.text('android-arm64-v8a.apk'), findsOneWidget);
-      expect(find.text('windows-x64-7.zip'), findsOneWidget);
+      // 版本卡片、资产和版本说明一起切换，且只保留一个版本说明卡片。
       expect(
-        tester
-            .widget<EditableText>(
-              find.descendant(
-                of: assetField.first,
-                matching: find.byType(EditableText),
-              ),
-            )
-            .controller
-            .text,
-        isEmpty,
+        find.descendant(of: selector, matching: find.text('v3.2.0')),
+        findsOneWidget,
       );
+      expect(find.text('old-windows-x64.zip'), findsOneWidget);
+      expect(find.text('old-windows-x64.zip'), findsOneWidget);
+      expect(find.text('beta-windows-x64.zip'), findsNothing);
+      expect(find.text('Old Notes'), findsOneWidget);
+      expect(find.text('Beta Notes'), findsNothing);
+      expect(find.text('Stable Notes'), findsNothing);
+      expect(find.text('版本说明'), findsOneWidget);
+      expect(find.text('项目说明'), findsOneWidget);
+      expect(find.byKey(const ValueKey('doc-translate-readme:o/r')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('360px 窄屏下版本搜索和资产过滤控件不溢出', (tester) async {
-      final stable = _release(
+    testWidgets('360px 窄屏下版本选择器、折叠说明不溢出且可展开收起', (tester) async {
+      final longBody = [
+        '# Release Notes',
+        '',
+        for (var i = 0; i < 24; i++)
+          'Paragraph $i explains the changes in this release with enough English text to exceed the collapsed preview height.',
+      ].join('\n');
+      final release = _release(
         'v1.0.0',
+        body: longBody,
         assets: [
           _asset('windows-x64-setup.exe'),
           _asset('android-arm64-v8a.apk'),
@@ -390,8 +408,8 @@ void main() {
           defaultBranch: 'main',
           htmlUrl: 'https://github.com/o/r',
         ),
-        stable: stable,
-        releases: [stable],
+        stable: release,
+        releases: [release],
       );
       await pumpHome(
         tester,
@@ -400,33 +418,53 @@ void main() {
         onPage: (page, refresh) async =>
             GitHubReleasePage(releases: const [], page: page, hasMore: false),
       );
+
+      expect(
+        find.byKey(const ValueKey('release-version-selector')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('release-asset-name-filter')),
+        findsNothing,
+      );
+      // 非中文版本说明显示翻译按钮，长内容默认折叠并显示展开按钮。
+      final translate = find.byKey(
+        const ValueKey('doc-translate-release:o/r@v1.0.0'),
+      );
+      final expand = find.byKey(
+        const ValueKey('doc-expand-release:o/r@v1.0.0'),
+      );
+      await tester.scrollUntilVisible(
+        expand,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('release-version-search')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('release-asset-name-filter')),
-        findsOneWidget,
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey('release-asset-name-filter')),
-        'arm64',
-      );
-      await tester.pump();
-      expect(find.text('1 / 3 个文件'), findsOneWidget);
-      expect(find.textContaining('被筛选条件隐藏'), findsOneWidget);
+      expect(translate, findsOneWidget);
+      expect(expand, findsOneWidget);
+      expect(find.text('展开'), findsOneWidget);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(find.text('收起'), findsOneWidget);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+      expect(find.text('展开'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('加载更多去重、失败保留数据、重试成功且展开状态不丢', (tester) async {
+    testWidgets('选择器内加载更多去重、失败保留数据并可重试', (tester) async {
       final first = _release(
         'v2.0.0',
+        body: 'First release notes',
         assets: [for (var i = 0; i < 9; i++) _asset('v2-asset-$i.zip')],
       );
-      final second = _release('v1.9.0');
-      final third = _release('v1.8.0');
-      var pageCalls = 0;
+      final second = _release('v1.9.0', body: 'Second release notes');
+      final third = _release(
+        'v1.8.0',
+        body: 'Third release notes',
+        assets: const [],
+      );
+      final pageCalls = <int>[];
       var failNext = true;
       final discovery = RepositoryDiscovery(
         repository: const GitHubRepository(
@@ -445,8 +483,7 @@ void main() {
         tester,
         discovery: discovery,
         onPage: (page, refresh) async {
-          pageCalls++;
-          expect(page, 2);
+          pageCalls.add(page);
           if (failNext) {
             failNext = false;
             throw const DiscoveryException('offline');
@@ -458,28 +495,43 @@ void main() {
           );
         },
       );
-      await tester.pumpAndSettle();
 
       await tapVisible(tester, find.text('展开全部 9 个文件'));
+      await tester.pump();
       expect(find.text('收起文件列表'), findsOneWidget);
 
-      await tapVisible(tester, find.text('加载更多历史版本'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
-      expect(find.textContaining('已保留当前列表'), findsOneWidget);
-      expect(find.text('v1.9.0'), findsOneWidget);
-      expect(find.text('重试加载'), findsOneWidget);
-      expect(find.text('收起文件列表'), findsOneWidget);
+      final selector = find.byKey(const ValueKey('release-version-selector'));
+      await tapVisible(tester, selector);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('version-option-v1.9.0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('version-option-v1.8.0')), findsNothing);
 
-      await tapVisible(tester, find.text('重试加载'));
+      // 第一次加载失败：保留已加载选项并显示错误，可继续重试。
+      await tester.tap(find.byKey(const ValueKey('release-load-more')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
-      expect(pageCalls, 2);
-      expect(find.text('v1.8.0'), findsOneWidget);
-      expect(find.text('v1.9.0'), findsOneWidget);
-      expect(find.text('加载更多历史版本'), findsNothing);
-      expect(find.textContaining('已加载的 3 个版本'), findsOneWidget);
-      expect(find.text('收起文件列表'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('版本列表加载失败'), findsWidgets);
+      expect(find.byKey(const ValueKey('version-option-v1.9.0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('release-load-more')), findsOneWidget);
+
+      // 第二次重试成功：加入第三页且与已有数据去重，加载更多按钮消失。
+      await tester.tap(find.byKey(const ValueKey('release-load-more')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(pageCalls, [2, 2]);
+      expect(find.byKey(const ValueKey('version-option-v1.8.0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('release-load-more')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('version-option-v1.8.0')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: selector, matching: find.text('v1.8.0')),
+        findsOneWidget,
+      );
+      expect(find.text('Third release notes'), findsOneWidget);
+      expect(find.text('这个版本没有附带文件。'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

@@ -16,7 +16,7 @@ void main() {
     test('CLI 硬编码版本与 pubspec 一致', () {
       final pubspec = File('pubspec.yaml').readAsStringSync();
       final match = RegExp(
-        r'^version:\s*([\d.]+)\+(\d+)',
+        r'^version:\s*([^\s+]+)\+(\d+)',
         multiLine: true,
       ).firstMatch(pubspec);
       expect(match, isNotNull, reason: 'pubspec.yaml 应当有 version');
@@ -34,9 +34,9 @@ void main() {
 
     test('CLI 版本号是合法的语义版本', () {
       expect(
-        RegExp(r'^\d+\.\d+\.\d+$').hasMatch(kCliAppVersion),
+        RegExp(r'^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$').hasMatch(kCliAppVersion),
         isTrue,
-        reason: 'kCliAppVersion 应当是 x.y.z 形式，实际是 $kCliAppVersion',
+        reason: 'kCliAppVersion 应当是 x.y.z 或 x.y.z-预发布 形式，实际是 $kCliAppVersion',
       );
     });
 

@@ -98,16 +98,19 @@ if (!(Test-Path (Join-Path $releaseDir "InkFetch.exe"))) {
     throw "找不到构建产物：$releaseDir\InkFetch.exe"
 }
 
-# 版本号取自 pubspec.yaml（2.9.1+14 -> 2.9.1）
+# 版本号取自 pubspec.yaml（2.9.1+14 -> 2.9.1；3.4.0-beta.1+27 -> 3.4.0-beta.1）
 $versionRaw = (Select-String -Path (Join-Path $root "pubspec.yaml") -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
 $version = ($versionRaw -split '\+')[0]
+# Windows 版本资源只接受纯数字段，预发布后缀单独用于展示与文件名。
+$numericVersion = if ($version -match '^(\d+(?:\.\d+)*)') { $Matches[1] } else { '0.0.0' }
 
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
-Write-Host "==> 编译安装包（版本 $version）" -ForegroundColor Cyan
+Write-Host "==> 编译安装包（版本 $version，版本资源 $numericVersion）" -ForegroundColor Cyan
 $isccArgs = @(
     "/Qp",
     "/DMyAppVersion=$version",
+    "/DMyAppNumericVersion=$numericVersion",
     "/O$distDir",
     $issFile
 )
