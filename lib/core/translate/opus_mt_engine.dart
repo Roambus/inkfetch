@@ -89,7 +89,16 @@ class OpusMtOnnxEngine implements TranslationEngine {
       final threads = Platform.numberOfProcessors >= 4
           ? 4
           : Platform.numberOfProcessors;
-      final options = OrtSessionOptions(intraOpNumThreads: threads);
+      final sessionConfigs = <String, String>{};
+      if (Platform.isAndroid) {
+        // 部分 Android ARM 设备上 KleidiAI 在动态形状推理时内存会持续增长，
+        // 导致进程被系统杀掉；关闭后可避免推理过程中闪退。
+        sessionConfigs['mlas.disable_kleidiai'] = '1';
+      }
+      final options = OrtSessionOptions(
+        intraOpNumThreads: threads,
+        sessionConfigs: sessionConfigs,
+      );
       _encoder = await ort.createSession(encoderFile.path, options: options);
       _decoder = await ort.createSession(decoderFile.path, options: options);
     } catch (error) {

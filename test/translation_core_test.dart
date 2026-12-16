@@ -399,6 +399,62 @@ value = 1  # Set value
       expect(await manager.isReady(), isFalse);
     });
 
+    test('支持 Range 的下载源会走探测与分片下载', () async {
+      final rangeServer = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => rangeServer.close(force: true));
+      final requestedRanges = <String>[];
+      rangeServer.listen((request) async {
+        final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+        if (rangeHeader != null) requestedRanges.add(rangeHeader);
+        var start = 0;
+        var end = zipBytes.length - 1;
+        final match = RegExp(
+          r'^bytes=(\d+)-(\d*)',
+        ).firstMatch(rangeHeader ?? '');
+        if (match != null) {
+          start = int.parse(match.group(1)!);
+          final rawEnd = match.group(2) ?? '';
+          if (rawEnd.isNotEmpty) {
+            end = int.parse(rawEnd).clamp(start, zipBytes.length - 1);
+          }
+          request.response.statusCode = HttpStatus.partialContent;
+          request.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$end/${zipBytes.length}',
+          );
+        }
+        request.response.headers.contentLength = end - start + 1;
+        request.response.add(zipBytes.sublist(start, end + 1));
+        await request.response.close();
+      });
+      final rangeSpec = OfflineModelSpec(
+        id: 'range-model',
+        displayName: '分片模型',
+        fileName: 'range-model.zip',
+        downloadUrl: 'http://127.0.0.1:${rangeServer.port}/range-model.zip',
+        sha256: spec.sha256,
+        sizeBytes: zipBytes.length,
+        requiredFiles: spec.requiredFiles,
+      );
+      final manager = OfflineModelManager(
+        spec: rangeSpec,
+        client: http.Client(),
+        supportDirectory: () async => temp,
+      );
+      await manager.download();
+      expect(await manager.isReady(), isTrue);
+      expect(requestedRanges.length, greaterThanOrEqualTo(2));
+      expect(
+        requestedRanges.any(
+          (range) => range == 'bytes=0-${zipBytes.length - 1}',
+        ),
+        isTrue,
+      );
+    });
+
     test('SHA-256 不匹配时删除文件并报错', () async {
       final badSpec = OfflineModelSpec(
         id: 'bad-model',
