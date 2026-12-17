@@ -191,14 +191,9 @@ class _UpdateProgress extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: progress),
-          duration: Motion.base,
-          curve: Motion.out,
-          builder: (context, value, _) => Meter(
-            value: preparing || progress == 0 ? null : value,
-            height: 8,
-          ),
+        Meter(
+          value: preparing || progress == 0 ? null : progress,
+          height: 8,
         ),
         const SizedBox(height: 9),
         Row(

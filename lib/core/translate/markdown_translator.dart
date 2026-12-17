@@ -28,9 +28,10 @@ class _Part {
 
 class _Unit {
   final int lineIndex;
+  final List<int> dropLineIndexes;
   final List<_Part> parts;
 
-  _Unit(this.lineIndex, this.parts);
+  _Unit(this.lineIndex, this.parts, [this.dropLineIndexes = const []]);
 
   String get template {
     var literalIndex = 0;
@@ -102,8 +103,18 @@ int? _indexFromAlpha(String value) {
 class _MarkdownTranslator {
   final TranslateBatch _translate;
   final List<String> _lines = [];
+  final Set<int> _droppedLines = {};
 
   _MarkdownTranslator(this._translate);
+
+  String _compose() {
+    final out = <String>[];
+    for (var i = 0; i < _lines.length; i++) {
+      if (_droppedLines.contains(i)) continue;
+      out.add(_lines[i]);
+    }
+    return out.join('\n');
+  }
 
   Future<String> run(
     String markdown, {
@@ -113,6 +124,7 @@ class _MarkdownTranslator {
     _lines
       ..clear()
       ..addAll(rawLines);
+    _droppedLines.clear();
     final units = <_Unit>[];
     var inFence = false;
     var fenceChar = '`';
@@ -134,6 +146,32 @@ class _MarkdownTranslator {
           continue;
         }
         if (_isLinkReferenceDefinition(line)) continue;
+        // 连续的自然段软换行合并成一段再翻译，避免半句话被拆开译得零碎。
+        if (_isPlainProseLine(line)) {
+          final group = <int>[i];
+          var merged = line.trim();
+          var j = i + 1;
+          while (j < rawLines.length &&
+              _isPlainProseLine(rawLines[j]) &&
+              !rawLines[j - 1].endsWith('  ')) {
+            merged = '$merged ${rawLines[j].trim()}';
+            group.add(j);
+            j++;
+          }
+          if (group.length > 1) {
+            final parts = _tokenizeProseLine(merged);
+            if (parts != null) {
+              final dropped = <int>[];
+              for (final index in group.skip(1)) {
+                dropped.add(index);
+                _droppedLines.add(index);
+              }
+              units.add(_Unit(i, parts, dropped));
+            }
+            i = j - 1;
+            continue;
+          }
+        }
         final parts = _tokenizeProseLine(line);
         if (parts != null) units.add(_Unit(i, parts));
       } else {
@@ -220,11 +258,29 @@ class _MarkdownTranslator {
       }
 
       if (onPartial != null && cursor < templates.length) {
-        onPartial(_lines.join('\n'));
+        onPartial(_compose());
       }
     }
 
-    return _lines.join('\n');
+    return _compose();
+  }
+
+  /// 是否是可以与相邻行合并为一个段落的普通正文行。
+  static bool _isPlainProseLine(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return false;
+    if (line.startsWith('    ') || line.startsWith('\t')) return false;
+    if (trimmed.startsWith('#')) return false;
+    if (trimmed.startsWith('>')) return false;
+    if (trimmed.startsWith('|')) return false;
+    if (trimmed.startsWith('<')) return false;
+    if (trimmed.startsWith('![') || trimmed.startsWith('[![')) return false;
+    if (RegExp(r'^(?:[-*+]|\d+[.)])\s+').hasMatch(trimmed)) return false;
+    if (RegExp(r'^(`{3,}|~{3,})').hasMatch(trimmed)) return false;
+    if (RegExp(r'^(?:---+|\*\*\*+|___+|=+)\s*$').hasMatch(trimmed)) return false;
+    if (RegExp(r'^\[[^\]]+\]:').hasMatch(trimmed)) return false;
+    if (trimmed.startsWith('<!--')) return false;
+    return true;
   }
 
   static bool _isLinkReferenceDefinition(String line) =>

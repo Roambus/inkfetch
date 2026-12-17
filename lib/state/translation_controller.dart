@@ -65,10 +65,6 @@ class TranslationController extends ChangeNotifier {
     try {
       settings = await _settingsStore.load();
       await refreshModelStatus(notify: false);
-      if (settings.provider == TranslationProvider.offline &&
-          modelStatus.isReady) {
-        unawaited(service.warmUpOffline());
-      }
     } finally {
       loaded = true;
       _loadFuture = null;
@@ -80,33 +76,6 @@ class TranslationController extends ChangeNotifier {
     settings = next;
     await _settingsStore.save(next);
     notifyListeners();
-    if (next.provider == TranslationProvider.offline && modelStatus.isReady) {
-      unawaited(service.warmUpOffline());
-    }
-  }
-
-  /// 后台预取离线翻译：仅在已选择离线源且模型就绪时执行，
-  /// 用户真正点击翻译时直接命中缓存或复用同一翻译任务。
-  void prefetchMarkdown({
-    required String markdown,
-    required String discriminator,
-  }) {
-    unawaited(_prefetch(markdown, discriminator));
-  }
-
-  Future<void> _prefetch(String markdown, String discriminator) async {
-    try {
-      await ensureLoaded();
-      if (settings.provider != TranslationProvider.offline) return;
-      if (!await _modelManager.isReady()) return;
-      await service.translateMarkdown(
-        markdown: markdown,
-        settings: settings,
-        discriminator: discriminator,
-      );
-    } catch (_) {
-      // 预取失败保持静默，用户点击时会得到明确错误提示。
-    }
   }
 
   Future<String> translateMarkdown({

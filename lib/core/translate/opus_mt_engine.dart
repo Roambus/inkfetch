@@ -30,6 +30,11 @@ class OpusMtOnnxEngine implements TranslationEngine {
   /// 单次解码最多输出多少个 token。
   static const int _maxOutputTokens = 160;
 
+  /// 单个翻译片段的目标 token 上限。短段落整句送进模型，语义更完整；
+  /// 只有超过该长度才继续拆分，避免把句子切碎导致译文零乱。
+  static const int _segmentTokenLimit = 80;
+  static const int _clauseTokenLimit = 60;
+
   OpusMtOnnxEngine({required this.modelDir});
 
   @override
@@ -133,14 +138,41 @@ class OpusMtOnnxEngine implements TranslationEngine {
     if (segments.length == 1) {
       return _translateSegment(source, tokenizer);
     }
-    final buffer = StringBuffer();
+    final translatedParts = <String>[];
     for (final segment in segments) {
-      final translated = await _translateSegment(segment, tokenizer);
+      final translated = (await _translateSegment(segment, tokenizer)).trim();
       if (translated.isEmpty) continue;
-      buffer.write(translated);
+      translatedParts.add(translated);
     }
-    final joined = buffer.toString().trim();
+    final joined = _joinTranslated(translatedParts);
     return joined.isEmpty ? source : joined;
+  }
+
+  static String _joinTranslated(List<String> parts) {
+    if (parts.isEmpty) return '';
+    final buffer = StringBuffer(parts.first);
+    for (var i = 1; i < parts.length; i++) {
+      final previous = buffer.toString();
+      final next = parts[i];
+      if (previous.isEmpty) {
+        buffer.write(next);
+        continue;
+      }
+      final previousChar = previous[previous.length - 1];
+      final nextChar = next[0];
+      final needsSpace =
+          _isAsciiWordChar(previousChar) && _isAsciiWordChar(nextChar);
+      if (needsSpace) buffer.write(' ');
+      buffer.write(next);
+    }
+    return buffer.toString();
+  }
+
+  static bool _isAsciiWordChar(String char) {
+    final code = char.codeUnitAt(0);
+    return (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122);
   }
 
   /// 按句末标点切分，再按从句 / 单词拆分过长的部分，保证每段编码长度可控。
@@ -151,7 +183,7 @@ class OpusMtOnnxEngine implements TranslationEngine {
       final trimmedSentence = sentence.trim();
       if (trimmedSentence.isEmpty) continue;
       final encoded = tokenizer.encode(trimmedSentence);
-      if (encoded.length <= 48) {
+      if (encoded.length <= _segmentTokenLimit) {
         segments.add(trimmedSentence);
         continue;
       }
@@ -280,7 +312,7 @@ class OpusMtOnnxEngine implements TranslationEngine {
 
     final pieces = <String>[];
     for (final clause in clauses) {
-      if (tokenizer.encode(clause).length <= 48) {
+      if (tokenizer.encode(clause).length <= _clauseTokenLimit) {
         pieces.add(clause);
         continue;
       }
@@ -290,7 +322,8 @@ class OpusMtOnnxEngine implements TranslationEngine {
       for (final word in words) {
         current.add(word);
         final candidate = current.join(' ');
-        if (tokenizer.encode(candidate).length > 48 && current.length > 1) {
+        if (tokenizer.encode(candidate).length > _clauseTokenLimit &&
+            current.length > 1) {
           current.removeLast();
           pieces.add(current.join(' '));
           current = [word];
@@ -336,15 +369,17 @@ class OpusMtOnnxEngine implements TranslationEngine {
             : seqLen * 3)
         .clamp(24, _maxOutputTokens)
         .toInt();
+    // encoder_attention_mask 在整段解码过程中不变，只创建一次并复用，
+    // 避免每个 token 都额外走一次 Tensor 创建与通道传输。
+    final decoderMask = await OrtValue.fromList(
+      Int64List.fromList(List<int>.filled(seqLen, 1)),
+      [1, seqLen],
+    );
     try {
       for (var step = 0; step < maxOutput; step++) {
         final decoderInput = await OrtValue.fromList(
           Int64List.fromList(decoderIds),
           [1, decoderIds.length],
-        );
-        final decoderMask = await OrtValue.fromList(
-          Int64List.fromList(List<int>.filled(seqLen, 1)),
-          [1, seqLen],
         );
         final Map<String, OrtValue> outputs;
         try {
@@ -355,7 +390,6 @@ class OpusMtOnnxEngine implements TranslationEngine {
           });
         } finally {
           await decoderInput.dispose();
-          await decoderMask.dispose();
         }
         try {
           final logitsEntry = outputs.entries.firstWhere(
@@ -391,6 +425,7 @@ class OpusMtOnnxEngine implements TranslationEngine {
         }
       }
     } finally {
+      await decoderMask.dispose();
       for (final output in encoderOut.values) {
         await output.dispose();
       }

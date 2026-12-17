@@ -3150,22 +3150,13 @@ class DownloadJob {
 
   /// 下载阶段展示用的进度。
   ///
-  /// 为什么不能直接用 [_downloadedNow]：它把 `_inflightBytes`（已经收到
-  /// 但还没落盘的那部分）也算进去了。最后一片在传的时候，这个值可能刚好
-  /// 等于 `_total`，于是界面上出现「进度 100% 但阶段还是下载中」——
-  /// 用户看到的就是「卡在最后不动了」。
-  ///
-  /// 所以下载阶段刻意用 `_completedBytes` 作为分子，并在还有分片没完成时
-  /// 压到 99% 以内；真正到 100% 的时刻交给 `completed` 阶段表达。
-  /// 这不是「藏进度」，而是避免用一个还没兑现的数字去宣布完成。
-  double _downloadPhaseProgress() {
+  /// 分子与界面上的「已下载字节数」共用 [_downloadedNow]（包含已收到但
+  /// 还没落盘的字节），这样百分比文字、字节数和进度条始终指向同一个值；
+  /// 下载阶段仍封顶 99.9%，把 100% 留给 completed 阶段，避免出现
+  /// 「100% 但还卡在下载中」的观感。
+  double _downloadPhaseProgress(int downloaded) {
     if (_total <= 0) return 0.0;
-    if (_completedBytes >= _total) {
-      // 字节都齐了，但还没走完收尾（校验/关文件）：停在 99.9%，
-      // 让「校验中」「已完成」去表达最后那一步。
-      return 0.999;
-    }
-    return (_completedBytes / _total).clamp(0.0, 0.999).toDouble();
+    return (downloaded / _total).clamp(0.0, 0.999).toDouble();
   }
 
   void _emit(DownloadPhase phase, {String? error, String? sha256}) {
@@ -3216,8 +3207,9 @@ class DownloadJob {
         error: error ?? _fatalError,
         savedUri: null,
         progress: switch (phase) {
-          // 下载中只报「已落盘」的比例，且封顶 99.9%：见 _downloadPhaseProgress。
-          DownloadPhase.downloading => _downloadPhaseProgress(),
+          // 下载中和界面上的已下载字节使用同一个分子，封顶 99.9%：
+          // 见 _downloadPhaseProgress。
+          DownloadPhase.downloading => _downloadPhaseProgress(downloaded),
           // 其余阶段（校验中/已完成/失败/取消）用真实字节占比，
           // 这里的 100% 是有依据的——字节确实都到齐了。
           _ =>

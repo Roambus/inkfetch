@@ -140,11 +140,42 @@ class OpusTokenizer {
       buffer.write(piece);
     }
     var text = buffer.toString().replaceAll('▁', ' ').trim();
-    // 清理中文字符之间多余的空格。
+    // SentencePiece 解码会在中文与标点之间留下多余空格，统一清理。
+    text = text.replaceAll(RegExp(r'\s+'), ' ');
+    // 中文字符之间不需要空格。
     text = text.replaceAllMapped(
-      RegExp(r'([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])'),
+      RegExp(
+        r'([\u3400-\u9fff])\s+(?=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])',
+      ),
       (m) => m.group(1)!,
     );
+    // 中文标点前后不留空格。
+    text = text.replaceAllMapped(
+      RegExp(r'\s+([，。！？；：、）》】」』”’])'),
+      (m) => m.group(1)!,
+    );
+    text = text.replaceAllMapped(
+      RegExp(r'([（《【「『“‘])\s+'),
+      (m) => m.group(1)!,
+    );
+    // 中文后面的半角标点统一转成全角，并去掉标点前的空格。
+    text = text.replaceAllMapped(
+      RegExp(r'([\u3400-\u9fff])\s*([,.;:!?])'),
+      (m) {
+        final mark = switch (m.group(2)!) {
+          ',' => '，',
+          '.' => '。',
+          ';' => '；',
+          ':' => '：',
+          '!' => '！',
+          '?' => '？',
+          _ => m.group(2)!,
+        };
+        return '${m.group(1)}$mark';
+      },
+    );
+    // 中文与英文/数字之间保留一个空格，其余多余空白收拢。
+    text = text.replaceAll(RegExp(r' {2,}'), ' ').trim();
     return text;
   }
 

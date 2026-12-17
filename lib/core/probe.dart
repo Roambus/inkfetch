@@ -726,7 +726,7 @@ Future<ProbeReport> probeSources(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.4.0-beta.3'
+    ..userAgent = 'InkFetch/3.4.0-beta.4'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);
@@ -839,7 +839,7 @@ Future<ProbeReport> probeSources(
         ..connectionTimeout = firstPhaseOptions.timeout
         ..autoUncompress = false
         ..idleTimeout = const Duration(seconds: 15)
-        ..userAgent = 'InkFetch/3.4.0-beta.3'
+        ..userAgent = 'InkFetch/3.4.0-beta.4'
         ..findProxy = HttpClient.findProxyFromEnvironment;
       void closeBatch() => batchClient.close(force: true);
       cancelToken?.addListener(closeBatch);
@@ -953,7 +953,7 @@ Future<ProbeReport> probeSources(
             ..connectionTimeout = firstPhaseOptions.timeout
             ..autoUncompress = false
             ..idleTimeout = const Duration(seconds: 15)
-            ..userAgent = 'InkFetch/3.4.0-beta.3'
+            ..userAgent = 'InkFetch/3.4.0-beta.4'
             ..findProxy = HttpClient.findProxyFromEnvironment;
           void closeDiscovered() => discoveredClient.close(force: true);
           cancelToken?.addListener(closeDiscovered);
@@ -1207,7 +1207,7 @@ Future<List<SourceProbe>> probeCandidateBatch(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.4.0-beta.3'
+    ..userAgent = 'InkFetch/3.4.0-beta.4'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);

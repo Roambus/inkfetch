@@ -239,6 +239,29 @@ value = 1  # Set value
         contains('![Badge](https://example.com/badge.svg)'),
       );
     });
+
+    test('软换行的同一段落合并后再翻译', () async {
+      const source = '''
+This paragraph is wrapped
+across two source lines.
+
+Another paragraph.
+''';
+      final seen = <String>[];
+      final output = await translateMarkdownDocument(source, (texts) async {
+        seen.addAll(texts);
+        return texts.map(_fakeTranslatePreservingTokens).toList();
+      });
+      expect(
+        seen,
+        contains('This paragraph is wrapped across two source lines.'),
+      );
+      final nonEmpty = output
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .toList();
+      expect(nonEmpty, hasLength(2));
+    });
   });
 
   group('OPUS 分词器', () {
@@ -273,6 +296,35 @@ value = 1  # Set value
       expect(tokenizer.decode([4, 5, 0]), 'Hello world');
       // 未知字符仍能编码，不会抛异常。
       expect(tokenizer.encode('Hello world xyz'), isNotEmpty);
+    });
+
+    test('解码清理中文与标点之间的多余空格并规范标点', () {
+      final json = jsonEncode({
+        'model': {
+          'type': 'unigram',
+          'unk_id': 1,
+          'vocab': [
+            ['</s>', 0.0],
+            ['<unk>', 0.0],
+            ['<pad>', 0.0],
+            ['▁运行', -1.0],
+            ['此命令', -1.0],
+            ['▁以安装软件包', -1.0],
+            ['▁。', -1.0],
+            ['▁,', -1.0],
+            ['▁你', -1.0],
+            ['好', -1.0],
+          ],
+        },
+        'added_tokens': [
+          {'id': 0, 'content': '</s>', 'special': true},
+          {'id': 1, 'content': '<unk>', 'special': true},
+          {'id': 2, 'content': '<pad>', 'special': true},
+        ],
+      });
+      final tokenizer = OpusTokenizer.fromJsonString(json);
+      expect(tokenizer.decode([3, 4, 5, 6, 0]), '运行此命令以安装软件包。');
+      expect(tokenizer.decode([8, 9, 7, 10, 0]), '你好，');
     });
   });
 

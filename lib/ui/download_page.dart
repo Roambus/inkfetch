@@ -296,22 +296,17 @@ class TransfersPage extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0, end: percent),
-                          duration: Motion.base,
-                          curve: Motion.out,
-                          builder: (context, value, _) => Text(
-                            (value * 100).toStringAsFixed(1),
-                            style: TextStyle(
-                              fontSize: compact ? 44 : 54,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -1.8,
-                              height: 0.95,
-                              color: failed ? palette.danger : palette.ink,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+                        Text(
+                          (percent * 100).toStringAsFixed(1),
+                          style: TextStyle(
+                            fontSize: compact ? 44 : 54,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -1.8,
+                            height: 0.95,
+                            color: failed ? palette.danger : palette.ink,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures(),
+                            ],
                           ),
                         ),
                         Padding(

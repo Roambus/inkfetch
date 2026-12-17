@@ -150,13 +150,18 @@ class OfflineModelManager {
     }
 
     void reportDownload(int received, int total) {
-      final ratio = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
+      // 进度条与展示的字节数必须来自同一个值，避免一个封顶 100%、
+      // 另一个还显示未完成的字节数。
+      final safeReceived = total > 0
+          ? received.clamp(0, total).toInt()
+          : math.max(0, received);
+      final ratio = total > 0 ? safeReceived / total : null;
       report(
         OfflineModelState.downloading,
         progress: ratio,
         message: total > 0
-            ? '正在下载模型 ${_formatBytes(received)} / ${_formatBytes(total)}'
-            : '正在下载模型 ${_formatBytes(received)}',
+            ? '正在下载模型 ${_formatBytes(safeReceived)} / ${_formatBytes(total)}'
+            : '正在下载模型 ${_formatBytes(safeReceived)}',
       );
     }
 
@@ -430,19 +435,35 @@ class OfflineModelManager {
       return next;
     }
 
-    var received = 0;
+    // 记录每个分片「写到过的最远偏移」。重试同一条分片时从 0 重新接收，
+    // 已写过的字节不会重复累计，保证 received 单调、不超过 total，也与
+    // 已经落盘的有效数据量一致。
+    final chunkWritten = <int, int>{};
+    int receivedNow() {
+      var totalWritten = 0;
+      for (final value in chunkWritten.values) {
+        totalWritten += value;
+      }
+      return totalWritten > total ? total : totalWritten;
+    }
+
     final progressWatch = Stopwatch()..start();
     var lastReportMs = 0;
-    void addProgress(int bytes) {
-      received += bytes;
+    void reportReceived() {
+      final received = receivedNow();
       final now = progressWatch.elapsedMilliseconds;
       if (received >= total || now - lastReportMs >= 150) {
         lastReportMs = now;
-        onProgress(received > total ? total : received);
+        onProgress(received);
       }
     }
 
-    Future<void> fetchRange(String url, int start, int end) async {
+    Future<void> fetchRange(
+      int index,
+      String url,
+      int start,
+      int end,
+    ) async {
       final client = http.Client();
       try {
         final request = http.Request('GET', Uri.parse(url));
@@ -469,7 +490,12 @@ class OfflineModelManager {
           }
           await writeAt(offset, chunk);
           offset += chunk.length;
-          addProgress(chunk.length);
+          final written = offset - start;
+          final previous = chunkWritten[index] ?? 0;
+          if (written > previous) {
+            chunkWritten[index] = written;
+            reportReceived();
+          }
         }
         if (offset != end + 1) {
           throw TranslationException(
@@ -501,7 +527,7 @@ class OfflineModelManager {
         for (var round = 0; round < 2; round++) {
           for (final url in tryUrls) {
             try {
-              await fetchRange(url, start, end);
+              await fetchRange(index, url, start, end);
               lastError = null;
               break;
             } catch (error) {
@@ -542,6 +568,7 @@ class OfflineModelManager {
     }
     final request = http.Request('GET', Uri.parse(url));
     request.headers['User-Agent'] = 'InkFetch';
+    request.headers['Accept-Encoding'] = 'identity';
     if (existing > 0) {
       request.headers['Range'] = 'bytes=$existing-';
     }

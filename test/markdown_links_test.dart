@@ -77,4 +77,58 @@ void main() {
     expect(isSafeExternalHttpUrl('javascript:alert(1)'), isFalse);
     expect(isSafeExternalHttpUrl('file:///C:/Windows'), isFalse);
   });
+
+  test('图片候选地址包含 raw、代理与 CDN 回退', () {
+    final urls = resolveGitHubMarkdownImageUrls(
+      reference: './assets/icon.png?raw=true',
+      owner: base.owner,
+      repo: base.repo,
+      branch: base.branch,
+      readmePath: 'docs/README.md',
+    );
+    expect(
+      urls.first,
+      'https://raw.githubusercontent.com/Roambus/inkfetch/main/docs/assets/icon.png',
+    );
+    expect(
+      urls,
+      contains(
+        'https://cdn.jsdelivr.net/gh/Roambus/inkfetch@main/docs/assets/icon.png',
+      ),
+    );
+    expect(
+      urls.any((url) => url.startsWith('https://gh-proxy.com/')),
+      isTrue,
+    );
+    expect(
+      urls,
+      contains(
+        'https://raw.gitmirror.com/Roambus/inkfetch/main/docs/assets/icon.png',
+      ),
+    );
+  });
+
+  test('GitHub 页面里的 blob/raw 图片地址也会转成 raw 候选', () {
+    final urls = resolveGitHubMarkdownImageUrls(
+      reference:
+          'https://github.com/Roambus/inkfetch/blob/main/docs/shot.png?raw=true',
+      owner: base.owner,
+      repo: base.repo,
+      branch: base.branch,
+    );
+    expect(
+      urls.first,
+      'https://raw.githubusercontent.com/Roambus/inkfetch/main/docs/shot.png',
+    );
+  });
+
+  test('外部图床图片只保留原始地址', () {
+    final urls = resolveGitHubMarkdownImageUrls(
+      reference: 'https://img.shields.io/badge/build-passing-green',
+      owner: base.owner,
+      repo: base.repo,
+      branch: base.branch,
+    );
+    expect(urls, ['https://img.shields.io/badge/build-passing-green']);
+  });
 }
