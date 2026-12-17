@@ -245,12 +245,31 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
     }
   }
 
+  Widget? _cachedMarkdown;
+  String? _cachedMarkdownKey;
+
+  /// 复用同一份 Markdown 的已构建 Widget：控制器因下载进度等无关状态频繁
+  /// 通知重建时，Flutter 遇到 identical 的旧 Widget 会直接跳过整棵 Markdown
+  /// 子树的重建与布局，长 README 卡顿明显改善。
+  Widget _markdownView(BuildContext context, String data) {
+    final key =
+        '${Theme.of(context).brightness.name}\u0000'
+        '${widget.repo.owner}/${widget.repo.name}/'
+        '${widget.repo.defaultBranch}\u0000${widget.path}\u0000$data';
+    if (key == _cachedMarkdownKey && _cachedMarkdown != null) {
+      return _cachedMarkdown!;
+    }
+    _cachedMarkdownKey = key;
+    _cachedMarkdown = RepaintBoundary(child: _buildMarkdown(context, data));
+    return _cachedMarkdown!;
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final hasContent = _source.trim().isNotEmpty;
     final collapsed = !_expanded && _expandable;
-    Widget markdownView = _buildMarkdown(context, _visible);
+    Widget markdownView = _markdownView(context, _visible);
     if (collapsed) {
       markdownView = Stack(
         children: [

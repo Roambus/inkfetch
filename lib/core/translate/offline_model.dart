@@ -39,22 +39,22 @@ class OfflineModelSpec {
   }
 }
 
-/// OPUS-MT 英译中 int8 量化模型包（encoder 52.9MB + 裁剪解码器 59.8MB + tokenizer）。
-///
-/// 解码器只输出最后一步 logits，推理时不再把整段序列的 logits 与缓存张量
-/// 搬回 Dart 侧，首次点击即可明显更快完成翻译。
+/// OPUS-MT 英译中 int8 量化模型包（v4：encoder 52.9MB + 带 KV Cache 的合并解码器
+/// 60.2MB + tokenizer）。解码器原生支持 past_key_values 缓存与批量解码，模型内
+/// 直接输出 next_token，不再把 65k logits 传回 Dart 侧；批量翻译时吞吐量较
+/// 旧版逐 token 全量重算显著提升。
 const OfflineModelSpec opusMtEnZhModel = OfflineModelSpec(
   id: 'opus-mt-en-zh-q8',
   displayName: '英译中离线模型（OPUS-MT int8）',
-  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v3.zip',
+  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v4.zip',
   downloadUrl:
       'https://github.com/Roambus/inkfetch/releases/download/'
-      'translation-model-v3/InkFetch-translate-opus-mt-en-zh-q8-v3.zip',
-  sha256: 'f15c6a101ddc3e56192cd98152a7718f6c623494f7185570a94da48bad383bc9',
-  sizeBytes: 80690627,
+      'translation-model-v4/InkFetch-translate-opus-mt-en-zh-q8-v4.zip',
+  sha256: '4a3294c2380082ee3d74cd19acde00e98f99b29825c5ad34993f296ddb5ea00a',
+  sizeBytes: 80756899,
   requiredFiles: [
     'encoder_model_quantized.onnx',
-    'decoder_last_logits_quantized.onnx',
+    'decoder_kv_quantized.onnx',
     'tokenizer.json',
   ],
 );

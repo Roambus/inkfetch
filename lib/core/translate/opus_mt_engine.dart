@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
@@ -7,18 +8,20 @@ import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'opus_tokenizer.dart';
 import 'translation_engine.dart';
 
-/// 离线 OPUS-MT 英译中引擎。模型包解压后包含：
-/// encoder_model_quantized.onnx、decoder_last_logits_quantized.onnx、
-/// tokenizer.json、config.json（可选）。
+/// 离线 OPUS-MT 英译中引擎。
 ///
-/// 新版解码器只输出最后一个时间步的 logits（形状 [1, 1, vocab]），
-/// 避免每步把整段序列的 logits 与 present 张量都搬回 Dart 侧；
-/// 同时兼容旧版 decoder_model_quantized.onnx。
+/// 模型目录支持两种形态：
+/// * v4：`decoder_kv_quantized.onnx`，带 KV Cache 的合并解码器。逐 token 解码
+///   时不再重复计算历史 token，且把多段文本打包成一个批次一次解码，吞吐量
+///   可提升一个数量级；模型内直接输出 next_token，避免把 65k logits 传回 Dart。
+/// * v3 兼容：`decoder_last_logits_quantized.onnx` / `decoder_model_quantized.onnx`，
+///   逐 token 全量重算，仅作为旧模型包的兜底。
 class OpusMtOnnxEngine implements TranslationEngine {
   final String modelDir;
   OpusTokenizer? _tokenizer;
   OrtSession? _encoder;
   OrtSession? _decoder;
+  OrtSession? _kvDecoder;
   int _decoderStartId = 65000;
   int _eosId = 0;
   Future<void>? _initializing;
@@ -34,6 +37,15 @@ class OpusMtOnnxEngine implements TranslationEngine {
   /// 只有超过该长度才继续拆分，避免把句子切碎导致译文零乱。
   static const int _segmentTokenLimit = 80;
   static const int _clauseTokenLimit = 60;
+
+  static const int _kvLayers = 6;
+  static const int _kvHeads = 8;
+  static const int _kvHeadDim = 64;
+
+  /// 复用预填充阶段的零值缓存输入，避免每个批次重复创建平台张量。
+  final Map<int, Map<String, OrtValue>> _dummyPastByBatch = {};
+  OrtValue? _cacheFlagFalse;
+  OrtValue? _cacheFlagTrue;
 
   OpusMtOnnxEngine({required this.modelDir});
 
@@ -78,10 +90,14 @@ class OpusMtOnnxEngine implements TranslationEngine {
       }
     }
     final encoderFile = File(_path('encoder_model_quantized.onnx'));
+    final kvDecoder = File(_path('decoder_kv_quantized.onnx'));
     final optimizedDecoder = File(_path('decoder_last_logits_quantized.onnx'));
     final legacyDecoder = File(_path('decoder_model_quantized.onnx'));
     File? decoderFile;
-    if (await optimizedDecoder.exists()) {
+    final useKv = await kvDecoder.exists();
+    if (useKv) {
+      decoderFile = kvDecoder;
+    } else if (await optimizedDecoder.exists()) {
       decoderFile = optimizedDecoder;
     } else if (await legacyDecoder.exists()) {
       decoderFile = legacyDecoder;
@@ -104,8 +120,20 @@ class OpusMtOnnxEngine implements TranslationEngine {
         intraOpNumThreads: threads,
         sessionConfigs: sessionConfigs,
       );
-      _encoder = await ort.createSession(encoderFile.path, options: options);
-      _decoder = await ort.createSession(decoderFile.path, options: options);
+      final encoder = await ort.createSession(
+        encoderFile.path,
+        options: options,
+      );
+      final decoder = await ort.createSession(
+        decoderFile.path,
+        options: options,
+      );
+      _encoder = encoder;
+      if (useKv) {
+        _kvDecoder = decoder;
+      } else {
+        _decoder = decoder;
+      }
     } catch (error) {
       throw TranslationException('离线模型加载失败：$error');
     }
@@ -122,11 +150,321 @@ class OpusMtOnnxEngine implements TranslationEngine {
     if (texts.isEmpty) return const [];
     await _ensureReady();
     final tokenizer = _tokenizer!;
+    if (_kvDecoder != null) {
+      return _translateTextsKv(texts, tokenizer);
+    }
     final result = <String>[];
     for (final text in texts) {
       result.add(await _translateText(text, tokenizer));
     }
     return result;
+  }
+
+  int get _kvBatchSize {
+    // 批量越大，每步固定开销摊得越薄；同时 KV Cache 会随批大小线性占用内存，
+    // 移动端取保守值，桌面端（4 核以上）取 16。
+    if (Platform.isAndroid || Platform.isIOS) return 6;
+    final cores = Platform.numberOfProcessors;
+    return cores >= 4 ? 16 : 8;
+  }
+
+  /// v4 批量翻译：把所有输入文本拆成片段后按长度分桶，整批送入编码器与
+  /// 带 KV Cache 的解码器；同一批共享一次逐 token 解码循环。
+  Future<List<String>> _translateTextsKv(
+    List<String> texts,
+    OpusTokenizer tokenizer,
+  ) async {
+    final plans = List<List<int>?>.filled(texts.length, null);
+    final jobs = <_KvJob>[];
+    for (var i = 0; i < texts.length; i++) {
+      final source = texts[i].trim();
+      if (source.isEmpty) continue;
+      final segments = _splitSegments(source, tokenizer);
+      final indexes = <int>[];
+      for (final segment in segments) {
+        var ids = tokenizer.encode(segment);
+        if (ids.length > _maxInputTokens) {
+          ids = [...ids.take(_maxInputTokens - 1), tokenizer.eosId];
+        }
+        indexes.add(jobs.length);
+        jobs.add(_KvJob(segment, ids));
+      }
+      plans[i] = indexes;
+    }
+    if (jobs.isEmpty) return texts;
+
+    final results = List<String>.filled(jobs.length, '');
+    // 按长度排序后分桶，尽量让同一批里各序列输出长度接近，减少填充浪费。
+    final order = [for (var i = 0; i < jobs.length; i++) i]
+      ..sort((a, b) => jobs[a].ids.length.compareTo(jobs[b].ids.length));
+    final batchSize = _kvBatchSize;
+    for (var start = 0; start < order.length; start += batchSize) {
+      final end = math.min(start + batchSize, order.length);
+      final group = order.sublist(start, end);
+      final outputs = await _decodeKvBatch(jobs, group, tokenizer);
+      for (var i = 0; i < group.length; i++) {
+        results[group[i]] = outputs[i];
+      }
+    }
+
+    final translated = <String>[];
+    for (var i = 0; i < texts.length; i++) {
+      final plan = plans[i];
+      if (plan == null) {
+        translated.add(texts[i]);
+        continue;
+      }
+      final parts = <String>[];
+      for (final index in plan) {
+        final part = results[index].trim();
+        if (part.isNotEmpty) parts.add(part);
+      }
+      if (parts.isEmpty) {
+        translated.add(texts[i].trim());
+        continue;
+      }
+      final joined = _joinTranslated(parts);
+      translated.add(joined.isEmpty ? texts[i].trim() : joined);
+    }
+    return translated;
+  }
+
+  Future<Map<String, OrtValue>> _dummyPast(int batch) async {
+    final cached = _dummyPastByBatch[batch];
+    if (cached != null) return cached;
+    final created = <String, OrtValue>{};
+    final length = batch * _kvHeads * _kvHeadDim;
+    final zeros = Float32List(length);
+    try {
+      for (var layer = 0; layer < _kvLayers; layer++) {
+        for (final kind in const ['decoder.key', 'decoder.value', 'encoder.key', 'encoder.value']) {
+          final name = 'past_key_values.$layer.$kind';
+          created[name] = await OrtValue.fromList(
+            zeros,
+            [batch, _kvHeads, 1, _kvHeadDim],
+          );
+        }
+      }
+    } catch (_) {
+      await _disposeAll(created.values);
+      rethrow;
+    }
+    _dummyPastByBatch[batch] = created;
+    return created;
+  }
+
+  Future<OrtValue> _cacheFlag(bool value) async {
+    if (value) {
+      return _cacheFlagTrue ??= await OrtValue.fromList([true], [1]);
+    }
+    return _cacheFlagFalse ??= await OrtValue.fromList([false], [1]);
+  }
+
+  /// 一批片段的完整编码 + KV Cache 解码。返回与 [group] 对齐的译文。
+  Future<List<String>> _decodeKvBatch(
+    List<_KvJob> jobs,
+    List<int> group,
+    OpusTokenizer tokenizer,
+  ) async {
+    final batch = group.length;
+    final idLists = [for (final index in group) jobs[index].ids];
+    var seqLen = 1;
+    for (final ids in idLists) {
+      if (ids.length > seqLen) seqLen = ids.length;
+    }
+    final padId = tokenizer.padId;
+    final inputData = Int64List(batch * seqLen)..fillRange(0, batch * seqLen, padId);
+    final maskData = Int64List(batch * seqLen);
+    for (var b = 0; b < batch; b++) {
+      final ids = idLists[b];
+      final offset = b * seqLen;
+      for (var t = 0; t < ids.length; t++) {
+        inputData[offset + t] = ids[t];
+        maskData[offset + t] = 1;
+      }
+    }
+
+    OrtValue? inputIds;
+    OrtValue? attentionMask;
+    OrtValue? encoderHidden;
+    final encoderExtra = <OrtValue>[];
+    final encoderPast = <String, OrtValue>{};
+    var decoderPast = <String, OrtValue>{};
+    final generated = List.generate(batch, (_) => <int>[]);
+    final finished = List<bool>.filled(batch, false);
+    var doneCount = 0;
+    try {
+      inputIds = await OrtValue.fromList(inputData, [batch, seqLen]);
+      attentionMask = await OrtValue.fromList(maskData, [batch, seqLen]);
+      final encoderOutputs = await _encoder!.run({
+        'input_ids': inputIds,
+        'attention_mask': attentionMask,
+      });
+      await inputIds.dispose();
+      inputIds = null;
+      for (final entry in encoderOutputs.entries) {
+        if (encoderHidden == null && entry.key == 'last_hidden_state') {
+          encoderHidden = entry.value;
+        } else if (encoderHidden == null) {
+          encoderHidden = entry.value;
+        } else {
+          encoderExtra.add(entry.value);
+        }
+      }
+      if (encoderHidden == null) {
+        throw const TranslationException('离线模型编码器没有返回隐藏状态');
+      }
+
+      final decoderStart = Int64List(batch)..fillRange(0, batch, _decoderStartId);
+      final startTokens = await OrtValue.fromList(decoderStart, [batch, 1]);
+      final dummyPast = await _dummyPast(batch);
+      final prefillInputs = <String, OrtValue>{
+        'encoder_attention_mask': attentionMask,
+        'input_ids': startTokens,
+        'encoder_hidden_states': encoderHidden,
+        'use_cache_branch': await _cacheFlag(false),
+        ...dummyPast,
+      };
+      final Map<String, OrtValue> prefillOutputs;
+      try {
+        prefillOutputs = await _kvDecoder!.run(prefillInputs);
+      } finally {
+        await startTokens.dispose();
+      }
+      var nextTokens = await _takeNextTokens(prefillOutputs, batch);
+      for (var layer = 0; layer < _kvLayers; layer++) {
+        final decKey = prefillOutputs.remove('present.$layer.decoder.key');
+        final decValue = prefillOutputs.remove('present.$layer.decoder.value');
+        final encKey = prefillOutputs.remove('present.$layer.encoder.key');
+        final encValue = prefillOutputs.remove('present.$layer.encoder.value');
+        if (decKey == null || decValue == null || encKey == null || encValue == null) {
+          await _disposeAll(prefillOutputs.values);
+          throw const TranslationException('离线模型缺少 KV Cache 输出');
+        }
+        decoderPast['past_key_values.$layer.decoder.key'] = decKey;
+        decoderPast['past_key_values.$layer.decoder.value'] = decValue;
+        encoderPast['past_key_values.$layer.encoder.key'] = encKey;
+        encoderPast['past_key_values.$layer.encoder.value'] = encValue;
+      }
+      await _disposeAll(prefillOutputs.values);
+
+      final maxSource = seqLen;
+      final maxOutput = (_maxOutputTokens < maxSource * 3
+              ? _maxOutputTokens
+              : maxSource * 3)
+          .clamp(24, _maxOutputTokens)
+          .toInt();
+
+      for (var b = 0; b < batch; b++) {
+        final token = nextTokens[b];
+        if (token == _eosId) {
+          finished[b] = true;
+          doneCount++;
+        } else {
+          generated[b].add(token);
+        }
+      }
+
+      final cacheFlagTrue = await _cacheFlag(true);
+      for (var step = 1; step < maxOutput && doneCount < batch; step++) {
+        final stepTokens = Int64List(batch);
+        for (var b = 0; b < batch; b++) {
+          stepTokens[b] = finished[b] ? _eosId : nextTokens[b];
+        }
+        final stepInput = await OrtValue.fromList(stepTokens, [batch, 1]);
+        final stepInputs = <String, OrtValue>{
+          'encoder_attention_mask': attentionMask,
+          'input_ids': stepInput,
+          'encoder_hidden_states': encoderHidden,
+          'use_cache_branch': cacheFlagTrue,
+          ...encoderPast,
+          ...decoderPast,
+        };
+        final stepOutputs = await _kvDecoder!.run(stepInputs);
+        await stepInput.dispose();
+
+        final nextDecoderPast = <String, OrtValue>{};
+        Object? missing;
+        for (var layer = 0; layer < _kvLayers; layer++) {
+          final decKey = stepOutputs.remove('present.$layer.decoder.key');
+          final decValue = stepOutputs.remove('present.$layer.decoder.value');
+          if (decKey == null || decValue == null) {
+            missing = 'present.$layer.decoder';
+            if (decKey != null) await decKey.dispose();
+            if (decValue != null) await decValue.dispose();
+            continue;
+          }
+          nextDecoderPast['past_key_values.$layer.decoder.key'] = decKey;
+          nextDecoderPast['past_key_values.$layer.decoder.value'] = decValue;
+        }
+        // then 分支里 encoder present 只是占位常量，直接释放，不覆盖首步真实缓存。
+        for (var layer = 0; layer < _kvLayers; layer++) {
+          final encKey = stepOutputs.remove('present.$layer.encoder.key');
+          final encValue = stepOutputs.remove('present.$layer.encoder.value');
+          if (encKey != null) await encKey.dispose();
+          if (encValue != null) await encValue.dispose();
+        }
+        // 旧的自注意力缓存已不再需要。
+        await _disposeAll(decoderPast.values);
+        decoderPast = nextDecoderPast;
+        if (missing != null) {
+          throw const TranslationException('离线模型推理输出不完整');
+        }
+        nextTokens = await _takeNextTokens(stepOutputs, batch);
+        for (var b = 0; b < batch; b++) {
+          if (finished[b]) continue;
+          final token = nextTokens[b];
+          if (token == _eosId) {
+            finished[b] = true;
+            doneCount++;
+          } else {
+            generated[b].add(token);
+          }
+        }
+      }
+    } finally {
+      if (inputIds != null) await inputIds.dispose();
+      if (attentionMask != null) await attentionMask.dispose();
+      if (encoderHidden != null) await encoderHidden.dispose();
+      await _disposeAll(encoderExtra);
+      await _disposeAll(encoderPast.values);
+      await _disposeAll(decoderPast.values);
+    }
+
+    return [
+      for (var b = 0; b < batch; b++)
+        generated[b].isEmpty ? '' : tokenizer.decode(generated[b]),
+    ];
+  }
+
+  /// 从输出里取出 next_token 并释放该张量；返回每行的 token。
+  Future<List<int>> _takeNextTokens(
+    Map<String, OrtValue> outputs,
+    int batch,
+  ) async {
+    final value = outputs.remove('next_token');
+    if (value == null) {
+      throw const TranslationException('离线模型没有返回 next_token');
+    }
+    try {
+      final flat = await value.asFlattenedList();
+      return [
+        for (var i = 0; i < batch; i++)
+          i < flat.length ? (flat[i] as num).toInt() : _eosId,
+      ];
+    } finally {
+      await value.dispose();
+    }
+  }
+
+  Future<void> _disposeAll(Iterable<OrtValue> values) async {
+    for (final value in values) {
+      try {
+        await value.dispose();
+      } catch (_) {
+        // 释放失败不影响后续流程。
+      }
+    }
   }
 
   /// 长段落按句子 / 从句拆开分别解码：既限制单次解码长度（解码计算随序列
@@ -334,6 +672,7 @@ class OpusMtOnnxEngine implements TranslationEngine {
     return pieces;
   }
 
+  /// v3 兼容路径：无 KV Cache，每步重算整段解码序列。
   Future<String> _translateSegment(String text, OpusTokenizer tokenizer) async {
     final source = text.trim();
     if (source.isEmpty) return '';
@@ -455,12 +794,29 @@ class OpusMtOnnxEngine implements TranslationEngine {
     _disposed = true;
     try {
       await _encoder?.close();
+      await _kvDecoder?.close();
       await _decoder?.close();
     } catch (_) {
       // 释放失败不影响退出。
     }
+    for (final map in _dummyPastByBatch.values) {
+      await _disposeAll(map.values);
+    }
+    _dummyPastByBatch.clear();
+    if (_cacheFlagFalse != null) await _cacheFlagFalse!.dispose();
+    if (_cacheFlagTrue != null) await _cacheFlagTrue!.dispose();
+    _cacheFlagFalse = null;
+    _cacheFlagTrue = null;
     _encoder = null;
+    _kvDecoder = null;
     _decoder = null;
     _initializing = null;
   }
+}
+
+class _KvJob {
+  final String text;
+  final List<int> ids;
+
+  const _KvJob(this.text, this.ids);
 }

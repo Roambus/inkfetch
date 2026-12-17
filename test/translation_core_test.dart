@@ -266,7 +266,7 @@ Another paragraph.
   });
 
   group('OPUS 分词器', () {
-    test('读取 tokenizer.json，编码带目标语言前缀并可解码', () {
+    test('读取 tokenizer.json，编码并解码', () {
       final json = jsonEncode({
         'model': {
           'type': 'unigram',
@@ -293,7 +293,7 @@ Another paragraph.
       expect(tokenizer.targetTokenId, 3);
       expect(tokenizer.decoderStartId, 2);
       expect(tokenizer.eosId, 0);
-      expect(tokenizer.encode('Hello world'), [3, 4, 5, 0]);
+      expect(tokenizer.encode('Hello world'), [4, 5, 0]);
       expect(tokenizer.decode([4, 5, 0]), 'Hello world');
       // 未知字符仍能编码，不会抛异常。
       expect(tokenizer.encode('Hello world xyz'), isNotEmpty);

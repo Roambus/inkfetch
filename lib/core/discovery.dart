@@ -617,6 +617,14 @@ class _CachedJson {
   });
 }
 
+class _MemoryJsonEntry {
+  final dynamic value;
+  final String body;
+  final DateTime cachedAt;
+
+  const _MemoryJsonEntry(this.value, this.body, this.cachedAt);
+}
+
 /// GitHub 元数据统一入口：识别输入、搜索、用户仓库、仓库详情和 README。
 /// 所有第三方转发都只接触公开 API；下载字节仍走原有多源下载器。
 class GitHubDiscovery {
@@ -640,6 +648,11 @@ class GitHubDiscovery {
   final bool allowProxyFallback;
   final HttpClient? client;
   final DiscoveryCache cache;
+
+  /// 进程内响应缓存：重复搜索/重进同一仓库时直接命中内存，不再读磁盘并
+  /// 重新解析 JSON；相同请求并发时复用同一个 Future，避免重复打接口。
+  final Map<String, _MemoryJsonEntry> _memoryCache = {};
+  final Map<String, Future<_CachedJson>> _pendingRequests = {};
 
   /// 可替换的 JSON 通道，测试与离线网页适配使用。
   final Future<GitHubApiResponse> Function(
@@ -1016,29 +1029,56 @@ class GitHubDiscovery {
       final ref = branch.isEmpty || branch == 'HEAD'
           ? ''
           : '?ref=${Uri.encodeQueryComponent(branch)}';
-      final listing = await _getJson(
-        '/repos/$owner/$repo/contents/$ref',
-        ttl: const Duration(hours: 6),
-        refresh: refresh,
-      );
-      final files = listing.value;
-      if (files is! List) return null;
+      final basePath = '/repos/$owner/$repo';
+      // 并发请求默认 README 与根目录列表：多数仓库用 /readme 一次往返就拿到
+      // 内容，不必像旧实现那样「列目录 → 取文件」串行两次往返；同时仍能发现
+      // 根目录或子目录里的中文 README。
+      final parallel = await Future.wait([
+        _optionalJson(
+          '$basePath/readme$ref',
+          const Duration(hours: 6),
+          refresh,
+        ),
+        _optionalJson(
+          '$basePath/contents/$ref',
+          const Duration(hours: 6),
+          refresh,
+        ),
+      ]);
+      final readmeData = parallel[0];
+      final listingData = parallel[1];
+      final readmeJson = readmeData?.value;
+      final files = listingData?.value;
+      final defaultJson = readmeJson is Map<String, dynamic>
+          ? readmeJson
+          : null;
       final candidates = <Map<String, dynamic>>[];
       final localeDirs = <String>[];
-      for (final item in files) {
-        if (item is! Map<String, dynamic>) continue;
-        final type = item['type'] as String? ?? '';
-        final name = item['name'] as String? ?? '';
-        if (type == 'dir') {
-          // 记下可能存放多语言 README 的目录，等下再决定要不要翻。
-          if (_readmeLocaleDirs.contains(name.toLowerCase())) {
-            localeDirs.add(name);
+      if (files is List) {
+        for (final item in files) {
+          if (item is! Map<String, dynamic>) continue;
+          final type = item['type'] as String? ?? '';
+          final name = item['name'] as String? ?? '';
+          if (type == 'dir') {
+            // 记下可能存放多语言 README 的目录，等下再决定要不要翻。
+            if (_readmeLocaleDirs.contains(name.toLowerCase())) {
+              localeDirs.add(name);
+            }
+            continue;
           }
-          continue;
+          if (type != 'file') continue;
+          if (!_looksLikeReadme(name)) continue;
+          candidates.add(item);
         }
-        if (type != 'file') continue;
-        if (!_looksLikeReadme(name)) continue;
-        candidates.add(item);
+      } else if (defaultJson != null) {
+        final name = defaultJson['name'] as String? ?? '';
+        if (name.isNotEmpty && _looksLikeReadme(name)) {
+          candidates.add({
+            'name': name,
+            'path': defaultJson['path'] ?? name,
+            'type': 'file',
+          });
+        }
       }
 
       // 根目录没有中文版时，再去多语言目录里找。
@@ -1049,7 +1089,7 @@ class GitHubDiscovery {
       //
       // 这些目录是否存在，从根目录的列表里就能看出来：不存在就一个
       // 额外请求都不会发。
-      final hasChinese = candidates.any(
+      var hasChinese = candidates.any(
         (c) => _isChineseReadmeName(c['name'] as String? ?? ''),
       );
       if (!hasChinese && localeDirs.isNotEmpty) {
@@ -1060,49 +1100,122 @@ class GitHubDiscovery {
               .indexOf(a.toLowerCase())
               .compareTo(_readmeLocaleDirs.indexOf(b.toLowerCase())),
         );
-        candidates.addAll(
-          await _findLocalizedReadme(owner, repo, localeDirs, ref, refresh),
+        final localized = await _findLocalizedReadme(
+          owner,
+          repo,
+          localeDirs,
+          ref,
+          refresh,
+        );
+        candidates.addAll(localized);
+        hasChinese = candidates.any(
+          (c) => _isChineseReadmeName(c['name'] as String? ?? ''),
         );
       }
 
-      if (candidates.isEmpty) return null;
-      candidates.sort((a, b) {
-        final byScore = _readmeScore(b['name'] as String? ?? '')
-            .compareTo(_readmeScore(a['name'] as String? ?? ''));
-        if (byScore != 0) return byScore;
-        // 同分时按路径排，保证同一个仓库每次拿到的都是同一个文件。
-        return (a['path'] as String? ?? '').compareTo(
-          b['path'] as String? ?? '',
+      void sortCandidates() {
+        candidates.sort((a, b) {
+          final byScore = _readmeScore(b['name'] as String? ?? '')
+              .compareTo(_readmeScore(a['name'] as String? ?? ''));
+          if (byScore != 0) return byScore;
+          // 同分时按路径排，保证同一个仓库每次拿到的都是同一个文件。
+          return (a['path'] as String? ?? '').compareTo(
+            b['path'] as String? ?? '',
+          );
+        });
+      }
+
+      // 有中文 README 候选时优先取中文；否则直接使用 /readme 已拿到的内容，
+      // 省掉第二次内容请求。
+      if (hasChinese && candidates.isNotEmpty) {
+        sortCandidates();
+        final chosen = candidates.first;
+        final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
+        final defaultPath = defaultJson?['path'] as String? ?? '';
+        if (defaultJson != null && defaultPath == path) {
+          final decoded = await _decodeReadmeJson(
+            defaultJson,
+            readmeData?.fromCache ?? false,
+            fallbackPath: path,
+          );
+          if (decoded != null) return decoded;
+        }
+        return await _fetchReadmeByPath(
+          owner,
+          repo,
+          path,
+          ref,
+          refresh,
         );
-      });
+      }
+      if (defaultJson != null) {
+        final decoded = await _decodeReadmeJson(
+          defaultJson,
+          readmeData?.fromCache ?? false,
+          fallbackPath:
+              defaultJson['path'] as String? ??
+              defaultJson['name'] as String? ??
+              '',
+        );
+        if (decoded != null) return decoded;
+      }
+      if (candidates.isEmpty) return null;
+      sortCandidates();
       final chosen = candidates.first;
       final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
-      final encodedPath = path.split('/').map(Uri.encodeComponent).join('/');
-      final contentResult = await _getJson(
-        '/repos/$owner/$repo/contents/$encodedPath$ref',
-        ttl: const Duration(hours: 6),
-        refresh: refresh,
-      );
-      final json = contentResult.value;
-      if (json is! Map<String, dynamic>) return null;
-      var content = '';
-      final encoded = json['content'] as String?;
-      if (encoded != null && encoded.isNotEmpty) {
-        try {
-          content = utf8.decode(
-            base64Decode(encoded.replaceAll(RegExp(r'\s'), '')),
-          );
-        } catch (_) {}
-      }
-      if (content.isEmpty) {
-        final downloadUrl = json['download_url'] as String?;
-        if (downloadUrl != null) content = await _fetchRawText(downloadUrl);
-      }
-      if (content.trim().isEmpty) return null;
-      return _ReadmeResult(content, path, contentResult.fromCache);
+      return await _fetchReadmeByPath(owner, repo, path, ref, refresh);
     } catch (_) {
       return null;
     }
+  }
+
+  Future<_ReadmeResult?> _fetchReadmeByPath(
+    String owner,
+    String repo,
+    String path,
+    String ref,
+    bool refresh,
+  ) async {
+    final encodedPath = path.split('/').map(Uri.encodeComponent).join('/');
+    final contentResult = await _getJson(
+      '/repos/$owner/$repo/contents/$encodedPath$ref',
+      ttl: const Duration(hours: 6),
+      refresh: refresh,
+    );
+    final json = contentResult.value;
+    if (json is! Map<String, dynamic>) return null;
+    return _decodeReadmeJson(
+      json,
+      contentResult.fromCache,
+      fallbackPath: path,
+    );
+  }
+
+  Future<_ReadmeResult?> _decodeReadmeJson(
+    Map<String, dynamic> json,
+    bool fromCache, {
+    String? fallbackPath,
+  }) async {
+    var content = '';
+    final encoded = json['content'] as String?;
+    if (encoded != null && encoded.isNotEmpty) {
+      try {
+        content = utf8.decode(
+          base64Decode(encoded.replaceAll(RegExp(r'\s'), '')),
+        );
+      } catch (_) {}
+    }
+    if (content.isEmpty) {
+      final downloadUrl = json['download_url'] as String?;
+      if (downloadUrl != null) content = await _fetchRawText(downloadUrl);
+    }
+    if (content.trim().isEmpty) return null;
+    final path =
+        fallbackPath ??
+        json['path'] as String? ??
+        json['name'] as String? ??
+        '';
+    return _ReadmeResult(content, path, fromCache);
   }
 
   /// 到多语言目录里找 README。
@@ -1231,15 +1344,51 @@ class GitHubDiscovery {
     bool refresh = false,
   }) async {
     final cacheKey = '${apiOrigin.toLowerCase()}|$path';
-    final cachedRaw = await cache.readRaw(cacheKey);
+    final memory = _memoryCache[cacheKey];
+    if (!refresh &&
+        memory != null &&
+        DateTime.now().difference(memory.cachedAt) <= ttl) {
+      return _CachedJson(
+        memory.value,
+        fromCache: true,
+        cachedAt: memory.cachedAt,
+      );
+    }
+    // 同一请求正在路上时直接复用，避免仓库详情并发/重复点击重复消耗额度。
+    final pending = _pendingRequests[cacheKey];
+    if (pending != null) return pending;
+    final future = _loadJson(cacheKey, path, ttl: ttl, refresh: refresh);
+    _pendingRequests[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_pendingRequests[cacheKey], future)) {
+        _pendingRequests.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<_CachedJson> _loadJson(
+    String cacheKey,
+    String path, {
+    required Duration ttl,
+    required bool refresh,
+  }) async {
     DateTime? cachedAt;
     String? cachedBody;
-    if (cachedRaw != null) {
-      try {
-        final envelope = jsonDecode(cachedRaw) as Map<String, dynamic>;
-        cachedAt = DateTime.tryParse(envelope['at'] as String? ?? '');
-        cachedBody = envelope['body'] as String?;
-      } catch (_) {}
+    final memory = _memoryCache[cacheKey];
+    if (memory != null) {
+      cachedAt = memory.cachedAt;
+      cachedBody = memory.body;
+    } else {
+      final cachedRaw = await cache.readRaw(cacheKey);
+      if (cachedRaw != null) {
+        try {
+          final envelope = jsonDecode(cachedRaw) as Map<String, dynamic>;
+          cachedAt = DateTime.tryParse(envelope['at'] as String? ?? '');
+          cachedBody = envelope['body'] as String?;
+        } catch (_) {}
+      }
     }
     final fresh =
         cachedAt != null &&
@@ -1249,6 +1398,7 @@ class GitHubDiscovery {
     if (fresh) {
       final value = _decode(cachedBody);
       if (value != null) {
+        _remember(cacheKey, value, cachedBody, cachedAt);
         return _CachedJson(value, fromCache: true, cachedAt: cachedAt);
       }
     }
@@ -1266,6 +1416,7 @@ class GitHubDiscovery {
       final value = response.json;
       if (value != null) {
         final fetchedAt = DateTime.now();
+        _remember(cacheKey, value, response.body, fetchedAt);
         await cache.writeRaw(
           cacheKey,
           jsonEncode({
@@ -1297,6 +1448,21 @@ class GitHubDiscovery {
       response.networkError ??
           'GitHub 请求失败（HTTP ${response.statusCode ?? '网络错误'}）',
     );
+  }
+
+  void _remember(
+    String key,
+    dynamic value,
+    String body,
+    DateTime cachedAt,
+  ) {
+    if (_memoryCache.length > 300) {
+      final oldest = _memoryCache.keys.take(60).toList();
+      for (final item in oldest) {
+        _memoryCache.remove(item);
+      }
+    }
+    _memoryCache[key] = _MemoryJsonEntry(value, body, cachedAt);
   }
 
   dynamic _decode(String? body) {

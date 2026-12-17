@@ -325,4 +325,37 @@ void main() {
     expect(page.hasMore, isTrue);
     expect(requested.single, contains('page=2'));
   });
+
+  test('默认 README 与列目录并发请求，重复打开命中内存缓存不再发网络请求', () async {
+    routes['/repos/flutter/flutter'] = {
+      'full_name': 'flutter/flutter',
+      'description': 'SDK',
+      'default_branch': 'master',
+      'stargazers_count': 123,
+    };
+    routes['/repos/flutter/flutter/releases'] = <Map<String, Object?>>[];
+    routes['/repos/flutter/flutter/readme'] = {
+      'name': 'README.md',
+      'path': 'README.md',
+      'content': base64Encode(utf8.encode('# English README')),
+    };
+    routes['/repos/flutter/flutter/contents/'] = [
+      {'name': 'README.md', 'type': 'file', 'path': 'README.md'},
+    ];
+    final discovery = createDiscovery();
+    final detail = await discovery.openRepository(repo());
+    expect(detail.readme, contains('English README'));
+    expect(detail.readmePath, 'README.md');
+    // /readme 直接拿到内容，不需要再取一次 contents/README.md。
+    expect(
+      requested.any((url) => url.contains('/contents/README.md')),
+      isFalse,
+    );
+    expect(requested.any((url) => url.contains('/readme')), isTrue);
+    final firstRoundCount = requested.length;
+    final again = await discovery.openRepository(repo());
+    expect(again.readme, contains('English README'));
+    // 第二次完全走内存缓存。
+    expect(requested.length, firstRoundCount);
+  });
 }

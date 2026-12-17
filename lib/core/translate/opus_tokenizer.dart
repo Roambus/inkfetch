@@ -14,6 +14,10 @@ class OpusTokenizer {
   final int? decoderStartId;
   final int maxPieceLength;
 
+  /// 按词缓存分词结果：说明文档里大量重复单词（the/and/下载等），
+  /// 避免每次都对同一个词重新跑一遍 Viterbi。
+  final Map<String, List<int>> _wordCache = {};
+
   OpusTokenizer._(
     this._pieces,
     this._scores,
@@ -116,10 +120,14 @@ class OpusTokenizer {
   int get vocabSize => _pieces.length;
 
   /// 编码单句英文。源文本按空白切词，每个词前加 SentencePiece 的 `▁`。
+  ///
+  /// 注意：opus-mt-en-zh 是英→中双语模型，源端不需要也不应添加
+  /// `>>cmn_Hans<<` 目标语言标记。实测加上该标记会让短句译文明显跑偏
+  /// （例如 "Hello, world!" 变成「世间之旅，你好！」），不加时则为
+  /// 「你好，世界！」。
   List<int> encode(String text) {
     final normalized = _normalizeWhitespace(text).trim();
     final ids = <int>[];
-    if (targetTokenId != null) ids.add(targetTokenId!);
     if (normalized.isNotEmpty) {
       for (final word in normalized.split(' ')) {
         if (word.isEmpty) continue;
@@ -149,30 +157,52 @@ class OpusTokenizer {
       ),
       (m) => m.group(1)!,
     );
-    // 中文标点前后不留空格。
+    // 标点前不留空格（兼容半角与全角标点）。
     text = text.replaceAllMapped(
-      RegExp(r'\s+([，。！？；：、）》】」』”’])'),
+      RegExp(r'\s+([,.!?;:，。！？；：、）》】」』”’])'),
       (m) => m.group(1)!,
     );
     text = text.replaceAllMapped(
       RegExp(r'([（《【「『“‘])\s+'),
       (m) => m.group(1)!,
     );
-    // 中文后面的半角标点统一转成全角，并去掉标点前的空格。
+    // 中文后面的半角标点统一转成全角；重复标点收敛为一个（"..." 保留省略号）。
     text = text.replaceAllMapped(
-      RegExp(r'([\u3400-\u9fff])\s*([,.;:!?])'),
+      RegExp(r'([\u3400-\u9fff])([,.;:!?]+)'),
       (m) {
-        final mark = switch (m.group(2)!) {
-          ',' => '，',
-          '.' => '。',
-          ';' => '；',
-          ':' => '：',
-          '!' => '！',
-          '?' => '？',
-          _ => m.group(2)!,
-        };
-        return '${m.group(1)}$mark';
+        final marks = m.group(2)!;
+        if (marks.length >= 2 && marks.split('').every((c) => c == '.')) {
+          return '${m.group(1)}……';
+        }
+        final converted = StringBuffer();
+        String? last;
+        for (var i = 0; i < marks.length; i++) {
+          final mark = switch (marks[i]) {
+            ',' => '，',
+            '.' => '。',
+            ';' => '；',
+            ':' => '：',
+            '!' => '！',
+            '?' => '？',
+            _ => marks[i],
+          };
+          if (mark == last) continue;
+          converted.write(mark);
+          last = mark;
+        }
+        return '${m.group(1)}$converted';
       },
+    );
+    // 收敛连续重复的全角标点。
+    text = text.replaceAllMapped(
+      RegExp(r'([，。！？；：])\1+'),
+      (m) => m.group(1)!,
+    );
+    // 顿号与中文标点后不保留多余空格。
+    text = text.replaceAll(RegExp(r'、\s+'), '、');
+    text = text.replaceAllMapped(
+      RegExp(r'([，。！？；：])\s+(?=[\u3400-\u9fff])'),
+      (m) => m.group(1)!,
     );
     // 中文与英文/数字之间保留一个空格，其余多余空白收拢。
     text = text.replaceAll(RegExp(r' {2,}'), ' ').trim();
@@ -183,6 +213,8 @@ class OpusTokenizer {
       input.replaceAll(RegExp(r'\s+'), ' ');
 
   List<int> _encodeWord(String word) {
+    final cached = _wordCache[word];
+    if (cached != null) return cached;
     final text = '▁$word';
     final n = text.length;
     final bestScore = List<double>.filled(n + 1, double.negativeInfinity);
@@ -218,6 +250,8 @@ class OpusTokenizer {
         bestIds[i + 1] = [...?bestIds[i], charId];
       }
     }
-    return bestIds[n] ?? [unkId];
+    final result = bestIds[n] ?? [unkId];
+    _wordCache[word] = result;
+    return result;
   }
 }
