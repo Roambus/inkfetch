@@ -13,8 +13,21 @@ class TailCostPolicy {
 
   const TailCostPolicy({
     this.maxDuplicateAmplification = 0.08,
-    this.minHedgeBytes = 16 * 1024,
+    // 尾段只剩几 KB 时也允许一条空闲连接低成本对冲；
+    // 原来 16KB 的下限会让最后几 KB 只能等慢连接超时。
+    this.minHedgeBytes = 1024,
   });
+
+  int _duplicateBudget(int totalMissingBytes) {
+    // 尾部字节总量很小时，按 8% 算出的预算可能不足 1KB；
+    // 给一个固定下限，避免“小尾巴永远不能对冲”的盲区。
+    final ratioBudget = (totalMissingBytes * maxDuplicateAmplification).round();
+    return math.max(32 * 1024, ratioBudget);
+  }
+
+  /// 新发一个请求的固定额外成本（建连复用、调度、响应头解析）。
+  /// 快速大流上如果不计这笔开销，会一路把分片拆到几 KB，请求数暴涨。
+  static const int _splitOverheadMs = 120;
 
   bool shouldSplit({
     required int remainingBytes,
@@ -29,15 +42,15 @@ class TailCostPolicy {
 
     // 这里拆出的是不重叠区间，不会重复传输整段数据。预算只限制同时
     // 在途的“同段复制”；已经超预算时，不再为普通提速发起尾段拆分。
-    final budget = (totalMissingBytes * maxDuplicateAmplification).round();
+    final budget = _duplicateBudget(totalMissingBytes);
     if (outstandingDuplicateBytes >= budget && remainingBytes < 256 * 1024) {
       return false;
     }
 
-    // 0 表示当前观测窗口没有落盘字节，不能把它当成“速度无限快”。
-    // 停滞分片由接管逻辑处理；这里只允许较大的区间换一条路径收口。
+    // 0 表示当前观测窗口没有落盘字节。停滞分片值得让空闲连接拆走一半，
+    // 但保留 8KB 下限：低于这个量级再拆只是把尾段打碎成大量小请求。
     final stalled = currentSpeedBps <= 0;
-    if (stalled) return remainingBytes >= 256 * 1024;
+    if (stalled) return remainingBytes >= 8 * 1024;
     final currentEtaMs = remainingBytes * 1000 ~/ currentSpeedBps;
     final half = (remainingBytes / 2).ceil();
     final helperSpeed = helperSpeedBps > 0 ? helperSpeedBps : currentSpeedBps;
@@ -45,8 +58,10 @@ class TailCostPolicy {
 
     // 原持有者负责前半段，辅助连接在一个 RTT 后负责后半段；两条分支
     // 是并行的，不能再把“整段交给辅助连接”的时间当成拆分后的耗时。
+    // 同时计入新请求的固定开销，避免高速连接把分片拆得过碎。
     final originalHalfEtaMs = half * 1000 ~/ currentSpeedBps;
-    final helperHalfEtaMs = rttMs + half * 1000 ~/ helperSpeed;
+    final helperHalfEtaMs =
+        rttMs + _splitOverheadMs + half * 1000 ~/ helperSpeed;
     final splitEtaMs = math.max(originalHalfEtaMs, helperHalfEtaMs);
     return splitEtaMs < currentEtaMs ||
         (currentEtaMs > 8000 && remainingBytes >= 64 * 1024);
@@ -62,14 +77,15 @@ class TailCostPolicy {
     required int totalMissingBytes,
   }) {
     if (duplicateCount >= 2) return false;
-    if (remainingBytes < minHedgeBytes) return false;
+    // 重复下载会同时重传整段；低于 4KB 的尾巴交给拆尾/接管更划算，
+    // 否则高速连接会为了几 KB 发出大量重复请求。
+    if (remainingBytes < math.max(minHedgeBytes, 4 * 1024)) return false;
     if (outstandingDuplicateBytes >= 2 * remainingBytes) return false;
-    final budget = (totalMissingBytes * maxDuplicateAmplification).round();
+    final budget = _duplicateBudget(totalMissingBytes);
     if (outstandingDuplicateBytes + remainingBytes > budget) return false;
     final currentEtaMs = currentSpeedBps > 0
         ? remainingBytes * 1000 ~/ currentSpeedBps
         : 60000;
-    if (currentSpeedBps <= 0 && remainingBytes < 256 * 1024) return false;
     final alternativeSpeed = math.max(1, bestAlternativeBps);
     final alternativeEtaMs = rttMs + remainingBytes * 1000 ~/ alternativeSpeed;
     return alternativeEtaMs + 250 < currentEtaMs;
@@ -83,9 +99,12 @@ class TailCostPolicy {
     required int outstandingDuplicateBytes,
     required int totalMissingBytes,
   }) {
-    if (duplicateCount >= 2 || remainingBytes < minHedgeBytes) return false;
+    if (duplicateCount >= 2 ||
+        remainingBytes < math.max(minHedgeBytes, 4 * 1024)) {
+      return false;
+    }
     if (outstandingDuplicateBytes + remainingBytes >
-        (totalMissingBytes * maxDuplicateAmplification).round()) {
+        _duplicateBudget(totalMissingBytes)) {
       return false;
     }
     return true;

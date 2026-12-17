@@ -583,7 +583,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.4.0-beta.4';
+  String currentAppVersion = '3.4.0-beta.5';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -765,9 +765,89 @@ class AppController extends ChangeNotifier {
     }, onError: (_) {});
   }
 
+  final Set<String> _desktopNotified = {};
+  bool _desktopProgressShown = false;
+
+  void _syncDesktopWindow() {
+    if (!DesktopWindow.isSupported) return;
+    for (final task in _tasks) {
+      if (task.deleteRequested) continue;
+      final phase = task.snapshot?.phase;
+      final name = task.snapshot?.filename ?? _basename(task.inputUrl);
+      if (phase == DownloadPhase.completed && _desktopNotified.add(task.taskId)) {
+        unawaited(
+          DesktopWindow.notify(title: '下载完成', body: name),
+        );
+      } else if (phase == DownloadPhase.failed &&
+          _desktopNotified.add(task.taskId)) {
+        unawaited(
+          DesktopWindow.notify(
+            title: '下载失败',
+            body: '$name\n${task.snapshot?.error ?? '请返回应用重试'}',
+          ),
+        );
+      } else if (phase == DownloadPhase.downloading ||
+          phase == DownloadPhase.preparing) {
+        // 重试后允许再次提醒成功/失败。
+        _desktopNotified.remove(task.taskId);
+      }
+    }
+    if (copyingToFolder) {
+      final total = _copyTotal;
+      _desktopProgressShown = true;
+      unawaited(
+        DesktopWindow.setTaskbarProgress(
+          done: _copyDone,
+          total: total,
+          state: total > 0 ? 'normal' : 'indeterminate',
+        ),
+      );
+      return;
+    }
+    final active = activeTasks;
+    if (active.isEmpty) {
+      if (_desktopProgressShown) {
+        _desktopProgressShown = false;
+        unawaited(DesktopWindow.setTaskbarProgress(done: 0, total: 0, state: 'none'));
+      }
+      return;
+    }
+    final selected = selectedTask;
+    final task = selected != null && selected.isActive ? selected : active.first;
+    final snap = task.snapshot;
+    if (snap == null) return;
+    var state = 'normal';
+    var done = snap.downloaded;
+    var total = snap.total;
+    switch (snap.phase) {
+      case DownloadPhase.preparing:
+        state = 'indeterminate';
+      case DownloadPhase.paused:
+        state = 'paused';
+      case DownloadPhase.verifying:
+        done = snap.verifiedBytes ?? 0;
+        total = snap.verifyTotalBytes ?? snap.total;
+        if (snap.verifiedBytes == null) state = 'indeterminate';
+      case DownloadPhase.cancelled:
+        state = 'none';
+      default:
+        break;
+    }
+    if (state != 'none' && total <= 0) state = 'indeterminate';
+    _desktopProgressShown = state != 'none';
+    unawaited(
+      DesktopWindow.setTaskbarProgress(
+        done: done,
+        total: total,
+        state: state,
+      ),
+    );
+  }
+
   void _safeNotify() {
     if (_disposed) return;
     _syncNotification();
+    _syncDesktopWindow();
     DesktopWindow.activeTaskCount = activeTaskCount;
     DesktopWindow.protectClose = settings.confirmCloseWithActiveTasks;
     notifyListeners();
@@ -1731,25 +1811,67 @@ class AppController extends ChangeNotifier {
       )
       .fold(0, (sum, task) => sum + task.maxConnections);
 
-  /// 每个 job 创建时领取自己的配额；其他活动任务已领取的部分先扣除，
-  /// 因此所有 job.maxConnections 之和不会超过全局软预算（且 ≤48）。
+  /// 每个 job 创建时领取自己的配额。
+  ///
+  /// 旧实现是「先到先得、后来者等待别人释放」，一个已启动的任务能把全部
+  /// 预算攥到结束；现在改为动态按活动任务均分：任务开始/结束/暂停/恢复、
+  /// 或者用户改了连接数时，重新计算每个任务的份额并热更新到运行中的 job。
+  /// 暂停的任务只保留 1 条，把连接让给还在下载的任务。
   int connectionQuotaFor(DownloadTaskSession task) {
-    final usedByOthers = _tasks
+    _rebalanceConnectionQuotas();
+    if (task.maxConnections > 0) return task.maxConnections;
+    return fairTaskConnections;
+  }
+
+  List<DownloadTaskSession> _quotaHolders() {
+    return _tasks
         .where(
-          (other) =>
-              other.taskId != task.taskId &&
-              !other.deleteRequested &&
-              (other.job != null || other.preparing || other.finishing),
+          (task) =>
+              !task.deleteRequested &&
+              (task.job != null || task.preparing),
         )
-        .fold(
-          0,
-          (sum, other) =>
-              sum +
-              (other.maxConnections > 0
-                  ? other.maxConnections
-                  : fairTaskConnections),
-        );
-    return math.min(fairTaskConnections, connectionBudget - usedByOthers);
+        .toList();
+  }
+
+  void _rebalanceConnectionQuotas() {
+    if (_disposed) return;
+    final holders = _quotaHolders();
+    if (holders.isEmpty) return;
+    final budget = connectionBudget;
+    final paused = holders
+        .where((task) => task.snapshot?.phase == DownloadPhase.paused)
+        .toList();
+    final pausedIds = paused.map((task) => task.taskId).toSet();
+    final working = holders
+        .where((task) => !pausedIds.contains(task.taskId))
+        .toList();
+    final quotas = <String, int>{};
+    if (working.isEmpty) {
+      // 全部暂停时每个任务留 1 条，恢复后会立刻重新分配。
+      for (final task in holders) {
+        quotas[task.taskId] = 1;
+      }
+    } else {
+      for (final task in paused) {
+        quotas[task.taskId] = 1;
+      }
+      final available = math.max(1, budget - paused.length);
+      final base = available ~/ working.length;
+      final remainder = available % working.length;
+      for (var i = 0; i < working.length; i++) {
+        quotas[working[i].taskId] = base + (i < remainder ? 1 : 0);
+      }
+    }
+    for (final task in holders) {
+      final quota = math.max(1, quotas[task.taskId] ?? 1);
+      if (task.maxConnections == quota) continue;
+      task.maxConnections = quota;
+      try {
+        task.job?.updateMaxConnections(quota);
+      } catch (_) {
+        // 测试或外部注入的轻量 job 实现可能没有配额接口，忽略即可。
+      }
+    }
   }
 
   /// 探测计划中的连接数是按单任务算出的；启动前必须按本任务配额缩减，
@@ -2026,40 +2148,18 @@ class AppController extends ChangeNotifier {
               _occupiesDownloadSlot(other),
         )
         .length;
-    if (runningCount >= settings.maxConcurrentTasks) {
+    final slotLimit = math.min(settings.maxConcurrentTasks, connectionBudget);
+    if (runningCount >= slotLimit) {
       task.queued = true;
       task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
         phase: DownloadPhase.paused,
-        error: '等待空闲下载槽（最多同时 ${settings.maxConcurrentTasks} 个任务）',
+        error: connectionBudget < settings.maxConcurrentTasks
+            ? '等待全局连接预算释放；当前所有任务共享最多 $connectionBudget 条连接'
+            : '等待空闲下载槽（最多同时 $slotLimit 个任务）',
       );
       await _upsertJournal(task);
       return false;
     }
-    final reservedByOthers = _tasks
-        .where(
-          (other) =>
-              other.taskId != task.taskId &&
-              !other.deleteRequested &&
-              _occupiesDownloadSlot(other),
-        )
-        .fold<int>(
-          0,
-          (sum, other) =>
-              sum +
-              (other.maxConnections > 0
-                  ? other.maxConnections
-                  : fairTaskConnections),
-        );
-    if (reservedByOthers >= connectionBudget) {
-      task.queued = true;
-      task.snapshot = (task.snapshot ?? _preparingSnapshot(task)).copyWith(
-        phase: DownloadPhase.paused,
-        error: '等待全局连接预算释放；所有任务共享最多 $connectionBudget 条连接',
-      );
-      await _upsertJournal(task);
-      return false;
-    }
-
     final network = await _ensureNetwork();
     if (_disposed || task.deleteRequested || task.cancelRequested) {
       if (task.deleteRequested) unawaited(_scheduleQueuedAndRecovery());
@@ -2253,6 +2353,7 @@ class AppController extends ChangeNotifier {
     task.probing = false;
     task.preparationMessage = '正在解析链接与可用下载源…';
     task.snapshot = _preparingSnapshot(task);
+    _rebalanceConnectionQuotas();
     _safeNotify();
     await _upsertJournal(task);
     if (!_preparationCurrent(task, preparationSeq) ||
@@ -2497,6 +2598,7 @@ class AppController extends ChangeNotifier {
     }
 
     task.job = job;
+    _rebalanceConnectionQuotas();
     _syncNotification();
     DownloadResult result;
     final running = job.run();
@@ -2520,6 +2622,7 @@ class AppController extends ChangeNotifier {
         task.job = null;
         task.jobFuture = null;
         task.finishing = true;
+        _rebalanceConnectionQuotas();
       }
     }
 
@@ -2797,6 +2900,7 @@ class AppController extends ChangeNotifier {
     task.activeRunGenerations.remove(generation);
     if (current) task.doneCompleter = null;
     if (completer != null && !completer.isCompleted) completer.complete();
+    _rebalanceConnectionQuotas();
     _safeNotify();
     unawaited(refreshIncompleteTasks());
     unawaited(_scheduleQueuedAndRecovery());
@@ -2820,6 +2924,7 @@ class AppController extends ChangeNotifier {
     );
     _emitNotice(message);
     await _upsertJournal(task);
+    _rebalanceConnectionQuotas();
     _safeNotify();
     await refreshIncompleteTasks();
   }
@@ -2944,6 +3049,29 @@ class AppController extends ChangeNotifier {
   Future<void> moveTaskUp(String taskId) => moveQueued(taskId, -1);
   Future<void> moveTaskDown(String taskId) => moveQueued(taskId, 1);
 
+  Future<void> reorderQueued(int oldIndex, int newIndex) async {
+    final queue = [...queueTasks];
+    if (oldIndex < 0 || oldIndex >= queue.length) return;
+    final moved = queue.removeAt(oldIndex);
+    // ReorderableListView.onReorderItem 传入的 newIndex 已经按移除后的列表
+    // 调整过，对应插入位置 0..queue.length。
+    final target = newIndex.clamp(0, queue.length);
+    if (target == oldIndex) {
+      queue.insert(oldIndex, moved);
+      return;
+    }
+    queue.insert(target, moved);
+    final iterator = queue.iterator;
+    for (var i = 0; i < _tasks.length; i++) {
+      if (_tasks[i].queued) {
+        iterator.moveNext();
+        _tasks[i] = iterator.current;
+      }
+    }
+    await _persistQueue();
+    _safeNotify();
+  }
+
   Future<void> pauseAllTasks() async {
     _allPaused = true;
     for (final task in _tasks) {
@@ -2970,6 +3098,7 @@ class AppController extends ChangeNotifier {
       }
       await _upsertJournal(task);
     }
+    _rebalanceConnectionQuotas();
     _emitNotice('已暂停全部任务；当前分片会安全保留');
     _safeNotify();
   }
@@ -2998,6 +3127,7 @@ class AppController extends ChangeNotifier {
       }
       await _upsertJournal(task);
     }
+    _rebalanceConnectionQuotas();
     _safeNotify();
     await _scheduleQueuedAndRecovery();
   }
@@ -3025,6 +3155,7 @@ class AppController extends ChangeNotifier {
         );
     }
     await _upsertJournal(task);
+    _rebalanceConnectionQuotas();
     _safeNotify();
   }
 
@@ -3066,6 +3197,7 @@ class AppController extends ChangeNotifier {
       await _persistQueue();
       await _scheduleQueuedAndRecovery();
     }
+    _rebalanceConnectionQuotas();
     _safeNotify();
   }
 
@@ -3680,6 +3812,16 @@ class AppController extends ChangeNotifier {
     copyProgress = 0;
     _safeNotify();
     try {
+      if (saveToTreeOverride == null && _copyTotal > 0) {
+        final available = await NativeBridge.availableTreeBytes(treeUri);
+        if (available != null && available < _copyTotal) {
+          return _FolderCopyResult(
+            error:
+                '所选文件夹所在存储空间不足：需要 ${_formatBytes(_copyTotal)}，'
+                '可用 ${_formatBytes(available)}',
+          );
+        }
+      }
       final save = saveToTreeOverride ?? NativeBridge.saveToTree;
       final saved = await save(
         srcPath: srcPath,
@@ -3699,6 +3841,15 @@ class AppController extends ChangeNotifier {
       _copyTotal = 0;
       _safeNotify();
     }
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    final kb = bytes / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    return '${(mb / 1024).toStringAsFixed(2)} GB';
   }
 
   /// 已下载文件不重新联网，只重新复制到 SAF。适用于授权暂时失效、
@@ -3941,6 +4092,7 @@ class AppController extends ChangeNotifier {
   Future<void> setMaxConnections(int value) async {
     settings.maxConnections = value.clamp(4, 48).toInt();
     await _store.saveSettings(settings);
+    _rebalanceConnectionQuotas();
     _safeNotify();
   }
 
@@ -3952,6 +4104,7 @@ class AppController extends ChangeNotifier {
         .mobileDataConfirmThresholdMb
         .clamp(0, 10240);
     await _store.saveSettings(settings);
+    _rebalanceConnectionQuotas();
     _safeNotify();
   }
 

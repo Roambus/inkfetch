@@ -208,6 +208,18 @@ class NativeBridge {
     }
   }
 
+  /// 查询 SAF tree 所在存储卷的可用字节数；无法判断时返回 null。
+  static Future<int?> availableTreeBytes(String treeUri) async {
+    if (!isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<int>('availableTreeSpace', {
+        'treeUri': treeUri,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 删除通过 SAF 保存的文档。授权失效或系统拒绝时抛异常，
   /// 调用方必须保留历史记录，不能把失败当成成功。
   static Future<bool> deleteSavedDocument(String uri) async {

@@ -177,11 +177,37 @@ class DesktopWindow {
     return value is bool ? value : null;
   }
 
+  /// 更新 Windows 任务栏进度条。state: none / normal / paused / indeterminate。
+  static Future<void> setTaskbarProgress({
+    required int done,
+    required int total,
+    String state = 'normal',
+  }) async {
+    if (!isSupported) return;
+    await _invoke('setTaskbarProgress', {
+      'done': done,
+      'total': total,
+      'state': state,
+    });
+  }
+
+  /// 弹出系统托盘气泡通知（下载完成/失败时使用）。
+  static Future<void> notify({required String title, required String body}) async {
+    if (!isSupported) return;
+    await _invoke('notify', {'title': title, 'body': body});
+  }
+
   /// 通道只在 Windows 运行时存在；测试环境或别的平台当作无操作。
-  static Future<Object?> _invoke(String method) async {
+  static Future<Object?> _invoke(
+    String method, [
+    Map<String, Object>? arguments,
+  ]) async {
     if (!isSupported) return null;
     try {
-      return await _channel.invokeMethod<Object?>(method);
+      return await _channel.invokeMethod<Object?>(
+        method,
+        arguments == null ? null : <String, Object>{...arguments},
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {

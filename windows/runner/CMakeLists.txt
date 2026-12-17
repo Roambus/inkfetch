@@ -63,6 +63,8 @@ target_link_libraries(${BINARY_NAME} PRIVATE "cabinet.lib")
 target_link_libraries(${BINARY_NAME} PRIVATE "wininet.lib")
 # SHFileOperation：将不再需要的下载文件移入系统回收站。
 target_link_libraries(${BINARY_NAME} PRIVATE "shell32.lib")
+# ITaskbarList3 任务栏进度条与托盘通知。
+target_link_libraries(${BINARY_NAME} PRIVATE "ole32.lib" "uuid.lib" "crypt32.lib")
 
 # 单文件版：引擎和插件 DLL 在运行时才解到临时目录，因此改成延迟加载，
 # 由 payload.cpp 里的 DelayLoadHook 按绝对路径 LoadLibrary。

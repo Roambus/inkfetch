@@ -86,12 +86,12 @@ $p.ExitCode
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-3.4.0-beta.4-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-3.4.0-beta.4-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-3.4.0-beta.4-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-3.4.0-beta.4-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-3.4.0-beta.4-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
-| `InkFetch-3.4.0-beta.4-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
+| `InkFetch-3.4.0-beta.5-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.4.0-beta.5-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.4.0-beta.5-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.4.0-beta.5-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.4.0-beta.5-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.4.0-beta.5-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 

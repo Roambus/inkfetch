@@ -10,6 +10,7 @@ import '../core/markdown_links.dart';
 import '../core/markdown_normalize.dart';
 import '../core/platform.dart';
 import '../core/translate/language_detect.dart';
+import '../core/translate/translation_engine.dart';
 import '../state/translation_controller.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -63,6 +64,8 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   String? _translated;
   String? _error;
   String _progress = '正在翻译…';
+  TranslationCancelToken? _cancelToken;
+  int _translationSeq = 0;
 
   bool get _canTranslate =>
       _source.trim().isNotEmpty && needsChineseTranslation(_source);
@@ -85,6 +88,9 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translated = null;
       _error = null;
       _progress = '正在翻译…';
+      _cancelToken?.cancel();
+      _cancelToken = null;
+      _translationSeq++;
       _prepareSource();
     }
   }
@@ -137,6 +143,9 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   Future<void> _translatePreview() async {
     final preview = _previewSlice.data;
     if (preview.trim().isEmpty) return;
+    final token = TranslationCancelToken();
+    final seq = ++_translationSeq;
+    _cancelToken = token;
     setState(() {
       _translating = true;
       _error = null;
@@ -146,9 +155,10 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       final result = await widget.translation.translateMarkdown(
         markdown: preview,
         discriminator: widget.discriminator,
+        cancelToken: token,
         onProgress: _updateProgress,
       );
-      if (!mounted) return;
+      if (!mounted || token.isCancelled || seq != _translationSeq) return;
       setState(() {
         _translatedPreview = result;
         if (!_expandable) _translated = result;
@@ -157,12 +167,18 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         _error = null;
       });
     } catch (error) {
+      if (token.isCancelled || seq != _translationSeq) return;
       _handleTranslationError(error);
+    } finally {
+      if (identical(_cancelToken, token)) _cancelToken = null;
     }
   }
 
   Future<void> _translateFull() async {
     if (_source.trim().isEmpty) return;
+    final token = TranslationCancelToken();
+    final seq = ++_translationSeq;
+    _cancelToken = token;
     setState(() {
       _translating = true;
       _error = null;
@@ -172,9 +188,10 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       final result = await widget.translation.translateMarkdown(
         markdown: _source,
         discriminator: widget.discriminator,
+        cancelToken: token,
         onProgress: _updateProgress,
       );
-      if (!mounted) return;
+      if (!mounted || token.isCancelled || seq != _translationSeq) return;
       setState(() {
         _translated = result;
         _translatedPreview = sliceMarkdownPreview(result).data;
@@ -183,8 +200,23 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         _error = null;
       });
     } catch (error) {
+      if (token.isCancelled || seq != _translationSeq) return;
       _handleTranslationError(error);
+    } finally {
+      if (identical(_cancelToken, token)) _cancelToken = null;
     }
+  }
+
+  void _cancelTranslation() {
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    _translationSeq++;
+    if (!mounted) return;
+    setState(() {
+      _translating = false;
+      _progress = '正在翻译…';
+      _error = null;
+    });
   }
 
   void _updateProgress(String message) {
@@ -197,8 +229,9 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
     setState(() {
       _translating = false;
       _translated = null;
-      _translatedPreview = null;
-      _showTranslation = false;
+      // 全文翻译失败时保留已经译好的预览，不让用户瞬间退回原文。
+      final keepPreview = _translatedPreview != null;
+      if (!keepPreview) _showTranslation = false;
       _error = error.toString();
     });
   }
@@ -339,19 +372,46 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
             if (_translating)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: const LinearProgressIndicator(minHeight: 2),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _progress,
-                        style: TextStyle(fontSize: 11.5, color: palette.muted),
-                      ),
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _progress,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: palette.muted,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          key: ValueKey(
+                            'doc-translate-cancel-${widget.discriminator}',
+                          ),
+                          onPressed: _cancelTranslation,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(44, 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: const Text(
+                            '取消',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -54,16 +54,20 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   AppController get c => widget.controller;
   AccelController get accel => widget.accel;
 
+  late final _ShellSignals _shell;
+
   @override
   void initState() {
     super.initState();
     _lastNoticeSeq = c.noticeSeq;
+    _shell = _ShellSignals(c);
     c.addListener(_onControllerChanged);
   }
 
   @override
   void dispose() {
     c.removeListener(_onControllerChanged);
+    _shell.dispose();
     _toastTimer.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -150,12 +154,12 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     return ListenableBuilder(
-      listenable: c,
+      listenable: _shell,
       builder: (context, _) => ReduceMotionScope(
         enabled: c.settings.reduceMotion,
         child: MediaQuery(
           data: media.copyWith(
-            textScaler: media.textScaler.clamp(maxScaleFactor: 1.3),
+            textScaler: media.textScaler.clamp(maxScaleFactor: 1.8),
           ),
           child: c.needsInitialFolder
               ? _FolderOnboarding(controller: c)
@@ -306,6 +310,115 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
       ),
     );
   }
+}
+
+/// 外壳只关心导航、关闭保护、提示条和窗口关闭协商这些低频状态。
+/// 下载进度每 300ms 通知一次时，它会比对快照并在无关字段变化时屏蔽通知，
+/// 避免整个 Scaffold、导航栏、标题栏跟着进度一起重建。
+class _ShellSignals extends ChangeNotifier {
+  final AppController controller;
+  late _ShellSnapshot _last;
+  bool _attached = false;
+
+  _ShellSignals(this.controller) {
+    _last = _read();
+    controller.addListener(_onChanged);
+    _attached = true;
+  }
+
+  _ShellSnapshot _read() {
+    final selected = controller.selectedTask;
+    return _ShellSnapshot(
+      tabIndex: controller.tabIndex,
+      downloadSection: controller.downloadSection,
+      needsInitialFolder: controller.needsInitialFolder,
+      reduceMotion: controller.settings.reduceMotion,
+      transferCount:
+          controller.incompleteTasks.length + controller.queuedUrls.length,
+      selectedTaskId: selected?.taskId,
+      selectedPhase: selected?.snapshot?.phase,
+      selectedRunning: selected?.isRunning ?? false,
+      selectedCanRetry: selected?.canRetry ?? false,
+      selectedHasSnapshot: selected?.snapshot != null,
+      hasRepositoryDetail: controller.repositoryDetail != null,
+      pendingUpdate: identical(controller.pendingUpdate, null) ? 0 : 1,
+    );
+  }
+
+  void _onChanged() {
+    final next = _read();
+    if (next == _last) return;
+    _last = next;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_attached) controller.removeListener(_onChanged);
+    super.dispose();
+  }
+}
+
+class _ShellSnapshot {
+  final int tabIndex;
+  final int downloadSection;
+  final bool needsInitialFolder;
+  final bool reduceMotion;
+  final int transferCount;
+  final String? selectedTaskId;
+  final DownloadPhase? selectedPhase;
+  final bool selectedRunning;
+  final bool selectedCanRetry;
+  final bool selectedHasSnapshot;
+  final bool hasRepositoryDetail;
+  final int pendingUpdate;
+
+  const _ShellSnapshot({
+    required this.tabIndex,
+    required this.downloadSection,
+    required this.needsInitialFolder,
+    required this.reduceMotion,
+    required this.transferCount,
+    required this.selectedTaskId,
+    required this.selectedPhase,
+    required this.selectedRunning,
+    required this.selectedCanRetry,
+    required this.selectedHasSnapshot,
+    required this.hasRepositoryDetail,
+    required this.pendingUpdate,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ShellSnapshot &&
+      other.tabIndex == tabIndex &&
+      other.downloadSection == downloadSection &&
+      other.needsInitialFolder == needsInitialFolder &&
+      other.reduceMotion == reduceMotion &&
+      other.transferCount == transferCount &&
+      other.selectedTaskId == selectedTaskId &&
+      other.selectedPhase == selectedPhase &&
+      other.selectedRunning == selectedRunning &&
+      other.selectedCanRetry == selectedCanRetry &&
+      other.selectedHasSnapshot == selectedHasSnapshot &&
+      other.hasRepositoryDetail == hasRepositoryDetail &&
+      other.pendingUpdate == pendingUpdate;
+
+  @override
+  int get hashCode => Object.hash(
+    tabIndex,
+    downloadSection,
+    needsInitialFolder,
+    reduceMotion,
+    transferCount,
+    selectedTaskId,
+    selectedPhase,
+    selectedRunning,
+    selectedCanRetry,
+    selectedHasSnapshot,
+    hasRepositoryDetail,
+    pendingUpdate,
+  );
 }
 
 /// 提示条：左边一个语义色点，右边一句话。点一下就收起。

@@ -5,6 +5,7 @@
 #include <flutter/encodable_value.h>
 #include <flutter/method_channel.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #include <memory>
 
@@ -28,8 +29,14 @@ class WindowChannel {
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+  bool EnsureTrayIcon();
+  void ShowTrayBalloon(const std::wstring& title, const std::wstring& body);
+
   HWND window_ = nullptr;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      secure_channel_;
+  bool tray_icon_added_ = false;
 };
 
 #endif  // RUNNER_WINDOW_CHANNEL_H_

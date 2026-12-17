@@ -8,7 +8,17 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
@@ -53,6 +63,21 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.inkfetch/secure"
+        ).setMethodCallHandler { call, result ->
+            try {
+                val value = call.argument<String>("value") ?: ""
+                when (call.method) {
+                    "protect" -> result.success(protectSecret(value))
+                    "unprotect" -> result.success(unprotectSecret(value))
+                    else -> result.notImplemented()
+                }
+            } catch (error: Throwable) {
+                result.error("secure_error", error.message ?: "安全存储失败", null)
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -89,6 +114,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "pickDirectory" -> launchDirectoryPicker(result)
+                    "availableTreeSpace" -> {
+                        val tree = call.argument<String>("treeUri")
+                        result.success(if (tree == null) null else treeAvailableBytes(tree))
+                    }
                     "saveToDirectory" -> {
                         val src = call.argument<String>("srcPath")
                         val tree = call.argument<String>("treeUri")
@@ -566,6 +595,14 @@ class MainActivity : FlutterActivity() {
         if (!source.isFile) {
             throw IllegalStateException("已下载的临时文件不存在，请重新下载")
         }
+        // 复制前做空间预检：避免复制到一半写满存储，留下半成品且临时文件
+        // 占着双份空间。只对本地主存储的 SAF tree 能可靠查询，其余返回 null。
+        val available = treeAvailableBytes(treeUriString)
+        if (available != null && source.length() > 0 && available < source.length()) {
+            throw IllegalStateException(
+                "所选文件夹所在存储空间不足：需要 ${formatBytes(source.length())}，可用 ${formatBytes(available)}"
+            )
+        }
         val documentUri = DocumentsContract.createDocument(
             contentResolver,
             directoryUri,
@@ -578,24 +615,34 @@ class MainActivity : FlutterActivity() {
         var lastEmittedAt = 0L
         emitProgress(0L, total)
         try {
-            source.inputStream().buffered(256 * 1024).use { input ->
-                val output = contentResolver.openOutputStream(documentUri)
-                    ?: throw IllegalStateException("无法写入所选文件夹")
-                output.buffered(256 * 1024).use { out ->
-                    val buffer = ByteArray(512 * 1024)
-                    while (true) {
-                        if (cancelCopy) throw CopyCancelledException()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        out.write(buffer, 0, read)
-                        done += read
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastEmittedAt >= COPY_EVENT_INTERVAL_MS) {
-                            lastEmittedAt = now
-                            emitProgress(done, total)
-                        }
+            // 1MB 大块顺序读写，去掉额外一层 Buffered 复制；SAF 复制阶段是
+            // 单线程纯 I/O，块越大越接近底层存储吞吐。
+            val input = source.inputStream()
+            val output = contentResolver.openOutputStream(documentUri, "w")
+                ?: throw IllegalStateException("无法写入所选文件夹")
+            try {
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    if (cancelCopy) throw CopyCancelledException()
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    done += read
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmittedAt >= COPY_EVENT_INTERVAL_MS) {
+                        lastEmittedAt = now
+                        emitProgress(done, total)
                     }
-                    out.flush()
+                }
+                output.flush()
+            } finally {
+                try {
+                    output.close()
+                } catch (_: Throwable) {
+                }
+                try {
+                    input.close()
+                } catch (_: Throwable) {
                 }
             }
             // 只在完整写入并 flush 后发送 100%；失败/取消不会误报完成。
@@ -625,6 +672,86 @@ class MainActivity : FlutterActivity() {
             "uri" to sharedUri.toString(),
             "name" to name
         )
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "inkfetch_translation_settings_key"
+        (store.getEntry(alias, null) as? KeyStore.SecretKeyEntry)?.secretKey?.let {
+            return it
+        }
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            "AndroidKeyStore"
+        )
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    /** 用 Android Keystore 中不可导出的 AES-GCM 密钥加密设置 JSON。 */
+    private fun protectSecret(plain: String): String {
+        if (plain.isEmpty()) return ""
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val iv64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+        val data64 = Base64.encodeToString(encrypted, Base64.NO_WRAP)
+        return "$iv64:$data64"
+    }
+
+    private fun unprotectSecret(encoded: String): String {
+        if (encoded.isEmpty()) return ""
+        val parts = encoded.split(":", limit = 2)
+        if (parts.size != 2) throw IllegalArgumentException("密文格式不正确")
+        val iv = Base64.decode(parts[0], Base64.DEFAULT)
+        val data = Base64.decode(parts[1], Base64.DEFAULT)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(data), Charsets.UTF_8)
+    }
+
+    /**
+     * 查询 SAF tree 所在存储卷的可用空间。
+     *
+     * 仅对系统“外部存储”提供方（primary 卷）做映射；云盘、U 盘等第三方
+     * DocumentsProvider 无法可靠拿到真实容量，返回 null 交给写入时兜底。
+     */
+    private fun treeAvailableBytes(treeUriString: String): Long? {
+        return try {
+            val tree = Uri.parse(treeUriString)
+            if (tree.authority != "com.android.externalstorage.documents") {
+                return null
+            }
+            val docId = DocumentsContract.getTreeDocumentId(tree)
+            val parts = docId.split(":", limit = 2)
+            if (parts.getOrNull(0) != "primary") return null
+            val relative = parts.getOrNull(1).orEmpty()
+            val base = Environment.getExternalStorageDirectory()
+            val dir = if (relative.isBlank()) base else File(base, relative)
+            val probe = if (dir.exists()) dir else base
+            StatFs(probe.path).availableBytes
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024) return String.format("%.1f MB", mb)
+        return String.format("%.2f GB", mb / 1024.0)
     }
 
     private fun mimeFor(path: String?, uri: Uri?): String {

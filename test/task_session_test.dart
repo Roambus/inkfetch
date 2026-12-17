@@ -99,6 +99,16 @@ class _FakeJob implements DownloadJob {
   bool completeOnCancel = true;
   int pauseCalls = 0;
   int resumeCalls = 0;
+  bool paused = false;
+  int lastQuota = 0;
+
+  @override
+  bool get isPaused => paused;
+
+  @override
+  void updateMaxConnections(int quota) {
+    lastQuota = quota;
+  }
 
   _FakeJob({
     required this.taskId,
@@ -137,10 +147,16 @@ class _FakeJob implements DownloadJob {
   }
 
   @override
-  void pause() => pauseCalls++;
+  void pause() {
+    pauseCalls++;
+    paused = true;
+  }
 
   @override
-  void resume() => resumeCalls++;
+  void resume() {
+    resumeCalls++;
+    paused = false;
+  }
 
   @override
   void cancelVerification() {}

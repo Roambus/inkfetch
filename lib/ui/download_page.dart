@@ -11,18 +11,225 @@ import 'theme.dart';
 import 'widgets.dart';
 import 'dialogs.dart';
 
+/// 任务芯片：状态点 + 文件名 + 进度条，切任务时一眼能看出哪个在跑/暂停/完成。
+class _TaskChip extends StatelessWidget {
+  final DownloadTaskSession task;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  const _TaskChip({
+    super.key,
+    required this.task,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final paletteColors = palette;
+    final snapshot = task.snapshot;
+    final phase = snapshot?.phase;
+    final double progress;
+    if (phase == DownloadPhase.completed) {
+      progress = 1;
+    } else if (phase == DownloadPhase.verifying &&
+        (snapshot?.verifyTotalBytes ?? 0) > 0) {
+      progress =
+          ((snapshot!.verifiedBytes ?? 0) / snapshot.verifyTotalBytes!).clamp(
+            0.0,
+            1.0,
+          );
+    } else {
+      progress = (snapshot?.progress ?? 0).clamp(0.0, 1.0);
+    }
+    final Color color;
+    final IconData icon;
+    final String statusText;
+    if (task.queued) {
+      color = paletteColors.muted;
+      icon = Icons.schedule_rounded;
+      statusText = '排队中';
+    } else {
+      switch (phase) {
+        case DownloadPhase.completed:
+          color = paletteColors.positive;
+          icon = Icons.check_circle_outline_rounded;
+          statusText = '已完成';
+        case DownloadPhase.failed:
+          color = paletteColors.danger;
+          icon = Icons.error_outline_rounded;
+          statusText = '失败';
+        case DownloadPhase.paused:
+          color = paletteColors.warning;
+          icon = Icons.pause_circle_outline_rounded;
+          statusText = '已暂停';
+        case DownloadPhase.verifying:
+          color = paletteColors.info;
+          icon = Icons.verified_outlined;
+          statusText = '校验 ${(progress * 100).round()}%';
+        case DownloadPhase.preparing:
+          color = paletteColors.info;
+          icon = Icons.manage_search_rounded;
+          statusText = '准备中';
+        case DownloadPhase.cancelled:
+          color = paletteColors.muted;
+          icon = Icons.cancel_outlined;
+          statusText = '已取消';
+        case DownloadPhase.downloading:
+        case null:
+          color = paletteColors.accent;
+          icon = Icons.downloading_rounded;
+          statusText = '${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%';
+      }
+    }
+    return ChoiceChip(
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      avatar: Icon(icon, size: 15, color: color),
+      label: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 210),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              snapshot?.filename ?? task.inputUrl,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 3),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 74,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: task.queued ? 0 : progress,
+                      minHeight: 3,
+                      backgroundColor: paletteColors.surfaceAlt,
+                      valueColor: AlwaysStoppedAnimation<Color>(color),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  statusText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: paletteColors.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 准备阶段的三步指示：解析链接 → 探测可用源 → 开始写入。
+class _PrepareStep extends StatelessWidget {
+  final String label;
+  final bool active;
+  final bool done;
+
+  const _PrepareStep({
+    required this.label,
+    required this.active,
+    required this.done,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final color = done
+        ? palette.positive
+        : active
+        ? palette.accent
+        : palette.faint;
+    return Expanded(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: active || done ? palette.ink : palette.faint,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 传输页：所有「正在发生」和「发生过」的下载都在这里。
 ///
 /// 顺序按用户此刻最关心的排：当前任务 → 队列 → 未完成 → 记录。
 /// 记录放在最后并默认折叠，因为它只是点缀。
-class TransfersPage extends StatelessWidget {
+class TransfersPage extends StatefulWidget {
   final AppController controller;
   const TransfersPage({super.key, required this.controller});
 
-  AppController get c => controller;
+  @override
+  State<TransfersPage> createState() => _TransfersPageState();
+}
+
+class _TransfersPageState extends State<TransfersPage> {
+  final ScrollController _taskChips = ScrollController();
+  String? _lastSelectedId;
+  int _lastTaskCount = 0;
+
+  AppController get c => widget.controller;
+
+  @override
+  void dispose() {
+    _taskChips.dispose();
+    super.dispose();
+  }
+
+  void _scheduleSelectedChipScroll() {
+    final selectedId = c.selectedTaskId;
+    final count = c.tasks.length;
+    if (selectedId == _lastSelectedId && count == _lastTaskCount) return;
+    _lastSelectedId = selectedId;
+    _lastTaskCount = count;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_taskChips.hasClients) return;
+      final index = c.tasks.indexWhere((task) => task.taskId == selectedId);
+      if (index < 0) return;
+      final target = (index * 128.0).clamp(
+        0.0,
+        _taskChips.position.maxScrollExtent,
+      );
+      _taskChips.animateTo(
+        target,
+        duration: Motion.durationOf(context, Motion.base),
+        curve: Motion.out,
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    _scheduleSelectedChipScroll();
     final snapshot = c.snapshot;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -126,34 +333,21 @@ class TransfersPage extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           SingleChildScrollView(
+            controller: _taskChips,
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
                 for (final task in c.tasks) ...[
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
+                    child: _TaskChip(
                       key: ValueKey('task-${task.taskId}'),
+                      task: task,
                       selected: task.taskId == c.selectedTaskId,
-                      onSelected: (_) => c.selectTask(task.taskId),
-                      avatar: Icon(
-                        task.job != null
-                            ? Icons.downloading_rounded
-                            : task.queued
-                            ? Icons.schedule_rounded
-                            : task.snapshot?.phase == DownloadPhase.completed
-                            ? Icons.check_circle_outline_rounded
-                            : Icons.description_outlined,
-                        size: 15,
-                      ),
-                      label: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 210),
-                        child: Text(
-                          task.snapshot?.filename ?? task.inputUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                      onSelected: () {
+                        HapticFeedback.selectionClick();
+                        c.selectTask(task.taskId);
+                      },
                     ),
                   ),
                 ],
@@ -382,7 +576,23 @@ class TransfersPage extends StatelessWidget {
           if (preparing) ...[
             const SizedBox(height: 22),
             Meter(value: null, height: 10),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _PrepareStep(label: '解析链接', active: !c.probing, done: c.probing),
+                _PrepareStep(
+                  label: '探测可用源',
+                  active: c.probing,
+                  done: !c.probing && c.snapshot?.phase != DownloadPhase.preparing,
+                ),
+                _PrepareStep(
+                  label: '开始写入',
+                  active: !c.probing,
+                  done: false,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             Text(
               c.probing && c.probeMessage.isNotEmpty
                   ? c.probeMessage
@@ -708,12 +918,12 @@ class TransfersPage extends StatelessWidget {
           ),
         if (snapshot.phase == DownloadPhase.preparing)
           OutlinedButton.icon(
-            onPressed: c.cancelDownload,
+            onPressed: () => _confirmCancel(context, snapshot, preparing: true),
             icon: const Icon(Icons.close_rounded, size: 16),
             label: const Text('取消准备'),
           ),
         if (running && snapshot.phase == DownloadPhase.downloading)
-          OutlinedButton.icon(
+          FilledButton.icon(
             onPressed: c.pauseDownload,
             icon: const Icon(Icons.pause_rounded, size: 15),
             label: const Text('暂停'),
@@ -739,9 +949,16 @@ class TransfersPage extends StatelessWidget {
           ),
         if (running && snapshot.phase != DownloadPhase.preparing)
           OutlinedButton.icon(
-            onPressed: c.cancelDownload,
+            key: const ValueKey('download-cancel-danger'),
+            onPressed: () => _confirmCancel(context, snapshot),
             icon: const Icon(Icons.close_rounded, size: 15),
-            label: const Text('取消'),
+            label: const Text('取消下载'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: palette.danger,
+              side: BorderSide(
+                color: palette.danger.withValues(alpha: 0.45),
+              ),
+            ),
           ),
         if (!running && done) ...[
           FilledButton.icon(
@@ -780,6 +997,45 @@ class TransfersPage extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  Future<void> _confirmCancel(
+    BuildContext context,
+    DownloadSnapshot snapshot, {
+    bool preparing = false,
+  }) async {
+    if (preparing) {
+      c.cancelDownload();
+      return;
+    }
+    final percent = '${(snapshot.progress * 100).clamp(0, 100).toStringAsFixed(0)}%';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('取消当前下载？'),
+        content: Text(
+          '已下载 $percent（${humanBytes(snapshot.downloaded)}）。'
+          '取消后未完成的临时分片会保留，之后仍可在传输页继续；确定要中止当前传输吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('继续下载'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppPalette.of(context).danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('取消下载'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    HapticFeedback.mediumImpact();
+    c.cancelDownload();
   }
 
   Future<void> _confirmDeletePartial(
@@ -965,61 +1221,115 @@ class TransfersPage extends StatelessWidget {
             title: '下载队列',
             subtitle: '当前任务结束后依次下载，共 ${c.queuedUrls.length} 个',
             trailing: TextButton(
-              onPressed: c.clearQueue,
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('清空下载队列？'),
+                    content: Text(
+                      '将移除队列中的 ${c.queueTasks.length} 个待下载链接，正在下载的任务不受影响。',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('保留'),
+                      ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppPalette.of(context).danger,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('清空队列'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true) {
+                  HapticFeedback.mediumImpact();
+                  c.clearQueue();
+                }
+              },
+              style: TextButton.styleFrom(foregroundColor: palette.danger),
               child: const Text('清空'),
             ),
           ),
           const SizedBox(height: 8),
-          for (var i = 0; i < c.queueTasks.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: palette.border),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: true,
+            itemCount: c.queueTasks.length,
+            onReorderItem: (oldIndex, newIndex) {
+              HapticFeedback.selectionClick();
+              c.reorderQueued(oldIndex, newIndex);
+            },
+            itemBuilder: (context, i) {
+              final task = c.queueTasks[i];
+              return Column(
+                key: ValueKey('queued-${task.taskId}'),
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: 20,
-                    child: Text(
-                      '${i + 1}',
-                      style: dataStyle(
-                        size: 10.5,
-                        weight: FontWeight.w400,
-                        color: palette.faint,
-                        letterSpacing: 0,
-                      ),
+                  if (i > 0) Divider(height: 1, color: palette.border),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 20,
+                          child: Text(
+                            '${i + 1}',
+                            style: dataStyle(
+                              size: 10.5,
+                              weight: FontWeight.w400,
+                              color: palette.faint,
+                              letterSpacing: 0,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            task.snapshot?.filename ?? task.inputUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: palette.muted,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '上移',
+                          onPressed: i == 0
+                              ? null
+                              : () => c.moveTaskUp(task.taskId),
+                          icon: const Icon(
+                            Icons.arrow_upward_rounded,
+                            size: 14,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '下移',
+                          onPressed: i == c.queueTasks.length - 1
+                              ? null
+                              : () => c.moveTaskDown(task.taskId),
+                          icon: const Icon(
+                            Icons.arrow_downward_rounded,
+                            size: 14,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '移出队列',
+                          onPressed: () => c.cancelQueued(i),
+                          icon: const Icon(Icons.close_rounded, size: 14),
+                        ),
+                      ],
                     ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      c.queueTasks[i].snapshot?.filename ??
-                          c.queueTasks[i].inputUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: palette.muted),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '上移',
-                    onPressed: i == 0
-                        ? null
-                        : () => c.moveTaskUp(c.queueTasks[i].taskId),
-                    icon: const Icon(Icons.arrow_upward_rounded, size: 14),
-                  ),
-                  IconButton(
-                    tooltip: '下移',
-                    onPressed: i == c.queueTasks.length - 1
-                        ? null
-                        : () => c.moveTaskDown(c.queueTasks[i].taskId),
-                    icon: const Icon(Icons.arrow_downward_rounded, size: 14),
-                  ),
-                  IconButton(
-                    tooltip: '移出队列',
-                    onPressed: () => c.cancelQueued(i),
-                    icon: const Icon(Icons.close_rounded, size: 14),
                   ),
                 ],
-              ),
-            ),
-          ],
+              );
+            },
+          ),
         ],
       ),
     );

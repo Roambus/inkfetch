@@ -25,7 +25,7 @@ import 'steal_policy.dart';
 /// 首个 range 响应头才真正开始传输（GitHub 约 50ms RTT，走代理更久），
 /// 再跑满一个可观测窗口。冷却太短 = 刚加完还没出数就再判一次，表现为同一个
 /// 测量窗口里连加两条，边际收益完全失真；太长则慢源攥着配额迟迟不吐出来。
-const Duration kAdaptiveCooldown = Duration(seconds: 5);
+const Duration kAdaptiveCooldown = Duration(milliseconds: 1800);
 
 /// 一个源在当前采样窗口的观测快照。
 ///

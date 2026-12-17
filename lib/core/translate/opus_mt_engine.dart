@@ -392,27 +392,43 @@ class OpusMtOnnxEngine implements TranslationEngine {
           await decoderInput.dispose();
         }
         try {
-          final logitsEntry = outputs.entries.firstWhere(
-            (entry) => entry.key == 'logits_last',
-            orElse: () => outputs.entries.firstWhere(
-              (entry) => entry.key == 'logits',
-              orElse: () => outputs.entries.first,
-            ),
-          );
-          final logits = logitsEntry.value;
-          final flat = await logits.asFlattenedList();
-          final vocabSize = tokenizer.vocabSize;
-          // 新版解码器只返回最后一步 logits；旧版返回整段序列。
-          final offset = flat.length <= vocabSize
-              ? 0
-              : (decoderIds.length - 1) * vocabSize;
-          var bestId = _decoderStartId;
-          var bestValue = double.negativeInfinity;
-          for (var i = 0; i < vocabSize; i++) {
-            final value = (flat[offset + i] as num).toDouble();
-            if (value > bestValue) {
-              bestValue = value;
-              bestId = i;
+          // v3 解码器会直接输出 next_token（模型内完成 argmax），不再需要把
+          // 65k 个 logits 传回 Dart 逐个比较；旧模型自动回退兼容。
+          OrtValue? nextTokenValue;
+          for (final entry in outputs.entries) {
+            if (entry.key == 'next_token') {
+              nextTokenValue = entry.value;
+              break;
+            }
+          }
+          int bestId;
+          if (nextTokenValue != null) {
+            final values = await nextTokenValue.asFlattenedList();
+            if (values.isEmpty) break;
+            bestId = (values.first as num).toInt();
+          } else {
+            final logitsEntry = outputs.entries.firstWhere(
+              (entry) => entry.key == 'logits_last',
+              orElse: () => outputs.entries.firstWhere(
+                (entry) => entry.key == 'logits',
+                orElse: () => outputs.entries.first,
+              ),
+            );
+            final logits = logitsEntry.value;
+            final flat = await logits.asFlattenedList();
+            final vocabSize = tokenizer.vocabSize;
+            // 新版解码器只返回最后一步 logits；旧版返回整段序列。
+            final offset = flat.length <= vocabSize
+                ? 0
+                : (decoderIds.length - 1) * vocabSize;
+            bestId = _decoderStartId;
+            var bestValue = double.negativeInfinity;
+            for (var i = 0; i < vocabSize; i++) {
+              final value = (flat[offset + i] as num).toDouble();
+              if (value > bestValue) {
+                bestValue = value;
+                bestId = i;
+              }
             }
           }
           if (bestId == _eosId) break;

@@ -86,23 +86,75 @@ abstract class _HttpTranslator implements TranslationEngine {
     _ownedClient = null;
   }
 
+  /// 发送请求并带有限重试：超时、连接抖动、429 限流、502/503/504 都会
+  /// 按指数退避重试（遵守 Retry-After，最长等 5 秒），最多 3 次尝试。
   Future<http.Response> _send(
     Future<http.Response> Function(http.Client client) call,
   ) async {
-    try {
-      return await call(
-        _client,
-      ).timeout(timeout ?? const Duration(seconds: 25));
-    } on TimeoutException {
-      throw const TranslationException('翻译服务请求超时，请检查网络或稍后重试');
-    } on SocketException {
-      throw const TranslationException('无法连接翻译服务，请检查网络或服务地址');
-    } on http.ClientException catch (error) {
-      throw TranslationException('翻译服务连接失败：${error.message}');
-    } catch (error) {
-      if (error is TranslationException) rethrow;
-      throw TranslationException('翻译请求失败：$error');
+    const maxAttempts = 3;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        final response = await call(
+          _client,
+        ).timeout(timeout ?? const Duration(seconds: 25));
+        final status = response.statusCode;
+        final retryable =
+            status == 429 || status == 502 || status == 503 || status == 504;
+        if (retryable && attempt < maxAttempts - 1) {
+          await Future<void>.delayed(
+            _retryDelay(response.headers['retry-after'], attempt),
+          );
+          continue;
+        }
+        return response;
+      } on TimeoutException {
+        if (attempt < maxAttempts - 1) {
+          await Future<void>.delayed(_backoff(attempt));
+          continue;
+        }
+        throw const TranslationException('翻译服务请求超时，请检查网络或稍后重试');
+      } on SocketException {
+        if (attempt < maxAttempts - 1) {
+          await Future<void>.delayed(_backoff(attempt));
+          continue;
+        }
+        throw const TranslationException('无法连接翻译服务，请检查网络或服务地址');
+      } on http.ClientException catch (error) {
+        if (attempt < maxAttempts - 1) {
+          await Future<void>.delayed(_backoff(attempt));
+          continue;
+        }
+        throw TranslationException('翻译服务连接失败：${error.message}');
+      } catch (error) {
+        if (error is TranslationException) rethrow;
+        throw TranslationException('翻译请求失败：$error');
+      }
     }
+    throw const TranslationException('翻译请求失败');
+  }
+
+  Duration _backoff(int attempt) =>
+      Duration(milliseconds: 350 * (1 << attempt));
+
+  Duration _retryDelay(String? retryAfter, int attempt) {
+    if (retryAfter != null) {
+      final seconds = int.tryParse(retryAfter.trim());
+      if (seconds != null && seconds >= 0) {
+        return Duration(
+          milliseconds: (seconds * 1000).clamp(200, 5000).toInt(),
+        );
+      }
+      try {
+        final date = HttpDate.parse(retryAfter);
+        final wait = date.difference(DateTime.now());
+        if (!wait.isNegative) {
+          return wait > const Duration(seconds: 5)
+              ? const Duration(seconds: 5)
+              : wait;
+        }
+      } catch (_) {}
+    }
+    return _backoff(attempt);
   }
 
   Map<String, dynamic> _jsonObject(http.Response response) {

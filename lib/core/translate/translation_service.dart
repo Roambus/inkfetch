@@ -144,16 +144,22 @@ class TranslationService {
     required String markdown,
     required TranslationSettings settings,
     String discriminator = '',
+    TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
     void Function(String translated)? onPartial,
   }) async {
+    cancelToken?.throwIfCancelled();
     if (markdown.trim().isEmpty || !needsChineseTranslation(markdown)) {
       return markdown;
     }
     final provider = settings.provider;
-    final signature = provider.isOnline
+    final baseSignature = provider.isOnline
         ? _onlineSignature(settings)
         : _offlineSignature();
+    final glossary = settings.glossary.trim();
+    final signature = glossary.isEmpty
+        ? baseSignature
+        : '$baseSignature|g:${sha256.convert(utf8.encode(glossary))}';
     final key = _cacheKey(
       signature: signature,
       discriminator: discriminator,
@@ -185,8 +191,10 @@ class TranslationService {
     late final _RunningTranslation task;
     final future = _translateAndCache(
       key: key,
+      signature: signature,
       markdown: markdown,
       settings: settings,
+      cancelToken: cancelToken,
       onProgress: onProgress,
       onPartial: (translated) => task.emitPartial(translated),
     );
@@ -205,8 +213,10 @@ class TranslationService {
 
   Future<String> _translateAndCache({
     required String key,
+    required String signature,
     required String markdown,
     required TranslationSettings settings,
+    TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
     required void Function(String translated) onPartial,
   }) async {
@@ -215,9 +225,11 @@ class TranslationService {
       final error = settings.validationError();
       if (error != null) throw TranslationException(error);
     } else {
-      if (!isLikelyEnglish(markdown)) {
+      // 中英混排文档由 MarkdownTranslator 做块级语言检测，只把英文块交给
+      // 离线模型；这里只拦完全没有英文的文档。
+      if (!RegExp(r'[A-Za-z]{2,}').hasMatch(markdown)) {
         throw const TranslationException(
-          '离线模型目前仅支持英文译中文；当前说明不是英文，请在「设置 → 翻译」中选择在线翻译 API',
+          '离线模型目前仅支持英文译中文；当前说明没有英文内容，请在「设置 → 翻译」中选择在线翻译 API',
         );
       }
       if (!await modelManager.isReady()) {
@@ -245,12 +257,17 @@ class TranslationService {
           engine,
           texts,
           sourceLang: sourceLang,
+          signature: signature,
+          parallelism: provider.isOnline ? 3 : 1,
+          cancelToken: cancelToken,
           onProgress: onProgress,
         ),
         onPartial: onPartial,
+        cancelToken: cancelToken,
       );
-      await cache.put(key, translated);
-      return translated;
+      final finalText = _applyGlossary(translated, settings.glossary);
+      await cache.put(key, finalText);
+      return finalText;
     } on TranslationException {
       rethrow;
     } catch (error) {
@@ -260,53 +277,136 @@ class TranslationService {
     }
   }
 
+  /// 术语表：每行 `原文=译文`；对译文里仍保留的原文词做替换（专有名词
+  /// 会被占位符原样保留，因此离线/在线都能可靠命中）。
+  String _applyGlossary(String text, String glossary) {
+    if (glossary.trim().isEmpty) return text;
+    var result = text;
+    for (final rawLine in glossary.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      final separator = line.indexOf('=');
+      if (separator <= 0 || separator >= line.length - 1) continue;
+      final source = line.substring(0, separator).trim();
+      final target = line.substring(separator + 1).trim();
+      if (source.isEmpty || target.isEmpty) continue;
+      result = result.replaceAll(
+        RegExp(RegExp.escape(source), caseSensitive: false),
+        target,
+      );
+    }
+    return result;
+  }
+
+  Future<int> cacheCount() => cache.count();
+
   Future<List<String>> _translateChunks(
     TranslationEngine engine,
     List<String> texts, {
     required String sourceLang,
+    String? signature,
+    int parallelism = 1,
+    TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
   }) async {
     if (texts.isEmpty) return const [];
+    final result = List<String>.filled(texts.length, '');
+    final missing = <int>[];
+    // 段落级翻译记忆：相同段落直接复用，不再请求引擎。
+    for (var i = 0; i < texts.length; i++) {
+      final cached = signature == null
+          ? null
+          : await cache.getParagraph(signature, texts[i]);
+      if (cached != null && cached.isNotEmpty) {
+        result[i] = cached;
+      } else {
+        missing.add(i);
+      }
+    }
+    if (missing.isEmpty) return result;
+
     final chunks = <List<int>>[];
     var current = <int>[];
     var currentChars = 0;
-    for (var i = 0; i < texts.length; i++) {
-      final length = texts[i].length;
+    for (final index in missing) {
+      final length = texts[index].length;
       if (current.isNotEmpty &&
           (current.length >= 40 || currentChars + length > 3200)) {
         chunks.add(current);
         current = [];
         currentChars = 0;
       }
-      current.add(i);
+      current.add(index);
       currentChars += length;
     }
     if (current.isNotEmpty) chunks.add(current);
 
-    final result = List<String>.filled(texts.length, '');
-    for (var c = 0; c < chunks.length; c++) {
-      final indices = chunks[c];
-      final input = [for (final index in indices) texts[index]];
-      List<String> output;
-      try {
-        output = await engine.translate(
-          input,
-          sourceLang: sourceLang,
-          targetLang: 'zh',
+    var nextChunk = 0;
+    var completedChunks = 0;
+    var firstError = false;
+    Future<void> translateWorker() async {
+      while (true) {
+        if (firstError) return;
+        cancelToken?.throwIfCancelled();
+        final index = nextChunk++;
+        if (index >= chunks.length) return;
+        final indices = chunks[index];
+        final input = [for (final i in indices) texts[i]];
+        List<String> output;
+        try {
+          output = await engine.translate(
+            input,
+            sourceLang: sourceLang,
+            targetLang: 'zh',
+          );
+        } on TranslationException {
+          firstError = true;
+          rethrow;
+        } catch (error) {
+          firstError = true;
+          throw TranslationException('翻译失败：$error');
+        }
+        if (output.length != input.length) {
+          firstError = true;
+          throw const TranslationException('翻译服务返回的结果数量不一致');
+        }
+        for (var j = 0; j < indices.length; j++) {
+          result[indices[j]] = output[j];
+        }
+        if (signature != null) {
+          for (var j = 0; j < indices.length; j++) {
+            if (output[j].trim().isNotEmpty) {
+              await cache.putParagraph(signature, input[j], output[j]);
+            }
+          }
+        }
+        completedChunks++;
+        if (chunks.length > 1) {
+          onProgress?.call('正在翻译 $completedChunks/${chunks.length}');
+        }
+      }
+    }
+
+    final workers = parallelism <= 1
+        ? 1
+        : (parallelism < chunks.length ? parallelism : chunks.length);
+    if (workers <= 1) {
+      await translateWorker();
+    } else {
+      // 在线引擎支持并发批次，缩短长文档总等待时间；结果仍按索引回填。
+      final futures = <Future<void>>[];
+      Object? error;
+      for (var i = 0; i < workers; i++) {
+        futures.add(
+          translateWorker().catchError((Object e) {
+            error ??= e;
+          }),
         );
-      } on TranslationException {
-        rethrow;
-      } catch (error) {
+      }
+      await Future.wait(futures);
+      if (error != null) {
+        if (error is TranslationException) throw error!;
         throw TranslationException('翻译失败：$error');
-      }
-      if (output.length != input.length) {
-        throw const TranslationException('翻译服务返回的结果数量不一致');
-      }
-      for (var j = 0; j < indices.length; j++) {
-        result[indices[j]] = output[j];
-      }
-      if (chunks.length > 1) {
-        onProgress?.call('正在翻译 ${c + 1}/${chunks.length}');
       }
     }
     return result;

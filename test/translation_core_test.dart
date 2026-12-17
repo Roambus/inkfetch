@@ -234,9 +234,10 @@ value = 1  # Set value
       expect(output, contains('<!-- Do not translate this comment -->'));
       expect(seen.join('\n'), isNot(contains('Do not translate')));
       expect(output, contains('| Flutter | 译 译 |'));
+      // 图片地址保持原样，alt 文本参与翻译。
       expect(
         output,
-        contains('![Badge](https://example.com/badge.svg)'),
+        contains('![译](https://example.com/badge.svg)'),
       );
     });
 

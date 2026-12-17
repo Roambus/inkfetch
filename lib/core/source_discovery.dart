@@ -85,7 +85,7 @@ Future<List<DiscoveredSource>> discoverDownloadSources({
       (HttpClient()
         ..connectionTimeout = timeout
         ..autoUncompress = false
-        ..userAgent = 'InkFetch/3.4.0-beta.4'
+        ..userAgent = 'InkFetch/3.4.0-beta.5'
         ..findProxy = HttpClient.findProxyFromEnvironment);
   try {
     final response = await _fetchDiscoveryResponse(
@@ -182,7 +182,7 @@ Future<_DiscoveryResponse?> _fetchDiscoveryResponse(
     request.followRedirects = false;
     request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/3.4.0-beta.4');
+    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/3.4.0-beta.5');
     final response = await request.close().timeout(timeout);
     final location = response.headers.value(HttpHeaders.locationHeader);
     final status = response.statusCode;
@@ -425,7 +425,7 @@ Future<List<Uri>> _discoverSourceForgeMirrors(
   try {
     final request = await client.getUrl(page).timeout(timeout);
     request.followRedirects = true;
-    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/3.4.0-beta.4');
+    request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/3.4.0-beta.5');
     final response = await request.close().timeout(timeout);
     if (response.statusCode != 200) {
       await _discardBody(response);

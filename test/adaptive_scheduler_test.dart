@@ -294,7 +294,11 @@ void main() {
       );
       expect(d.quotas, [4]);
       expect(d.coldUntil[0], now.add(kAdaptiveCooldown));
-      expect(kAdaptiveCooldown, const Duration(seconds: 5));
+      expect(
+        kAdaptiveCooldown,
+        lessThanOrEqualTo(const Duration(seconds: 2)),
+        reason: '冷却过长会让慢源长时间攥着配额不吐出来',
+      );
     });
 
     test('配额没变不留冷却', () {

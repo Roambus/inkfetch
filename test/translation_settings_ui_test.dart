@@ -101,6 +101,58 @@ void main() {
     expect(saved.openaiApiKey, 'sk-test');
   });
 
+  testWidgets('术语表对话框保存后关闭并按条数更新，保存设置后写入存储', (tester) async {
+    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final store = _MemoryStore();
+    final service = TranslationService(
+      store: store,
+      cache: TranslationCache(store: store),
+      apiEngineFactory: (_) => _FakeEngine(),
+    );
+    final controller = TranslationController(store: store, service: service)
+      ..loaded = true
+      ..settings = TranslationSettings();
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: TranslationSettingsCard(controller: controller),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('术语表：未设置'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('translation-glossary-edit')));
+    await tester.pumpAndSettle();
+    expect(find.text('保存术语'), findsOneWidget);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'InkFetch=墨取\nGitHub=GitHub',
+    );
+    await tester.tap(find.text('保存术语'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('保存术语'), findsNothing);
+    expect(find.text('术语表：已设置 2 条'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('translation-save')));
+    await tester.pumpAndSettle();
+    final saved = await TranslationSettingsStore(store: store).load();
+    expect(saved.glossary, 'InkFetch=墨取\nGitHub=GitHub');
+  });
+
   testWidgets('翻译 API 字段缺失时测试按钮给出校验提示且不保存', (tester) async {
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1;

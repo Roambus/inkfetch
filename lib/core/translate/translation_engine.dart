@@ -12,6 +12,16 @@ abstract class TranslationEngine {
   Future<void> dispose() async {}
 }
 
+/// 翻译取消令牌：用于卡片上的「取消」按钮尽早停止后续批次。
+class TranslationCancelToken {
+  bool _cancelled = false;
+  bool get isCancelled => _cancelled;
+  void cancel() => _cancelled = true;
+  void throwIfCancelled() {
+    if (_cancelled) throw const TranslationException('已取消翻译');
+  }
+}
+
 class TranslationException implements Exception {
   final String message;
 

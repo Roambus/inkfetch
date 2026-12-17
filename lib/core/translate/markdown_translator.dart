@@ -9,14 +9,18 @@
 /// * 翻译后校验占位符，若被引擎改写则退化为逐段翻译，保证结构不损坏。
 library;
 
+import 'translation_engine.dart';
+
 typedef TranslateBatch = Future<List<String>> Function(List<String> texts);
 
 Future<String> translateMarkdownDocument(
   String markdown,
   TranslateBatch translateBatch, {
   void Function(String markdown)? onPartial,
-}) =>
-    _MarkdownTranslator(translateBatch).run(markdown, onPartial: onPartial);
+  TranslationCancelToken? cancelToken,
+}) => _MarkdownTranslator(
+  translateBatch,
+).run(markdown, onPartial: onPartial, cancelToken: cancelToken);
 
 class _Part {
   final String text;
@@ -31,7 +35,26 @@ class _Unit {
   final List<int> dropLineIndexes;
   final List<_Part> parts;
 
-  _Unit(this.lineIndex, this.parts, [this.dropLineIndexes = const []]);
+  _Unit(this.lineIndex, List<_Part> rawParts, [this.dropLineIndexes = const []])
+    : parts = _mergeLiterals(rawParts);
+
+  /// 相邻 literal 合并成一个占位符：`**` 原来是两个 `*` literal，
+  /// 合并后只占一个标记，既减少占位符数量也降低模型改写概率。
+  static List<_Part> _mergeLiterals(List<_Part> raw) {
+    final merged = <_Part>[];
+    for (final part in raw) {
+      if (part.literal &&
+          merged.isNotEmpty &&
+          merged.last.literal) {
+        merged[merged.length - 1] = _Part.literal(
+          merged.last.text + part.text,
+        );
+      } else {
+        merged.add(part);
+      }
+    }
+    return merged;
+  }
 
   String get template {
     var literalIndex = 0;
@@ -61,24 +84,30 @@ class _Unit {
     ];
     for (var i = 0; i < literals.length; i++) {
       final token = _tokenForIndex(i);
-      final count = RegExp(token).allMatches(translated).length;
+      final count = _markerPattern(token).allMatches(translated).length;
       if (count != 1) return null;
     }
-    return translated.replaceAllMapped(
-      RegExp(r'⟦INKP([A-Z]+)X⟧'),
-      (match) {
-        final index = _indexFromAlpha(match.group(1) ?? '');
-        if (index == null || index < 0 || index >= literals.length) {
-          return match.group(0) ?? '';
-        }
-        return literals[index];
-      },
-    );
+    return translated.replaceAllMapped(_anyMarkerPattern, (match) {
+      final index = _indexFromAlpha(match.group(1) ?? '');
+      if (index == null || index < 0 || index >= literals.length) {
+        return match.group(0) ?? '';
+      }
+      return literals[index];
+    });
   }
 }
 
-/// 纯字母占位符，避免机器翻译把数字和字母拆开后误译占位符。
-String _tokenForIndex(int index) => '⟦INKP${_alphaForIndex(index)}X⟧';
+/// 方括号字母占位符：离线 OPUS-MT 分词器词表包含 `[`、`]` 与字母，
+/// 实测模型会原样保留 `[INKPAX]`；旧版 `⟦⟧` 不在词表里，会被拆成
+/// 未知字符导致占位符恢复几乎必然失败、整段退化为碎片翻译。
+String _tokenForIndex(int index) => '[INKP${_alphaForIndex(index)}X]';
+
+final RegExp _anyMarkerPattern = RegExp(r'\[\s*INKP([A-Z]+)X\s*\]');
+
+RegExp _markerPattern(String token) {
+  final inner = token.substring(1, token.length - 1);
+  return RegExp('\\[\\s*${RegExp.escape(inner)}\\s*\\]');
+}
 
 String _alphaForIndex(int index) {
   var value = index;
@@ -119,6 +148,7 @@ class _MarkdownTranslator {
   Future<String> run(
     String markdown, {
     void Function(String markdown)? onPartial,
+    TranslationCancelToken? cancelToken,
   }) async {
     final rawLines = markdown.split('\n');
     _lines
@@ -160,7 +190,7 @@ class _MarkdownTranslator {
           }
           if (group.length > 1) {
             final parts = _tokenizeProseLine(merged);
-            if (parts != null) {
+            if (parts != null && !_partsLookChinese(parts)) {
               final dropped = <int>[];
               for (final index in group.skip(1)) {
                 dropped.add(index);
@@ -173,7 +203,9 @@ class _MarkdownTranslator {
           }
         }
         final parts = _tokenizeProseLine(line);
-        if (parts != null) units.add(_Unit(i, parts));
+        if (parts != null && !_partsLookChinese(parts)) {
+          units.add(_Unit(i, parts));
+        }
       } else {
         final close = RegExp(r'^\s{0,3}(`{3,}|~{3,})\s*$').firstMatch(line);
         if (close != null &&
@@ -190,7 +222,9 @@ class _MarkdownTranslator {
           incomingBlock: blockCommentKind,
         );
         blockCommentKind = result.$2;
-        if (result.$1 != null) units.add(_Unit(i, result.$1!));
+        if (result.$1 != null && !_partsLookChinese(result.$1!)) {
+          units.add(_Unit(i, result.$1!));
+        }
       }
     }
 
@@ -210,6 +244,7 @@ class _MarkdownTranslator {
     var cursor = 0;
     var batchIndex = 0;
     while (cursor < templates.length) {
+      cancelToken?.throwIfCancelled();
       final batchSize = batchIndex == 0 ? 3 : 6;
       final end = (cursor + batchSize).clamp(0, templates.length).toInt();
       final batch = templates.sublist(cursor, end);
@@ -235,6 +270,7 @@ class _MarkdownTranslator {
       }
 
       if (failed.isNotEmpty) {
+        cancelToken?.throwIfCancelled();
         final texts = <String>[];
         for (final unit in failed) {
           texts.addAll(unit.textParts);
@@ -263,6 +299,28 @@ class _MarkdownTranslator {
     }
 
     return _compose();
+  }
+
+  /// 块级语言检测：一段文本里汉字占比达到中文正文水平就保留原文，
+  /// 避免中英混排的 README 把中文段落再次送去英译中。
+  static bool _partsLookChinese(List<_Part> parts) {
+    var han = 0;
+    var latin = 0;
+    for (final part in parts) {
+      if (part.literal) continue;
+      for (final rune in part.text.runes) {
+        if ((rune >= 0x3400 && rune <= 0x4DBF) ||
+            (rune >= 0x4E00 && rune <= 0x9FFF)) {
+          han++;
+        } else if ((rune >= 0x41 && rune <= 0x5A) ||
+            (rune >= 0x61 && rune <= 0x7A)) {
+          latin++;
+        }
+      }
+    }
+    final letters = han + latin;
+    if (letters < 4) return false;
+    return han >= 3 && han / letters >= 0.4;
   }
 
   /// 是否是可以与相邻行合并为一个段落的普通正文行。
@@ -351,12 +409,28 @@ class _MarkdownTranslator {
         }
       }
 
-      // 图片整块保留（徽章、图标等不应被翻译）。
+      // 图片：地址保持原样，alt 文本可翻译（徽章图标保持原文）。
       if (char == '!' && index + 1 < line.length && line[index + 1] == '[') {
         final end = _findClosingParenAfterBracket(line, index + 1);
         if (end != null) {
           flushText();
-          parts.add(_Part.literal(line.substring(index, end)));
+          final boundary = line.indexOf('](', index + 1);
+          final alt = boundary > index
+              ? line.substring(index + 2, boundary)
+              : '';
+          final altParts = alt.trim().isEmpty
+              ? const <_Part>[]
+              : _tokenizeInlineText(alt);
+          final hasAltText = altParts.any(
+            (p) => !p.literal && p.text.trim().isNotEmpty,
+          );
+          if (!hasAltText) {
+            parts.add(_Part.literal(line.substring(index, end)));
+          } else {
+            parts.add(const _Part.literal('!['));
+            parts.addAll(altParts);
+            parts.add(_Part.literal(line.substring(boundary, end)));
+          }
           index = end;
           continue;
         }
@@ -507,6 +581,10 @@ class _MarkdownTranslator {
       RegExp(r'\b[A-Za-z]*[a-z][A-Z][A-Za-z0-9]*\b'),
       // 全大写缩写（API、README、SHA 等）。
       RegExp(r'\b[A-Z][A-Z0-9]{2,}(?:[-_][A-Z0-9]+)*\b'),
+      // 两字母技术缩写（PR/UI/CI 等）；排除常见英文介词/代词。
+      RegExp(
+        r'\b(?:PR|UI|UX|CI|CD|OS|DB|IO|AI|ID|IP|QA|AR|VR|2D|3D)\b',
+      ),
       // 常见技术专有名词固定写法。
       RegExp(
         r'\b(?:GitHub|GitLab|Flutter|Dart|Android|Windows|Linux|macOS|iOS|'
@@ -629,7 +707,9 @@ class _MarkdownTranslator {
       final leading = RegExp(r'^\s*').firstMatch(rawText)!.group(0)!;
       final trailing = RegExp(r'\s*$').firstMatch(rawText)!.group(0)!;
       final core = rawText.trim();
-      if (core.isEmpty || !_hasTranslatableComment(core)) {
+      if (core.isEmpty ||
+        !_hasTranslatableComment(core) ||
+        _isDirectiveComment(core)) {
         flushLiteral();
         buffer
           ..write(prefixLiteral)
@@ -732,16 +812,38 @@ class _MarkdownTranslator {
         }
       }
 
-      if (style == _CommentStyle.unknownHash && char == '#') {
-        final trimmed = line.substring(index).trimLeft();
-        if (trimmed.startsWith('# ') || trimmed == '#') {
-          final atBoundary =
-              index == 0 || RegExp(r'\s').hasMatch(line[index - 1]);
-          if (atBoundary) {
-            flushLiteral();
-            addComment(line.substring(index + 1), '#', '');
+      if (style == _CommentStyle.unknownHash) {
+        // 无语言标记的代码块同时识别 `//`、`/* */` 和行首 `# ` 注释。
+        if (line.startsWith('//', index)) {
+          flushLiteral();
+          addComment(line.substring(index + 2), '//', '');
+          index = line.length;
+          continue;
+        }
+        if (line.startsWith('/*', index)) {
+          final end = line.indexOf('*/', index + 2);
+          flushLiteral();
+          if (end < 0) {
+            addComment(line.substring(index + 2), '/*', '');
             index = line.length;
-            continue;
+            block = _BlockComment.cBlock;
+          } else {
+            addComment(line.substring(index + 2, end), '/*', ' */');
+            index = end + 2;
+          }
+          continue;
+        }
+        if (char == '#') {
+          final trimmed = line.substring(index).trimLeft();
+          if (trimmed.startsWith('# ') || trimmed == '#') {
+            final atBoundary =
+                index == 0 || RegExp(r'\s').hasMatch(line[index - 1]);
+            if (atBoundary) {
+              flushLiteral();
+              addComment(line.substring(index + 1), '#', '');
+              index = line.length;
+              continue;
+            }
           }
         }
       }
@@ -814,9 +916,27 @@ class _MarkdownTranslator {
         s.startsWith('#define') ||
         s.startsWith('#if') ||
         s.startsWith('#endif') ||
+        s.startsWith('#else') ||
+        s.startsWith('#elif') ||
+        s.startsWith('#undef') ||
         s.startsWith('#pragma') ||
-        s.startsWith('#import');
+        s.startsWith('#import') ||
+        s.startsWith('#error') ||
+        s.startsWith('#warning') ||
+        s.startsWith('#line') ||
+        s.startsWith('#region') ||
+        s.startsWith('#endregion');
   }
+
+  static final RegExp _directivePattern = RegExp(
+    r'^(?:ignore|ignore_for_file|noqa|type\s*:\s*ignore|prettier-ignore|'
+    r'@ts-ignore|@ts-expect-error|eslint-|dart format|region|endregion|'
+    r'go:|nolint)',
+    caseSensitive: false,
+  );
+
+  static bool _isDirectiveComment(String text) =>
+      _directivePattern.hasMatch(text.trim());
 
   static bool _hasTranslatableComment(String text) {
     // 纯符号、分隔线、URL 等不当作可翻译注释。
@@ -828,7 +948,8 @@ class _MarkdownTranslator {
   }
 
   static _CommentStyle _commentStyle(String language) {
-    if (language.isEmpty) return _CommentStyle.cLike;
+    // 没写语言标记的代码块三种注释前缀都可能出现，不再默认只认 `//`。
+    if (language.isEmpty) return _CommentStyle.unknownHash;
     const hash = {
       'python',
       'py',

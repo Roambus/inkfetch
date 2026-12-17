@@ -24,6 +24,7 @@ class TranslationController extends ChangeNotifier {
   bool loaded = false;
   Future<void>? _loadFuture;
   Future<void>? _downloadFuture;
+  OfflineDownloadCancelToken? _modelCancelToken;
   bool _downloading = false;
 
   TranslationController({
@@ -81,6 +82,7 @@ class TranslationController extends ChangeNotifier {
   Future<String> translateMarkdown({
     required String markdown,
     required String discriminator,
+    TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
     void Function(String translated)? onPartial,
   }) async {
@@ -95,6 +97,7 @@ class TranslationController extends ChangeNotifier {
       markdown: markdown,
       settings: settings,
       discriminator: discriminator,
+      cancelToken: cancelToken,
       onProgress: onProgress,
       onPartial: onPartial,
     );
@@ -130,14 +133,25 @@ class TranslationController extends ChangeNotifier {
   }) {
     final existing = _downloadFuture;
     if (existing != null) return existing;
-    final future = _runDownload(onProgress);
+    final token = OfflineDownloadCancelToken();
+    _modelCancelToken = token;
+    final future = _runDownload(onProgress, token);
     _downloadFuture = future;
     return future.whenComplete(() {
       if (identical(_downloadFuture, future)) _downloadFuture = null;
+      if (identical(_modelCancelToken, token)) _modelCancelToken = null;
     });
   }
 
-  Future<void> _runDownload(void Function(String message)? onProgress) async {
+  /// 取消正在进行的离线模型下载；已下载的分片会保留，下次可续传。
+  void cancelModelDownload() {
+    _modelCancelToken?.cancel();
+  }
+
+  Future<void> _runDownload(
+    void Function(String message)? onProgress,
+    OfflineDownloadCancelToken cancelToken,
+  ) async {
     _downloading = true;
     modelStatus = const OfflineModelStatus(
       OfflineModelState.downloading,
@@ -159,7 +173,10 @@ class TranslationController extends ChangeNotifier {
     }
 
     try {
-      await _modelManager.download(onStatus: report);
+      await _modelManager.download(
+        onStatus: report,
+        cancelToken: cancelToken,
+      );
       modelStatus = const OfflineModelStatus(
         OfflineModelState.ready,
         progress: 1,
@@ -170,7 +187,9 @@ class TranslationController extends ChangeNotifier {
       unawaited(service.warmUpOffline());
     } on TranslationException catch (error) {
       modelStatus = OfflineModelStatus(
-        OfflineModelState.failed,
+        error.message.contains('已取消')
+            ? OfflineModelState.paused
+            : OfflineModelState.failed,
         message: error.message,
       );
       notifyListeners();
@@ -196,6 +215,8 @@ class TranslationController extends ChangeNotifier {
   }
 
   Future<void> clearCache() => _cache.clear();
+
+  Future<int> cacheCount() => _cache.count();
 
   @override
   void dispose() {

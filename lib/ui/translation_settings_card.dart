@@ -27,15 +27,74 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
   String? _testMessage;
   bool _testOk = false;
   bool _busyModel = false;
+  int _cacheCount = 0;
   final Set<String> _visibleSecrets = {};
 
   TranslationController get _t => widget.controller;
+
+  static int _glossaryLineCount(String glossary) {
+    return glossary
+        .split(RegExp(r'\r?\n'))
+        .where((line) => line.trim().contains('='))
+        .length;
+  }
+
+  Future<void> _editGlossary(BuildContext context) async {
+    final controller = TextEditingController(text: _draft.glossary);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('编辑术语表'),
+        content: SizedBox(
+          width: 420,
+          child: TextField(
+            controller: controller,
+            maxLines: 7,
+            minLines: 4,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(
+              labelText: '每行一条：原文=译文',
+              hintText: 'InkFetch=墨取\nGitHub=GitHub',
+              alignLabelWithHint: true,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('保存术语'),
+          ),
+        ],
+      ),
+    );
+    // 等对话框退场动画结束再释放输入控制器，否则关闭中的 TextField
+    // 仍会读取已释放的 controller，导致弹窗卡在关闭途中。
+    Future<void>.delayed(
+      const Duration(milliseconds: 350),
+      controller.dispose,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _draft.glossary = result;
+      _dirty = true;
+    });
+  }
+
+  Future<void> _refreshCacheCount() async {
+    final count = await _t.cacheCount();
+    if (mounted) setState(() => _cacheCount = count);
+  }
 
   @override
   void initState() {
     super.initState();
     _draft = _t.settings.clone();
     _t.addListener(_onChanged);
+    _refreshCacheCount();
     if (!_t.loaded) {
       _t.ensureLoaded().then((_) {
         if (mounted && !_dirty) _syncDraftFromController(force: true);
@@ -109,7 +168,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
       if (mounted) {
         setState(() {
           _testOk = false;
-          _testMessage = '测试失败：$error';
+          _testMessage = '${test ? '测试' : '保存'}失败：$error';
         });
       }
     } finally {
@@ -281,23 +340,45 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                 child: Text(_testing ? '测试中…' : '保存并测试'),
               ),
               TextButton(
+                key: const ValueKey('translation-cache-clear'),
                 onPressed: () async {
                   await _t.clearCache();
+                  await _refreshCacheCount();
                   if (!context.mounted) return;
                   ScaffoldMessenger.of(
                     context,
                   ).showSnackBar(const SnackBar(content: Text('翻译缓存已清空')));
                 },
-                child: const Text('清除翻译缓存'),
+                child: Text(
+                  _cacheCount > 0 ? '清除翻译缓存（$_cacheCount 篇）' : '清除翻译缓存',
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _glossaryLineCount(_draft.glossary) == 0
+                      ? '术语表：未设置（可用于固定专有名词译法）'
+                      : '术语表：已设置 ${_glossaryLineCount(_draft.glossary)} 条',
+                  style: TextStyle(fontSize: 12, color: palette.muted),
+                ),
+              ),
+              TextButton(
+                key: const ValueKey('translation-glossary-edit'),
+                onPressed: () => _editGlossary(context),
+                child: const Text('编辑术语表'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
           Text(
-            'API Key/Secret 与下载设置一样仅保存在本机，未加密。'
-            '使用在线翻译时，需要翻译的说明文本片段会发送给所选服务商；'
-            '代码块、链接地址和受保护的专有名词不会发送。',
-            style: TextStyle(fontSize: 11, color: palette.faint, height: 1.55),
+            'API Key/Secret 保存在本机，并使用系统密钥加密（Windows DPAPI / '
+            'Android Keystore）。使用在线翻译时，需要翻译的说明文本片段会发送给'
+            '所选服务商；代码块、链接地址和受保护的专有名词不会发送。',
+            style: TextStyle(fontSize: 11.5, color: palette.faint, height: 1.55),
           ),
         ],
       ),
@@ -319,6 +400,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
       OfflineModelState.verifying => status.message ?? '正在校验模型',
       OfflineModelState.extracting => status.message ?? '正在解压模型',
       OfflineModelState.failed => status.message ?? '离线模型状态异常',
+      OfflineModelState.paused => status.message ?? '已取消下载，进度已保存，可继续下载',
       OfflineModelState.missing => '尚未下载，首次使用前需要下载模型包',
     };
     return Column(
@@ -393,9 +475,21 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                             )
                           : const Icon(Icons.download_rounded, size: 17),
                       label: Text(
-                        downloading ? '正在下载模型…' : '下载离线模型',
+                        downloading
+                            ? '正在下载模型…'
+                            : status.state == OfflineModelState.paused
+                            ? '继续下载模型'
+                            : '下载离线模型',
                       ),
                     ),
+                    if (downloading) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        key: const ValueKey('translation-model-cancel'),
+                        onPressed: _t.cancelModelDownload,
+                        child: const Text('取消'),
+                      ),
+                    ],
                   ],
                 ],
               ),

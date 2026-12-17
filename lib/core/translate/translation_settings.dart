@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../kv_store.dart';
+import '../secret_codec.dart';
 
 /// 翻译源。设置页固定选择其中一个，不做自动切换。
 enum TranslationProvider {
@@ -90,6 +91,9 @@ class TranslationSettings {
   String libreUrl;
   String libreApiKey;
 
+  /// 用户术语表：每行 `原文=译文`。译文输出后把仍保留的原文词替换成指定译法。
+  String glossary;
+
   TranslationSettings({
     this.provider = TranslationProvider.offline,
     this.deeplKey = '',
@@ -113,6 +117,7 @@ class TranslationSettings {
     this.openaiModel = 'gpt-4o-mini',
     this.libreUrl = '',
     this.libreApiKey = '',
+    this.glossary = '',
   });
 
   TranslationSettings clone() =>
@@ -187,6 +192,7 @@ class TranslationSettings {
     'openaiModel': openaiModel,
     'libreUrl': libreUrl,
     'libreApiKey': libreApiKey,
+    'glossary': glossary,
   };
 
   factory TranslationSettings.fromJson(Map<String, dynamic> json) {
@@ -229,6 +235,7 @@ class TranslationSettings {
       openaiModel: text('openaiModel', 'gpt-4o-mini'),
       libreUrl: text('libreUrl'),
       libreApiKey: text('libreApiKey'),
+      glossary: text('glossary'),
     );
   }
 }
@@ -242,8 +249,15 @@ class TranslationSettingsStore {
 
   Future<TranslationSettings> load() async {
     try {
-      final raw = await _store.read(storageKey);
+      var raw = await _store.read(storageKey);
       if (raw == null || raw.isEmpty) return TranslationSettings();
+      if (raw.startsWith(SecretCodec.prefix)) {
+        final decrypted = await SecretCodec.unprotect(
+          raw.substring(SecretCodec.prefix.length),
+        );
+        if (decrypted == null) return TranslationSettings();
+        raw = decrypted;
+      }
       final json = jsonDecode(raw);
       if (json is! Map<String, dynamic>) return TranslationSettings();
       return TranslationSettings.fromJson(json);
@@ -253,6 +267,11 @@ class TranslationSettingsStore {
   }
 
   Future<void> save(TranslationSettings settings) async {
-    await _store.write(storageKey, jsonEncode(settings.toJson()));
+    var raw = jsonEncode(settings.toJson());
+    final encrypted = await SecretCodec.protect(raw);
+    if (encrypted != null) {
+      raw = '${SecretCodec.prefix}$encrypted';
+    }
+    await _store.write(storageKey, raw);
   }
 }

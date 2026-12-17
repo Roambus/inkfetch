@@ -525,7 +525,12 @@ class _PressableState extends State<Pressable> {
                 hoverColor: palette.ink.withValues(alpha: 0.05),
                 focusColor: palette.accent.withValues(alpha: 0.14),
                 highlightColor: palette.ink.withValues(alpha: 0.08),
-                onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+                onTapDown: enabled
+                    ? (_) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _down = true);
+                      }
+                    : null,
                 onTapUp: enabled ? (_) => setState(() => _down = false) : null,
                 onTapCancel: enabled
                     ? () => setState(() => _down = false)

@@ -226,7 +226,9 @@ class AppPalette {
       dark ? const Color(0xFF4A443B) : const Color(0xFFC4BBA8);
   Color get ink => dark ? const Color(0xFFF3EFE6) : const Color(0xFF1B1A17);
   Color get muted => dark ? const Color(0xFFABA394) : const Color(0xFF5E584D);
-  Color get faint => dark ? const Color(0xFF7B7466) : const Color(0xFF8D8676);
+  // faint 用于辅助说明/状态文字；浅色/深色下都要保证对表面色对比度接近
+  // WCAG AA 4.5:1，避免小字号在纸色底上发虚。
+  Color get faint => dark ? const Color(0xFF9A9384) : const Color(0xFF6E6759);
 
   Color get accent => dark ? const Color(0xFFE9654B) : kCinnabar;
   Color get positive =>

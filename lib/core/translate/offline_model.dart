@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:archive/archive_io.dart';
@@ -45,12 +46,12 @@ class OfflineModelSpec {
 const OfflineModelSpec opusMtEnZhModel = OfflineModelSpec(
   id: 'opus-mt-en-zh-q8',
   displayName: '英译中离线模型（OPUS-MT int8）',
-  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v2.zip',
+  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v3.zip',
   downloadUrl:
       'https://github.com/Roambus/inkfetch/releases/download/'
-      'translation-model-v2/InkFetch-translate-opus-mt-en-zh-q8-v2.zip',
-  sha256: '6fbc05b677c16251560d245b7d664dbed426e1810dbc3711cc93160bd70785ef',
-  sizeBytes: 80691477,
+      'translation-model-v3/InkFetch-translate-opus-mt-en-zh-q8-v3.zip',
+  sha256: 'f15c6a101ddc3e56192cd98152a7718f6c623494f7185570a94da48bad383bc9',
+  sizeBytes: 80690627,
   requiredFiles: [
     'encoder_model_quantized.onnx',
     'decoder_last_logits_quantized.onnx',
@@ -58,7 +59,31 @@ const OfflineModelSpec opusMtEnZhModel = OfflineModelSpec(
   ],
 );
 
-enum OfflineModelState { missing, downloading, verifying, extracting, ready, failed }
+enum OfflineModelState {
+  missing,
+  downloading,
+  verifying,
+  extracting,
+  ready,
+  failed,
+  paused,
+}
+
+/// 模型下载的取消令牌；取消后保留 `.part` 与分片完成记录，下次可续传。
+class OfflineDownloadCancelToken {
+  bool _cancelled = false;
+  bool get isCancelled => _cancelled;
+  void cancel() => _cancelled = true;
+  void throwIfCancelled() {
+    if (_cancelled) throw const OfflineModelCancelledException();
+  }
+}
+
+class OfflineModelCancelledException implements Exception {
+  const OfflineModelCancelledException();
+  @override
+  String toString() => '已取消下载离线模型';
+}
 
 class OfflineModelStatus {
   final OfflineModelState state;
@@ -137,11 +162,13 @@ class OfflineModelManager {
   /// 校验与解压，失败清理损坏文件。
   Future<void> download({
     void Function(OfflineModelStatus status)? onStatus,
+    OfflineDownloadCancelToken? cancelToken,
   }) async {
     final dir = await _baseDir();
     await dir.create(recursive: true);
     final zipFile = File('${dir.path}${Platform.pathSeparator}${spec.fileName}');
     final partFile = File('${zipFile.path}.part');
+    final sidecarFile = File('${partFile.path}.json');
 
     void report(OfflineModelState state, {double? progress, String? message}) {
       onStatus?.call(
@@ -189,6 +216,7 @@ class OfflineModelManager {
         if (activeUrls.isEmpty) activeUrls.add(rangeProbes.first.url);
         final retryUrls = rangeProbes.map((probe) => probe.url).toList();
         try {
+          cancelToken?.throwIfCancelled();
           report(
             OfflineModelState.downloading,
             progress: 0,
@@ -196,18 +224,31 @@ class OfflineModelManager {
                 ? '正在从 ${activeUrls.length} 个下载源并行下载模型'
                 : '正在分片下载模型',
           );
-          await _deleteIfExists(partFile);
           await _downloadSegmented(
             activeUrls: activeUrls,
             retryUrls: retryUrls,
             partFile: partFile,
+            sidecarFile: sidecarFile,
             total: totalBytes,
+            cancelToken: cancelToken,
             onProgress: (received) => reportDownload(received, totalBytes),
           );
           hasFile = true;
+        } on OfflineModelCancelledException {
+          rethrow;
         } catch (error) {
           lastError = error;
+          // 已经写入一部分分片时保留 .part 与 sidecar，下次点击可续传；
+          // 完全没进度才清理后尝试单流源（单流不能复用乱序分片文件）。
+          final hasProgress =
+              await partFile.exists() &&
+              await partFile.length() > 0 &&
+              await sidecarFile.exists();
+          if (hasProgress) {
+            throw TranslationException('模型下载中断，已保留进度，可重试继续：$error');
+          }
           await _deleteIfExists(partFile);
+          await _deleteIfExists(sidecarFile);
         }
       }
 
@@ -218,14 +259,27 @@ class OfflineModelManager {
         ];
         for (final url in ordered) {
           try {
+            cancelToken?.throwIfCancelled();
             report(
               OfflineModelState.downloading,
               progress: 0,
               message: '正在连接下载源',
             );
-            await _downloadFrom(url, partFile, onProgress: reportDownload);
+            await _downloadFrom(
+              url,
+              partFile,
+              cancelToken: cancelToken,
+              onProgress: (received, total) {
+                if (cancelToken?.isCancelled ?? false) {
+                  throw const OfflineModelCancelledException();
+                }
+                reportDownload(received, total);
+              },
+            );
             hasFile = true;
             break;
+          } on OfflineModelCancelledException {
+            rethrow;
           } catch (error) {
             lastError = error;
           }
@@ -240,6 +294,7 @@ class OfflineModelManager {
         );
       }
 
+      cancelToken?.throwIfCancelled();
       report(
         OfflineModelState.verifying,
         progress: 1,
@@ -250,6 +305,7 @@ class OfflineModelManager {
         await _deleteIfExists(partFile);
         throw const TranslationException('模型包 SHA-256 校验失败，已删除损坏文件');
       }
+      await _deleteIfExists(sidecarFile);
       await _deleteIfExists(zipFile);
       await partFile.rename(zipFile.path);
       report(
@@ -284,6 +340,12 @@ class OfflineModelManager {
         flush: true,
       );
       report(OfflineModelState.ready, progress: 1, message: '离线模型已就绪');
+    } on OfflineModelCancelledException {
+      report(
+        OfflineModelState.paused,
+        message: '已取消下载离线模型，进度已保存，可继续下载',
+      );
+      throw const TranslationException('已取消下载离线模型');
     } on TranslationException catch (error) {
       if (error.message.contains('SHA-256')) {
         await _deleteIfExists(partFile);
@@ -412,8 +474,10 @@ class OfflineModelManager {
     required List<String> activeUrls,
     required List<String> retryUrls,
     required File partFile,
+    required File sidecarFile,
     required int total,
     required void Function(int received) onProgress,
+    OfflineDownloadCancelToken? cancelToken,
   }) async {
     final sources = <String>[
       ...activeUrls,
@@ -424,8 +488,57 @@ class OfflineModelManager {
         .toInt();
     final chunkCount = (total / chunkSize).ceil();
     final workerCount = math.min(6, chunkCount);
-    final raf = await partFile.open(mode: FileMode.write);
+
+    int chunkLength(int index) {
+      final start = index * chunkSize;
+      return math.min(total, start + chunkSize) - start;
+    }
+
+    // 读取上次未完成的分片记录；只有 total/chunkSize 完全一致才复用，
+    // 避免模型包版本变化后把旧分片拼进新文件。
+    final completed = <int>{};
+    var resume = false;
+    if (await partFile.exists() && await sidecarFile.exists()) {
+      try {
+        final raw = jsonDecode(await sidecarFile.readAsString());
+        if (raw is Map &&
+            raw['total'] == total &&
+            raw['chunkSize'] == chunkSize &&
+            raw['completed'] is List) {
+          for (final item in (raw['completed'] as List)) {
+            if (item is num) {
+              final index = item.toInt();
+              if (index >= 0 && index < chunkCount) completed.add(index);
+            }
+          }
+          resume = true;
+        }
+      } catch (_) {
+        resume = false;
+      }
+    }
+    if (!resume) {
+      completed.clear();
+      await _deleteIfExists(partFile);
+      await _deleteIfExists(sidecarFile);
+    } else if (completed.length == chunkCount) {
+      cancelToken?.throwIfCancelled();
+      onProgress(total);
+      return;
+    }
+    final raf = await partFile.open(
+      mode: resume ? FileMode.append : FileMode.write,
+    );
+    try {
+      if (await raf.length() != total) {
+        await raf.truncate(total);
+      }
+    } catch (_) {
+      // 某些平台 truncate 扩展失败时，最后一块写完后仍会达到完整长度。
+    }
+
     var writeQueue = Future<void>.value();
+    var sidecarQueue = Future<void>.value();
     Future<void> writeAt(int offset, List<int> data) {
       final next = writeQueue.then((_) async {
         await raf.setPosition(offset);
@@ -436,15 +549,32 @@ class OfflineModelManager {
     }
 
     // 记录每个分片「写到过的最远偏移」。重试同一条分片时从 0 重新接收，
-    // 已写过的字节不会重复累计，保证 received 单调、不超过 total，也与
-    // 已经落盘的有效数据量一致。
-    final chunkWritten = <int, int>{};
+    // 已写过的字节不会重复累计，保证 received 单调、不超过 total。
+    final chunkWritten = <int, int>{
+      for (final index in completed) index: chunkLength(index),
+    };
     int receivedNow() {
       var totalWritten = 0;
       for (final value in chunkWritten.values) {
         totalWritten += value;
       }
       return totalWritten > total ? total : totalWritten;
+    }
+
+    void persistSidecar() {
+      final snapshot = completed.toList()..sort();
+      sidecarQueue = sidecarQueue
+          .then((_) async {
+            await sidecarFile.writeAsString(
+              jsonEncode({
+                'total': total,
+                'chunkSize': chunkSize,
+                'completed': snapshot,
+              }),
+              flush: true,
+            );
+          })
+          .catchError((_) {});
     }
 
     final progressWatch = Stopwatch()..start();
@@ -464,13 +594,14 @@ class OfflineModelManager {
       int start,
       int end,
     ) async {
-      final client = http.Client();
+      cancelToken?.throwIfCancelled();
       try {
         final request = http.Request('GET', Uri.parse(url));
         request.headers['User-Agent'] = 'InkFetch';
         request.headers['Accept-Encoding'] = 'identity';
         request.headers['Range'] = 'bytes=$start-$end';
-        final response = await client
+        // 复用长连接 client：同一 host 的多个分片不必反复 TCP/TLS 建连。
+        final response = await _client
             .send(request)
             .timeout(const Duration(seconds: 12));
         if (response.statusCode != 206) {
@@ -485,6 +616,7 @@ class OfflineModelManager {
         await for (final chunk in response.stream.timeout(
           const Duration(seconds: 15),
         )) {
+          cancelToken?.throwIfCancelled();
           if (offset + chunk.length > end + 1) {
             throw const TranslationException('下载源返回的数据超出分片范围');
           }
@@ -502,12 +634,12 @@ class OfflineModelManager {
             '分片下载不完整（${offset - start}/${end - start + 1}）',
           );
         }
+      } on OfflineModelCancelledException {
+        rethrow;
       } on TranslationException {
         rethrow;
       } catch (error) {
         throw TranslationException('分片下载中断：$error');
-      } finally {
-        client.close();
       }
     }
 
@@ -519,8 +651,10 @@ class OfflineModelManager {
         ...sources.where((url) => url != preferred),
       ];
       while (true) {
+        cancelToken?.throwIfCancelled();
         final index = nextChunk++;
         if (index >= chunkCount) break;
+        if (completed.contains(index)) continue;
         final start = index * chunkSize;
         final end = math.min(total, start + chunkSize) - 1;
         Object? lastError;
@@ -530,6 +664,8 @@ class OfflineModelManager {
               await fetchRange(index, url, start, end);
               lastError = null;
               break;
+            } on OfflineModelCancelledException {
+              rethrow;
             } catch (error) {
               lastError = error;
             }
@@ -539,6 +675,8 @@ class OfflineModelManager {
         if (lastError != null) {
           throw TranslationException('模型分片下载失败：$lastError');
         }
+        completed.add(index);
+        persistSidecar();
       }
     }
 
@@ -547,10 +685,15 @@ class OfflineModelManager {
         for (var i = 0; i < workerCount; i++) worker(i),
       ]);
       await writeQueue;
+      await sidecarQueue;
+      cancelToken?.throwIfCancelled();
       onProgress(total);
     } finally {
       try {
         await writeQueue;
+      } catch (_) {}
+      try {
+        await sidecarQueue;
       } catch (_) {}
       await raf.close();
     }
@@ -559,6 +702,7 @@ class OfflineModelManager {
   Future<void> _downloadFrom(
     String url,
     File partFile, {
+    OfflineDownloadCancelToken? cancelToken,
     required void Function(int received, int total) onProgress,
   }) async {
     var existing = await partFile.exists() ? await partFile.length() : 0;
@@ -598,12 +742,19 @@ class OfflineModelManager {
       await for (final chunk in response.stream.timeout(
         const Duration(seconds: 60),
       )) {
+        cancelToken?.throwIfCancelled();
         sink.add(chunk);
         received += chunk.length;
         onProgress(received, total);
       }
       await sink.flush();
       await sink.close();
+    } on OfflineModelCancelledException {
+      try {
+        await sink.flush();
+        await sink.close();
+      } catch (_) {}
+      rethrow;
     } catch (error) {
       try {
         await sink.close();
@@ -616,9 +767,11 @@ class OfflineModelManager {
   }
 
   Future<void> _extract(File zipFile, Directory target) async {
-    // 模型包已经过 SHA-256 校验；extractFileToDisk 以流式方式解压并拒绝
-    // 路径穿越条目。
-    await extractFileToDisk(zipFile.path, target.path, verify: true);
+    // 模型包已经过 SHA-256 校验；放到后台 isolate 解压，避免主 isolate
+    // 在解压 80MB 模型时卡住界面动画/输入。extractFileToDisk 会拒绝路径穿越。
+    final zipPath = zipFile.path;
+    final targetPath = target.path;
+    await Isolate.run(() => extractFileToDisk(zipPath, targetPath, verify: true));
   }
 
   Future<void> delete() async {
@@ -630,8 +783,12 @@ class OfflineModelManager {
   }
 
   static Future<String> _sha256OfFile(File file) async {
-    final digest = await sha256.bind(file.openRead()).first;
-    return digest.toString();
+    final path = file.path;
+    // 80MB 模型包哈希放到后台 isolate，主线程不卡顿。
+    return Isolate.run(() async {
+      final digest = await sha256.bind(File(path).openRead()).first;
+      return digest.toString();
+    });
   }
 
   static Future<void> _deleteIfExists(File file) async {

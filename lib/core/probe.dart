@@ -9,6 +9,7 @@ import 'github_api.dart';
 import 'mirrors.dart';
 import 'models.dart';
 import 'source_discovery.dart';
+import 'source_health.dart';
 import 'scheduler.dart';
 
 /// 一次探测会话的取消信号。
@@ -396,7 +397,14 @@ Future<SourceProbe> _probeOne(
       return _failedProbe(candidate, '镜像返回了错误的分片起点', status);
     }
 
-    final limit = options.probeBytes;
+    // 近期已经成功过的 host 缩小探测样本：身份校验只需要固定前缀哈希，
+    // 测速可以直接复用健康缓存，没必要每次都重新下满 512KB。
+    final cachedSpeed = status == HttpStatus.partialContent
+        ? SourceHealthRegistry.instance.cachedSpeedBps(candidate.url)
+        : null;
+    final limit = cachedSpeed != null
+        ? math.min(options.probeBytes, 128 * 1024)
+        : options.probeBytes;
     final body = await _readAtMost(response, limit, options.timeout);
     final bodyElapsed = stopwatch.elapsed - ttfb;
     if (body.isEmpty) {
@@ -438,9 +446,14 @@ Future<SourceProbe> _probeOne(
     final tailBytes = math.max(0, body.length - tailBudget);
     final warmupMs = bodyMs * tailBudget ~/ math.max(1, body.length);
     final steadyMs = math.max(1, bodyMs - warmupMs);
-    final speed = tailBytes > 0
+    final measuredSpeed = tailBytes > 0
         ? (tailBytes * 1000 / steadyMs).round()
         : (body.length * 1000 / bodyMs).round();
+    // 128KB 小样本主要反映慢启动，速度估算失真；有近期成功速度时直接
+    // 采用缓存值（仍以本轮的 Range/长度/哈希校验为准）。
+    final speed = cachedSpeed != null && supportsRange
+        ? math.max(cachedSpeed, measuredSpeed)
+        : measuredSpeed;
     final latencyPenalty = math.min(0.5, (ttfb.inMilliseconds / 1000.0) * 0.35);
     final rangeFactor = supportsRange ? 1.0 : 0.42;
     final score = speed * (1 - latencyPenalty) * rangeFactor;
@@ -516,6 +529,19 @@ Future<List<SourceProbe>> _probeBatch(
       }
       cancelToken?.throwIfCancelled();
       if (stopped) return;
+      if (probe.status == ProbeStatus.healthy ||
+          probe.status == ProbeStatus.noRange) {
+        SourceHealthRegistry.instance.recordSuccess(
+          probe.url,
+          speedBps: probe.speedBps,
+          supportsRange: probe.supportsRange,
+        );
+      } else {
+        SourceHealthRegistry.instance.recordFailure(
+          probe.url,
+          httpStatus: probe.httpStatus,
+        );
+      }
       results.add(probe);
       onResult?.call(probe);
       final done = results.length;
@@ -722,11 +748,26 @@ Future<ProbeReport> probeSources(
   if (candidates.isEmpty) {
     throw StateError('该链接没有可用的下载源');
   }
+  if (candidatesOverrideForTest == null && candidates.length > 1) {
+    // 跨任务健康缓存：把上次成功且速度快的 host 排到首批前面；上次
+    // 刚被限流/超时的 host 排到后面，避免它们占着首批超时预算。
+    final now = DateTime.now();
+    final originalOrder = {
+      for (var i = 0; i < candidates.length; i++) candidates[i].id: i,
+    };
+    candidates.sort((a, b) {
+      final byHealth = SourceHealthRegistry.instance
+          .rankScore(b.url, now: now)
+          .compareTo(SourceHealthRegistry.instance.rankScore(a.url, now: now));
+      if (byHealth != 0) return byHealth;
+      return (originalOrder[a.id] ?? 0).compareTo(originalOrder[b.id] ?? 0);
+    });
+  }
   final client = HttpClient()
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.4.0-beta.4'
+    ..userAgent = 'InkFetch/3.4.0-beta.5'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);
@@ -839,7 +880,7 @@ Future<ProbeReport> probeSources(
         ..connectionTimeout = firstPhaseOptions.timeout
         ..autoUncompress = false
         ..idleTimeout = const Duration(seconds: 15)
-        ..userAgent = 'InkFetch/3.4.0-beta.4'
+        ..userAgent = 'InkFetch/3.4.0-beta.5'
         ..findProxy = HttpClient.findProxyFromEnvironment;
       void closeBatch() => batchClient.close(force: true);
       cancelToken?.addListener(closeBatch);
@@ -916,8 +957,10 @@ Future<ProbeReport> probeSources(
     }
 
     if (discoveryFuture != null) {
+      // 首批已经够用时只给发现结果一个很短的宽限；没赶上的源会作为
+      // 候选池储备在下载过程中后台补测，不阻塞用户看到进度。
       final discovered = await discoveryFuture.timeout(
-        const Duration(milliseconds: 700),
+        Duration(milliseconds: earlyReady ? 250 : 700),
         onTimeout: () => const <DiscoveredSource>[],
       );
       cancelToken?.throwIfCancelled();
@@ -944,36 +987,30 @@ Future<ProbeReport> probeSources(
             ),
           );
         }
-        if (found.isNotEmpty) {
+        if (found.isNotEmpty && earlyReady) {
+          // 首批已就绪：发现的镜像/CDN 直接进入候选池后台补测，
+          // 不再为了测它们把「开始下载」再拖 3 秒。放在候选池最前面，
+          // 让第一轮后台补测就验证它们，测通后立即参与加速。
+          candidates.insertAll(0, found);
+          candidateById.addEntries(found.map((c) => MapEntry(c.id, c)));
+        } else if (found.isNotEmpty) {
           candidates.addAll(found);
           candidateById.addEntries(found.map((c) => MapEntry(c.id, c)));
           probedIds.addAll(found.map((c) => c.id));
           onProgress?.call('正在测试服务器发现的镜像与 CDN（共 ${found.length} 个）…');
-          final discoveredClient = HttpClient()
-            ..connectionTimeout = firstPhaseOptions.timeout
-            ..autoUncompress = false
-            ..idleTimeout = const Duration(seconds: 15)
-            ..userAgent = 'InkFetch/3.4.0-beta.4'
-            ..findProxy = HttpClient.findProxyFromEnvironment;
-          void closeDiscovered() => discoveredClient.close(force: true);
-          cancelToken?.addListener(closeDiscovered);
-          try {
-            sources.addAll(
-              await _probeBatch(
-                found,
-                parsed,
-                discoveredClient,
-                _withTimeout(options, _firstProbeTimeout),
-                onTick: (done, total) =>
-                    onProgress?.call('正在测试服务器发现的源 $done/$total…'),
-                cancelToken: cancelToken,
-                budget: const Duration(seconds: 3),
-              ),
-            );
-          } finally {
-            cancelToken?.removeListener(closeDiscovered);
-            discoveredClient.close(force: true);
-          }
+          // 复用主探测 client：同 host 可以复用已有连接，减少一次 TLS 建连。
+          sources.addAll(
+            await _probeBatch(
+              found,
+              parsed,
+              client,
+              _withTimeout(options, _firstProbeTimeout),
+              onTick: (done, total) =>
+                  onProgress?.call('正在测试服务器发现的源 $done/$total…'),
+              cancelToken: cancelToken,
+              budget: const Duration(seconds: 3),
+            ),
+          );
         }
       }
     }
@@ -1027,7 +1064,10 @@ Future<ProbeReport> probeSources(
     // 给它一个很短的宽限；未及时返回时交由下载流程结束后无法补充也不影响
     // 已有的资产内置 sha256（解析阶段已写入 ParsedUrl）。
     final expectedSha = await digestFuture
-        .timeout(const Duration(milliseconds: 650), onTimeout: () => null)
+        .timeout(
+          Duration(milliseconds: earlyReady ? 250 : 650),
+          onTimeout: () => null,
+        )
         .catchError((Object _) => null);
     // 超时后 API 请求可能仍在使用独立客户端；主会话取消时令牌会阻止
     // 它继续处理结果，这里不再等待，也不把超时当成整个探测失败。
@@ -1207,7 +1247,7 @@ Future<List<SourceProbe>> probeCandidateBatch(
     ..connectionTimeout = options.timeout
     ..autoUncompress = false
     ..idleTimeout = const Duration(seconds: 15)
-    ..userAgent = 'InkFetch/3.4.0-beta.4'
+    ..userAgent = 'InkFetch/3.4.0-beta.5'
     ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri));
   void closeClient() => client.close(force: true);
   cancelToken?.addListener(closeClient);
