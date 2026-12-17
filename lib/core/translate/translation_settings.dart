@@ -19,7 +19,7 @@ enum TranslationProvider {
 
 extension TranslationProviderLabel on TranslationProvider {
   String get label => switch (this) {
-    TranslationProvider.offline => '离线英译中（OPUS-MT）',
+    TranslationProvider.offline => '离线翻译（Hy-MT1.5-1.8B 2-bit）',
     TranslationProvider.deepl => 'DeepL',
     TranslationProvider.google => 'Google Cloud Translation',
     TranslationProvider.azure => 'Azure Translator',
@@ -32,7 +32,7 @@ extension TranslationProviderLabel on TranslationProvider {
   };
 
   String get shortLabel => switch (this) {
-    TranslationProvider.offline => '离线英译中',
+    TranslationProvider.offline => '离线翻译',
     TranslationProvider.deepl => 'DeepL',
     TranslationProvider.google => 'Google 翻译',
     TranslationProvider.azure => 'Azure 翻译',

@@ -164,7 +164,8 @@ try {
     }
     $extractedDir = $extracted[0].FullName
     foreach ($required in @("InkFetch.exe", "flutter_windows.dll", "url_launcher_windows_plugin.dll",
-            "connectivity_plus_plugin.dll", "flutter_onnxruntime_plugin.dll", "onnxruntime.dll",
+            "connectivity_plus_plugin.dll", "llamadart.dll", "llama.dll",
+            "ggml.dll", "ggml-base.dll", "ggml-cpu.dll",
             "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll",
             "data\app.so", "data\icudtl.dat", "data\flutter_assets\AssetManifest.bin")) {
         if (!(Test-Path (Join-Path $extractedDir $required))) {

@@ -57,10 +57,10 @@ Future<Directory> _readyModelRoot(Directory temp) async {
   final dir = Directory(
     '${temp.path}${Platform.pathSeparator}models'
     '${Platform.pathSeparator}translate'
-    '${Platform.pathSeparator}${opusMtEnZhModel.id}',
+    '${Platform.pathSeparator}${hyMt15Model.id}',
   );
   await dir.create(recursive: true);
-  for (final name in opusMtEnZhModel.requiredFiles) {
+  for (final name in hyMt15Model.requiredFiles) {
     await File('${dir.path}${Platform.pathSeparator}$name').writeAsString('x');
   }
   await File('${dir.path}${Platform.pathSeparator}.ready').writeAsString('{}');

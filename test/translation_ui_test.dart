@@ -70,7 +70,7 @@ class _ThrowingEngine implements TranslationEngine {
     String sourceLang = 'auto',
     String targetLang = 'zh',
   }) async {
-    throw const TranslationException('离线英译中模型尚未下载，请到设置中下载模型');
+    throw const TranslationException('离线翻译模型尚未下载，请到设置中下载模型');
   }
 
   @override
@@ -323,7 +323,7 @@ void main() {
     await tester.tap(translate);
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('离线英译中模型尚未下载'),
+      find.textContaining('离线翻译模型尚未下载'),
       findsOneWidget,
     );
     expect(find.text('重试'), findsOneWidget);

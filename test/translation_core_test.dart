@@ -8,10 +8,10 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:inkfetch/core/kv_store.dart';
+import 'package:inkfetch/core/translate/hy_mt_prompt.dart';
 import 'package:inkfetch/core/translate/language_detect.dart';
 import 'package:inkfetch/core/translate/markdown_translator.dart';
 import 'package:inkfetch/core/translate/offline_model.dart';
-import 'package:inkfetch/core/translate/opus_tokenizer.dart';
 import 'package:inkfetch/core/translate/translation_cache.dart';
 import 'package:inkfetch/core/translate/translation_engine.dart';
 import 'package:inkfetch/core/translate/translation_service.dart';
@@ -138,6 +138,15 @@ curl https://example.com/download
   });
 
   group('Markdown 翻译', () {
+    test('译文吞掉强调标记前的空格时自动补回，保持粗体可解析', () async {
+      final translated = await translateMarkdownDocument(
+        'Use **fast** GitHub releases.',
+        (texts) async =>
+            texts.map((text) => text.replaceAll(' ', '')).toList(),
+      );
+      expect(translated, 'Use **fast** GitHubreleases.');
+    });
+
     test('跳过代码、URL 与专有名词，只翻译正文和代码注释', () async {
       const source = '''
 # Getting Started
@@ -265,67 +274,39 @@ Another paragraph.
     });
   });
 
-  group('OPUS 分词器', () {
-    test('读取 tokenizer.json，编码并解码', () {
-      final json = jsonEncode({
-        'model': {
-          'type': 'unigram',
-          'unk_id': 1,
-          'vocab': [
-            ['</s>', 0.0],
-            ['<unk>', 0.0],
-            ['<pad>', 0.0],
-            ['>>cmn_Hans<<', 0.0],
-            ['▁Hello', -1.0],
-            ['▁world', -1.0],
-            ['▁', -3.0],
-            ['H', -5.0],
-            ['e', -5.0],
-          ],
-        },
-        'added_tokens': [
-          {'id': 0, 'content': '</s>', 'special': true},
-          {'id': 1, 'content': '<unk>', 'special': true},
-          {'id': 2, 'content': '<pad>', 'special': true},
-        ],
-      });
-      final tokenizer = OpusTokenizer.fromJsonString(json);
-      expect(tokenizer.targetTokenId, 3);
-      expect(tokenizer.decoderStartId, 2);
-      expect(tokenizer.eosId, 0);
-      expect(tokenizer.encode('Hello world'), [4, 5, 0]);
-      expect(tokenizer.decode([4, 5, 0]), 'Hello world');
-      // 未知字符仍能编码，不会抛异常。
-      expect(tokenizer.encode('Hello world xyz'), isNotEmpty);
+  group('Hy-MT 提示词与输出清理', () {
+    test('按官方模板构造中文翻译提示词', () {
+      expect(
+        buildHyMtPromptText('Hello world.'),
+        '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\nHello world.',
+      );
+      expect(buildHyMtPromptText('Hi', targetLang: 'en'), contains('翻译为英语'));
     });
 
-    test('解码清理中文与标点之间的多余空格并规范标点', () {
-      final json = jsonEncode({
-        'model': {
-          'type': 'unigram',
-          'unk_id': 1,
-          'vocab': [
-            ['</s>', 0.0],
-            ['<unk>', 0.0],
-            ['<pad>', 0.0],
-            ['▁运行', -1.0],
-            ['此命令', -1.0],
-            ['▁以安装软件包', -1.0],
-            ['▁。', -1.0],
-            ['▁,', -1.0],
-            ['▁你', -1.0],
-            ['好', -1.0],
-          ],
-        },
-        'added_tokens': [
-          {'id': 0, 'content': '</s>', 'special': true},
-          {'id': 1, 'content': '<unk>', 'special': true},
-          {'id': 2, 'content': '<pad>', 'special': true},
-        ],
-      });
-      final tokenizer = OpusTokenizer.fromJsonString(json);
-      expect(tokenizer.decode([3, 4, 5, 6, 0]), '运行此命令以安装软件包。');
-      expect(tokenizer.decode([8, 9, 7, 10, 0]), '你好，');
+    test('清理复述提示词、特殊 token 与首尾空白', () {
+      expect(
+        cleanHyMtOutput(
+          '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：\n\n'
+          '你好，世界<｜hy_place▁holder▁no▁2｜>  ',
+        ),
+        '你好，世界',
+      );
+      expect(cleanHyMtOutput('<｜hy_begin▁of▁sentence｜>你好'), '你好');
+      expect(cleanHyMtOutput('  \n'), '');
+    });
+
+    test('超长段落按句末标点切分并可回拼', () {
+      final sentence = 'This is a sentence about GitHub releases.';
+      final long = List.filled(80, sentence).join(' ');
+      expect(long.length, greaterThan(hyMtMaxSegmentChars));
+      final segments = splitHyMtSegments(long);
+      expect(segments.length, greaterThan(1));
+      for (final segment in segments) {
+        expect(segment.length, lessThanOrEqualTo(hyMtMaxSegmentChars));
+      }
+      expect(segments.join(' ').replaceAll(RegExp(r'\s+'), ' '), long);
+      expect(joinHyMtTranslated(['你好，', '世界。']), '你好，世界。');
+      expect(joinHyMtTranslated(['Hello', 'world']), 'Hello world');
     });
   });
 
@@ -536,7 +517,7 @@ Another paragraph.
       expect(await manager.isReady(), isFalse);
     });
 
-    test('离线翻译走缓存，非英文提示切换 API，在线源不会回退', () async {
+    test('离线翻译走缓存，支持非英文说明，在线源不会回退', () async {
       final store = _MemoryStore();
       final manager = OfflineModelManager(
         spec: spec,
@@ -576,21 +557,15 @@ Another paragraph.
       expect(cached, translated);
       expect(offlineCalls, 1);
 
-      // 离线模型只支持英文。
-      await expectLater(
-        service.translateMarkdown(
-          markdown: '这是一个日本語の説明です。',
-          settings: settings,
-          discriminator: 'readme:o/r2',
-        ),
-        throwsA(
-          isA<TranslationException>().having(
-            (e) => e.message,
-            'message',
-            contains('仅支持英文'),
-          ),
-        ),
+      // Hy-MT 支持多语言源文本，日文说明也会交给离线引擎翻译。
+      final japanese = await service.translateMarkdown(
+        markdown: 'これは日本語で書かれたプロジェクトの説明です。',
+        settings: settings,
+        discriminator: 'readme:o/r2',
       );
+      expect(japanese, isNotEmpty);
+      expect(offlineEngine.sourceLangs.last, 'auto');
+      expect(offlineCalls, 1);
 
       // 在线配置缺失字段时不回退离线，直接提示。
       await expectLater(
@@ -608,7 +583,7 @@ Another paragraph.
         ),
       );
 
-      // 固定选择在线源时使用 API 引擎并传入 auto 源语言。
+      // 固定选择在线源时使用 API 引擎并传入英文源语言提示。
       final onlineEngine = _FakeEngine()..prefix = '在线';
       final onlineService = TranslationService(
         store: _MemoryStore(),
@@ -626,6 +601,57 @@ Another paragraph.
       );
       expect(online, startsWith('在线'));
       expect(onlineEngine.sourceLangs, ['en']);
+    });
+
+    test('GGUF 模型直接下载校验，无需解压并清理旧模型目录', () async {
+      final ggufBytes = Uint8List.fromList(utf8.encode('GGUF-placeholder-model'));
+      final directServer = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => directServer.close(force: true));
+      directServer.listen((request) async {
+        request.response.statusCode = 200;
+        request.response.headers.contentLength = ggufBytes.length;
+        request.response.add(ggufBytes);
+        await request.response.close();
+      });
+      final directSpec = OfflineModelSpec(
+        id: 'hy-test',
+        displayName: '测试 GGUF',
+        fileName: 'model.gguf',
+        downloadUrl: 'http://127.0.0.1:${directServer.port}/model.gguf',
+        sha256: sha256.convert(ggufBytes).toString(),
+        sizeBytes: ggufBytes.length,
+        requiredFiles: const ['model.gguf'],
+      );
+      // 预置旧版模型目录，安装新模型后应被清理。
+      final legacyDir = Directory(
+        '${temp.path}${Platform.pathSeparator}models'
+        '${Platform.pathSeparator}translate'
+        '${Platform.pathSeparator}legacy-model',
+      );
+      await legacyDir.create(recursive: true);
+      await File(
+        '${legacyDir.path}${Platform.pathSeparator}old.onnx',
+      ).writeAsString('legacy');
+      final manager = OfflineModelManager(
+        spec: directSpec,
+        client: http.Client(),
+        supportDirectory: () async => temp,
+      );
+      final statuses = <OfflineModelState>[];
+      await manager.download(onStatus: (s) => statuses.add(s.state));
+      expect(await manager.isReady(), isTrue);
+      expect(statuses, contains(OfflineModelState.verifying));
+      expect(statuses, isNot(contains(OfflineModelState.extracting)));
+      expect(statuses.last, OfflineModelState.ready);
+      final dir = await manager.modelDirectoryPath();
+      expect(
+        await File('$dir${Platform.pathSeparator}model.gguf').length(),
+        ggufBytes.length,
+      );
+      expect(await legacyDir.exists(), isFalse);
     });
 
     test('设置页测试连接会返回译文或明确错误', () async {
@@ -742,8 +768,9 @@ Another paragraph.
       expect(partials.first, contains('Fourth paragraph here.'));
       expect(results.first, isNot(contains('Fourth paragraph here.')));
       expect(results.first, isNot(contains('Title One')));
-      // 两路请求共享一次翻译任务：6 个模板按 3 + 3 分批，只调用两批。
-      expect(engine.calls.length, 2);
+      // 两路请求共享一次翻译任务；6 个模板按 3 + 3 分批，离线模式下再按段落
+      // 逐条成块以支持按段取消与进度更新。
+      expect(engine.calls.length, 6);
     });
   });
 }

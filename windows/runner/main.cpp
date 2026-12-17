@@ -55,7 +55,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const bool bundled = payload::ExtractEmbedded(&extracted_dir, &assets_dir);
   // 立刻挂上清理子进程：它等本进程结束（正常退出、崩溃、被强杀都算）后
   // 删除临时目录，因此任何退出路径都不会留下解压出来的文件。
-  if (bundled) payload::ScheduleCleanup(extracted_dir);
+  if (bundled) {
+    payload::ScheduleCleanup(extracted_dir);
+    // 原生资产（如离线翻译的 llama.cpp 动态库）在运行时按裸文件名加载，
+    // 把本次解包目录加入 DLL 搜索路径，并告知 llamadart 后端模块目录，
+    // 单文件版才能找到同目录的依赖库与 ggml 后端模块。
+    ::SetDllDirectoryW(extracted_dir.c_str());
+    ::SetEnvironmentVariableW(L"LLAMADART_NATIVE_LIB_DIR",
+                              extracted_dir.c_str());
+    ::SetEnvironmentVariableW(L"LLAMADART_BACKEND_MODULE_DIR",
+                              extracted_dir.c_str());
+  }
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.

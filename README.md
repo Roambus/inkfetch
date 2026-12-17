@@ -30,7 +30,7 @@
 - **无需全部存储权限**：Android 首次启动选择并授权一个文件夹，之后下载到该目录，也可在设置中更改；持久化授权便于外部应用打开文件
 - **Markdown 阅读**：README 按标题、列表、代码、表格、引用和图片排版；常见 HTML 标签、详情折叠、图片与表格会转换为可渲染 Markdown；相对链接可直接打开，图片在 raw 地址不可达时自动回退到代理/CDN
 - **版本选择器与版本说明**：仓库页用版本选择器切换 Release（默认最新含预发布，支持加载更多），项目说明与版本说明默认折叠并可展开收起
-- **离线 / 在线翻译**：说明卡片支持英译中离线 OPUS-MT 模型（首次点击自动下载）及 DeepL、Google、Azure、百度、腾讯、阿里、有道、OpenAI 兼容、LibreTranslate 等在线 API；折叠时先翻译预览、展开后再翻译全文；翻译时保护代码块与专有名词，仅翻译代码块注释
+- **离线 / 在线翻译**：说明卡片支持腾讯混元 Hy-MT1.5-1.8B 2-bit 离线翻译模型（首次点击自动下载，支持中英日韩法德西俄阿等 30 余种语言互译）及 DeepL、Google、Azure、百度、腾讯、阿里、有道、OpenAI 兼容、LibreTranslate 等在线 API；折叠时先翻译预览、展开后再翻译全文；翻译时保护代码块与专有名词，仅翻译代码块注释
 - **即时下载反馈**：点击下载立即进入准备任务，显示解析、探测和连接阶段，可取消或重试
 - **应用内更新**：只与本仓库 GitHub 最新 Release 比较，更新包在应用内加速下载，完成后调起安装
 
@@ -86,12 +86,12 @@ $p.ExitCode
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-3.4.0-beta.5-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-3.4.0-beta.5-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-3.4.0-beta.5-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-3.4.0-beta.5-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-3.4.0-beta.5-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
-| `InkFetch-3.4.0-beta.5-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
+| `InkFetch-3.4.0-beta.7-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.4.0-beta.7-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.4.0-beta.7-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.4.0-beta.7-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.4.0-beta.7-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.4.0-beta.7-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 

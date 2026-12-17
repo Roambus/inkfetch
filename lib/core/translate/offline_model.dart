@@ -39,24 +39,20 @@ class OfflineModelSpec {
   }
 }
 
-/// OPUS-MT 英译中 int8 量化模型包（v4：encoder 52.9MB + 带 KV Cache 的合并解码器
-/// 60.2MB + tokenizer）。解码器原生支持 past_key_values 缓存与批量解码，模型内
-/// 直接输出 next_token，不再把 65k logits 传回 Dart 侧；批量翻译时吞吐量较
-/// 旧版逐 token 全量重算显著提升。
-const OfflineModelSpec opusMtEnZhModel = OfflineModelSpec(
-  id: 'opus-mt-en-zh-q8',
-  displayName: '英译中离线模型（OPUS-MT int8）',
-  fileName: 'InkFetch-translate-opus-mt-en-zh-q8-v4.zip',
+/// 腾讯混元 Hy-MT1.5-1.8B 2-bit（imatrix IQ2_M）GGUF 离线翻译模型。
+///
+/// 模型包直接以单个 `.gguf` 文件发布，下载校验后无需解压；由 llama.cpp
+/// （llamadart）在本机推理，支持中文与 30 余种语言互译。
+const OfflineModelSpec hyMt15Model = OfflineModelSpec(
+  id: 'hy-mt15-1.8b-iq2-m',
+  displayName: 'Hy-MT1.5-1.8B 离线翻译模型（2-bit）',
+  fileName: 'HY-MT1.5-1.8B.i1-IQ2_M.gguf',
   downloadUrl:
       'https://github.com/Roambus/inkfetch/releases/download/'
-      'translation-model-v4/InkFetch-translate-opus-mt-en-zh-q8-v4.zip',
-  sha256: '4a3294c2380082ee3d74cd19acde00e98f99b29825c5ad34993f296ddb5ea00a',
-  sizeBytes: 80756899,
-  requiredFiles: [
-    'encoder_model_quantized.onnx',
-    'decoder_kv_quantized.onnx',
-    'tokenizer.json',
-  ],
+      'translation-model-hy-mt15-v1/HY-MT1.5-1.8B.i1-IQ2_M.gguf',
+  sha256: '49506eb0c6591afaaaa885f664e216c3c582016a3f692e02e7ce2c8bc17d0311',
+  sizeBytes: 698483424,
+  requiredFiles: ['HY-MT1.5-1.8B.i1-IQ2_M.gguf'],
 );
 
 enum OfflineModelState {
@@ -116,7 +112,7 @@ class OfflineModelManager {
   http.Client? _ownedClient;
 
   OfflineModelManager({
-    this.spec = opusMtEnZhModel,
+    this.spec = hyMt15Model,
     http.Client? client,
     Future<Directory> Function()? supportDirectory,
   }) : _injectedClient = client,
@@ -155,11 +151,11 @@ class OfflineModelManager {
     _ownedClient = null;
   }
 
-  /// 下载并解压模型包。
+  /// 下载模型包（zip 压缩包会解压，GGUF 文件直接落盘）。
   ///
   /// 同时探测直连与内置镜像，按吞吐挑选支持 Range 的下载源进行多连接分片
   /// 下载；没有可用分片源时退回单连接（支持断点续传）。完成后做 SHA-256
-  /// 校验与解压，失败清理损坏文件。
+  /// 校验，失败清理损坏文件。
   Future<void> download({
     void Function(OfflineModelStatus status)? onStatus,
     OfflineDownloadCancelToken? cancelToken,
@@ -308,25 +304,29 @@ class OfflineModelManager {
       await _deleteIfExists(sidecarFile);
       await _deleteIfExists(zipFile);
       await partFile.rename(zipFile.path);
-      report(
-        OfflineModelState.extracting,
-        message: '正在解压离线模型',
-      );
-      await _extract(zipFile, dir);
-      await _deleteIfExists(zipFile);
+      final isArchive = spec.fileName.toLowerCase().endsWith('.zip');
+      if (isArchive) {
+        report(
+          OfflineModelState.extracting,
+          message: '正在解压离线模型',
+        );
+        await _extract(zipFile, dir);
+        await _deleteIfExists(zipFile);
+      }
       for (final name in spec.requiredFiles) {
         final file = File('${dir.path}${Platform.pathSeparator}$name');
         if (!await file.exists() || await file.length() == 0) {
           throw TranslationException('模型包缺少文件：$name');
         }
       }
-      // 清理旧版模型包留下的、当前版本不再需要的模型文件。
+      // 清理当前模型目录里不再需要的残留文件（旧压缩包解压产物等）。
       await for (final entity in dir.list()) {
         if (entity is! File) continue;
         final name = entity.uri.pathSegments.isEmpty
             ? ''
             : entity.uri.pathSegments.last;
-        if (name.endsWith('.onnx') && !spec.requiredFiles.contains(name)) {
+        if (name == '.ready') continue;
+        if (!spec.requiredFiles.contains(name)) {
           await _deleteIfExists(entity);
         }
       }
@@ -339,6 +339,8 @@ class OfflineModelManager {
         }),
         flush: true,
       );
+      // 清理旧版模型目录，避免升级后残留已弃用的模型文件占用空间。
+      await _removeOtherModelDirectories(dir);
       report(OfflineModelState.ready, progress: 1, message: '离线模型已就绪');
     } on OfflineModelCancelledException {
       report(
@@ -780,11 +782,31 @@ class OfflineModelManager {
     if (await dir.exists()) {
       await Directory(target).delete(recursive: true);
     }
+    await _removeOtherModelDirectories(dir);
+  }
+
+  /// 删除 `models/translate` 下除当前模型目录外的旧模型版本目录。
+  Future<void> _removeOtherModelDirectories(Directory current) async {
+    try {
+      final parent = current.parent;
+      if (!await parent.exists()) return;
+      await for (final entity in parent.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        if (entity.path == current.path) continue;
+        try {
+          await entity.delete(recursive: true);
+        } catch (_) {
+          // 清理失败不影响当前模型使用。
+        }
+      }
+    } catch (_) {
+      // 忽略清理异常。
+    }
   }
 
   static Future<String> _sha256OfFile(File file) async {
     final path = file.path;
-    // 80MB 模型包哈希放到后台 isolate，主线程不卡顿。
+    // 模型文件哈希放到后台 isolate，主线程不卡顿。
     return Isolate.run(() async {
       final digest = await sha256.bind(File(path).openRead()).first;
       return digest.toString();

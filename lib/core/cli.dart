@@ -32,7 +32,7 @@ import 'site_parser.dart';
 /// 这里手写版本而不是读 `PackageInfo`：那条路要 MethodChannel，而 CLI
 /// 分支在引擎启动之前就退出了，拿不到。改版本时与 `pubspec.yaml` 同步。
 const String kCliAppName = 'InkFetch';
-const String kCliAppVersion = '3.4.0-beta.5';
+const String kCliAppVersion = '3.4.0-beta.7';
 
 /// CLI 用的最大连接数，与 `AppSettings.maxConnections` 的默认值保持一致。
 ///

@@ -15,7 +15,7 @@ bool needsChineseTranslation(String text) {
 
 bool looksLikeChinese(String text) => !needsChineseTranslation(text);
 
-/// 离线 OPUS-MT 模型只覆盖英文；判断文本是否以拉丁字母为主且不像日/韩文。
+/// 判断文本是否以拉丁字母为主且不像日/韩文，用于给翻译引擎提供英文源语言提示。
 bool isLikelyEnglish(String text) {
   final stats = _analyze(text);
   if (stats.letters == 0) return false;

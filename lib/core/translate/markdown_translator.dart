@@ -9,6 +9,7 @@
 /// * 翻译后校验占位符，若被引擎改写则退化为逐段翻译，保证结构不损坏。
 library;
 
+import 'language_detect.dart';
 import 'translation_engine.dart';
 
 typedef TranslateBatch = Future<List<String>> Function(List<String> texts);
@@ -87,19 +88,52 @@ class _Unit {
       final count = _markerPattern(token).allMatches(translated).length;
       if (count != 1) return null;
     }
+    // 记录原文模板里每个占位符两侧是否有空白。模型把英文译成中文时常吞掉
+    // `GitHub **bold**` 这类强调标记前的空格，而 CommonMark 要求强调标记
+    // 放在 ASCII 字母后时必须紧邻空白或标点才能解析，缺失时补回空格。
+    final templateText = template;
+    final spaceBefore = List<bool>.filled(literals.length, false);
+    final spaceAfter = List<bool>.filled(literals.length, false);
+    for (var i = 0; i < literals.length; i++) {
+      final token = _tokenForIndex(i);
+      final at = templateText.indexOf(token);
+      if (at < 0) continue;
+      spaceBefore[i] = at > 0 && _isWhitespace(templateText[at - 1]);
+      final after = at + token.length;
+      spaceAfter[i] =
+          after < templateText.length && _isWhitespace(templateText[after]);
+    }
     return translated.replaceAllMapped(_anyMarkerPattern, (match) {
       final index = _indexFromAlpha(match.group(1) ?? '');
       if (index == null || index < 0 || index >= literals.length) {
         return match.group(0) ?? '';
       }
-      return literals[index];
+      final literal = literals[index];
+      var prefix = '';
+      var suffix = '';
+      if (_emphasisMarkerPattern.hasMatch(literal)) {
+        if (spaceBefore[index] &&
+            match.start > 0 &&
+            !_isWhitespace(translated[match.start - 1])) {
+          prefix = ' ';
+        }
+        if (spaceAfter[index] &&
+            match.end < translated.length &&
+            !_isWhitespace(translated[match.end])) {
+          suffix = ' ';
+        }
+      }
+      return '$prefix$literal$suffix';
     });
   }
+
+  static bool _isWhitespace(String char) => char.trim().isEmpty;
 }
 
-/// 方括号字母占位符：离线 OPUS-MT 分词器词表包含 `[`、`]` 与字母，
-/// 实测模型会原样保留 `[INKPAX]`；旧版 `⟦⟧` 不在词表里，会被拆成
-/// 未知字符导致占位符恢复几乎必然失败、整段退化为碎片翻译。
+final RegExp _emphasisMarkerPattern = RegExp(r'^(\*{1,3}|_{1,3}|~{2})$');
+
+/// 方括号字母占位符：`[`、`]` 与字母在各语言的 BPE 词表中很常见，
+/// 模型更容易原样保留 `[INKPAX]`，减少占位符被改写导致整段退化为逐段翻译。
 String _tokenForIndex(int index) => '[INKP${_alphaForIndex(index)}X]';
 
 final RegExp _anyMarkerPattern = RegExp(r'\[\s*INKP([A-Z]+)X\s*\]');
@@ -301,26 +335,15 @@ class _MarkdownTranslator {
     return _compose();
   }
 
-  /// 块级语言检测：一段文本里汉字占比达到中文正文水平就保留原文，
-  /// 避免中英混排的 README 把中文段落再次送去英译中。
+  /// 块级语言检测：已经是中文正文的段落保留原文，避免中英混排的 README
+  /// 把中文段落再次送去翻译；日文、韩文会因为假名/谚文被识别为需要翻译。
   static bool _partsLookChinese(List<_Part> parts) {
-    var han = 0;
-    var latin = 0;
+    final text = StringBuffer();
     for (final part in parts) {
       if (part.literal) continue;
-      for (final rune in part.text.runes) {
-        if ((rune >= 0x3400 && rune <= 0x4DBF) ||
-            (rune >= 0x4E00 && rune <= 0x9FFF)) {
-          han++;
-        } else if ((rune >= 0x41 && rune <= 0x5A) ||
-            (rune >= 0x61 && rune <= 0x7A)) {
-          latin++;
-        }
-      }
+      text.write(part.text);
     }
-    final letters = han + latin;
-    if (letters < 4) return false;
-    return han >= 3 && han / letters >= 0.4;
+    return looksLikeChinese(text.toString());
   }
 
   /// 是否是可以与相邻行合并为一个段落的普通正文行。
@@ -354,11 +377,8 @@ class _MarkdownTranslator {
 
   List<_Part>? _tokenizeProseLine(String line) {
     if (line.trim().isEmpty) return null;
-    // 纯表格分隔线、分割线、缩进空行无需翻译。
-    if (!RegExp(r'[A-Za-z\u00C0-\u024F\u0370-\u052F]').hasMatch(line) &&
-        !_hasCjk(line)) {
-      return null;
-    }
+    // 纯表格分隔线、分割线、缩进空行无需翻译；支持任意语种的字母。
+    if (!_hasLetter(line)) return null;
     final parts = <_Part>[];
     var index = 0;
 
@@ -658,16 +678,22 @@ class _MarkdownTranslator {
     return _findMatchingParen(line, boundary + 1);
   }
 
-  static bool _hasCjk(String value) {
+  static bool _hasLetter(String value) {
     for (final rune in value.runes) {
-      if ((rune >= 0x3040 && rune <= 0x30FF) ||
-          (rune >= 0x3400 && rune <= 0x9FFF) ||
-          (rune >= 0xAC00 && rune <= 0xD7AF)) {
-        return true;
-      }
+      if (_isLetterRune(rune)) return true;
     }
     return false;
   }
+
+  static bool _isLetterRune(int rune) =>
+      (rune >= 0x41 && rune <= 0x5A) ||
+      (rune >= 0x61 && rune <= 0x7A) ||
+      (rune >= 0x00C0 && rune <= 0x02AF) ||
+      (rune >= 0x0370 && rune <= 0x1FFF) ||
+      (rune >= 0x2E80 && rune <= 0x9FFF) ||
+      (rune >= 0xA960 && rune <= 0xA97F) ||
+      (rune >= 0xAC00 && rune <= 0xD7FF) ||
+      (rune >= 0xF900 && rune <= 0xFAFF);
 
   // ── 代码块注释 ──────────────────────────────────────────────
 
@@ -941,10 +967,14 @@ class _MarkdownTranslator {
   static bool _hasTranslatableComment(String text) {
     // 纯符号、分隔线、URL 等不当作可翻译注释。
     if (text.isEmpty) return false;
-    final letters = RegExp(
-      r'[A-Za-z\u00C0-\u024F\u0370-\u052F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]',
-    ).allMatches(text).length;
-    return letters >= 2;
+    var letters = 0;
+    for (final rune in text.runes) {
+      if (_isLetterRune(rune)) {
+        letters++;
+        if (letters >= 2) return true;
+      }
+    }
+    return false;
   }
 
   static _CommentStyle _commentStyle(String language) {

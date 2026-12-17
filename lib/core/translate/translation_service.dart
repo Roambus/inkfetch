@@ -8,8 +8,8 @@ import '../kv_store.dart';
 import 'api_translators.dart';
 import 'language_detect.dart';
 import 'markdown_translator.dart';
+import 'hy_mt_engine.dart';
 import 'offline_model.dart';
-import 'opus_mt_engine.dart';
 import 'translation_cache.dart';
 import 'translation_engine.dart';
 import 'translation_settings.dart';
@@ -77,8 +77,8 @@ class TranslationService {
     final future = () async {
       final dir = await modelManager.modelDirectoryPath();
       final engine =
-          offlineEngineFactory?.call(dir) ?? OpusMtOnnxEngine(modelDir: dir);
-      if (engine is OpusMtOnnxEngine) {
+          offlineEngineFactory?.call(dir) ?? HyMtEngine(modelDir: dir);
+      if (engine is HyMtEngine) {
         await engine.warmUp();
       }
       _offlineEngine = engine;
@@ -225,16 +225,11 @@ class TranslationService {
       final error = settings.validationError();
       if (error != null) throw TranslationException(error);
     } else {
-      // 中英混排文档由 MarkdownTranslator 做块级语言检测，只把英文块交给
-      // 离线模型；这里只拦完全没有英文的文档。
-      if (!RegExp(r'[A-Za-z]{2,}').hasMatch(markdown)) {
-        throw const TranslationException(
-          '离线模型目前仅支持英文译中文；当前说明没有英文内容，请在「设置 → 翻译」中选择在线翻译 API',
-        );
-      }
+      // Hy-MT1.5-1.8B 支持多语言互译；块级语言检测由 MarkdownTranslator 完成，
+      // 已是中文的文档在入口处就会直接返回。
       if (!await modelManager.isReady()) {
         throw const TranslationException(
-          '离线英译中模型尚未下载，请在「设置 → 翻译」下载模型，或改用在线翻译 API',
+          '离线翻译模型尚未下载，请在「设置 → 翻译」下载模型，或改用在线翻译 API',
         );
       }
     }
@@ -259,6 +254,8 @@ class TranslationService {
           sourceLang: sourceLang,
           signature: signature,
           parallelism: provider.isOnline ? 3 : 1,
+          // 离线模型逐段推理较慢，每段单独成块，取消与进度更新可以按段生效。
+          maxChunkItems: provider.isOnline ? 40 : 1,
           cancelToken: cancelToken,
           onProgress: onProgress,
         ),
@@ -306,6 +303,7 @@ class TranslationService {
     required String sourceLang,
     String? signature,
     int parallelism = 1,
+    int maxChunkItems = 40,
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
   }) async {
@@ -331,7 +329,7 @@ class TranslationService {
     for (final index in missing) {
       final length = texts[index].length;
       if (current.isNotEmpty &&
-          (current.length >= 40 || currentChars + length > 3200)) {
+          (current.length >= maxChunkItems || currentChars + length > 3200)) {
         chunks.add(current);
         current = [];
         currentChars = 0;

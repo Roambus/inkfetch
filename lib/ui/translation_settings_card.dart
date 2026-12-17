@@ -210,7 +210,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
       builder: (context) => AlertDialog(
         title: const Text('删除离线模型？'),
         content: Text(
-          '将删除已下载的 ${opusMtEnZhModel.displayName}，之后可重新下载。',
+          '将删除已下载的 ${hyMt15Model.displayName}，之后可重新下载。',
         ),
         actions: [
           TextButton(
@@ -395,7 +395,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
         status.state == OfflineModelState.extracting;
     final progress = status.progress;
     final stateText = switch (status.state) {
-      OfflineModelState.ready => '已下载并通过 SHA-256 校验，可离线翻译英文说明',
+      OfflineModelState.ready => '已下载并通过 SHA-256 校验，可离线翻译多语言说明',
       OfflineModelState.downloading => status.message ?? '正在下载模型',
       OfflineModelState.verifying => status.message ?? '正在校验模型',
       OfflineModelState.extracting => status.message ?? '正在解压模型',
@@ -425,7 +425,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      opusMtEnZhModel.displayName,
+                      hyMt15Model.displayName,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -433,7 +433,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                       ),
                     ),
                   ),
-                  QuietTag(text: opusMtEnZhModel.sizeLabel),
+                  QuietTag(text: hyMt15Model.sizeLabel),
                 ],
               ),
               const SizedBox(height: 8),
@@ -499,7 +499,8 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
         const SizedBox(height: 9),
         Text(
           '离线模型来自 InkFetch 的 GitHub Release 附件，下载后校验 SHA-256；'
-          '首版仅支持英文译中文，其他语种请选择在线翻译 API。',
+          '基于腾讯混元 Hy-MT1.5-1.8B 2-bit 量化模型，支持中文与英语、日语、'
+          '韩语、法语、德语、西班牙语、俄语、阿拉伯语等 30 余种语言互译。',
           style: TextStyle(fontSize: 11, color: palette.faint, height: 1.55),
         ),
       ],
