@@ -546,6 +546,8 @@ class _HomePageState extends State<HomePage> {
                   Text(
                     result.kind == DiscoveryKind.userRepositories
                         ? '${result.owner} 的公开仓库 · ${repos.length} 个，按 star 排序'
+                        : result.aiQueries.isNotEmpty
+                        ? '找到 ${repos.length} 个相关项目 · 按匹配度排序'
                         : '找到 ${repos.length} 个相关项目 · 按 star 排序',
                     style: TextStyle(
                       fontSize: 12,

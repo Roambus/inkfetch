@@ -20,9 +20,7 @@ Future<String> translateMarkdownDocument(
   void Function(String markdown)? onPartial,
   void Function(String message)? onProgress,
   TranslationCancelToken? cancelToken,
-}) => _MarkdownTranslator(
-  translateBatch,
-).run(
+}) => _MarkdownTranslator(translateBatch).run(
   markdown,
   onPartial: onPartial,
   onProgress: onProgress,
@@ -50,12 +48,8 @@ class _Unit {
   static List<_Part> _mergeLiterals(List<_Part> raw) {
     final merged = <_Part>[];
     for (final part in raw) {
-      if (part.literal &&
-          merged.isNotEmpty &&
-          merged.last.literal) {
-        merged[merged.length - 1] = _Part.literal(
-          merged.last.text + part.text,
-        );
+      if (part.literal && merged.isNotEmpty && merged.last.literal) {
+        merged[merged.length - 1] = _Part.literal(merged.last.text + part.text);
       } else {
         merged.add(part);
       }
@@ -286,9 +280,9 @@ class _MarkdownTranslator {
     var batchIndex = 0;
     while (cursor < templates.length) {
       cancelToken?.throwIfCancelled();
-      // 首批 2 段让首屏译文尽量快出现；后续一次 12 段，离线引擎可合并成
-      // 单次生成，在线 API 则由服务层按体积和条数再次切块。
-      final batchSize = batchIndex == 0 ? 2 : 12;
+      // 首批只译 1 段，让标题/首段译文最快回调到界面；后续一次 12 段，
+      // 离线引擎可合并成单次生成，在线 API 则由服务层按体积和条数再次切块。
+      final batchSize = batchIndex == 0 ? 1 : 12;
       final end = (cursor + batchSize).clamp(0, templates.length).toInt();
       final batch = templates.sublist(cursor, end);
       cursor = end;
@@ -368,7 +362,9 @@ class _MarkdownTranslator {
     if (trimmed.startsWith('![') || trimmed.startsWith('[![')) return false;
     if (RegExp(r'^(?:[-*+]|\d+[.)])\s+').hasMatch(trimmed)) return false;
     if (RegExp(r'^(`{3,}|~{3,})').hasMatch(trimmed)) return false;
-    if (RegExp(r'^(?:---+|\*\*\*+|___+|=+)\s*$').hasMatch(trimmed)) return false;
+    if (RegExp(r'^(?:---+|\*\*\*+|___+|=+)\s*$').hasMatch(trimmed)) {
+      return false;
+    }
     if (RegExp(r'^\[[^\]]+\]:').hasMatch(trimmed)) return false;
     if (trimmed.startsWith('<!--')) return false;
     return true;
@@ -519,7 +515,11 @@ class _MarkdownTranslator {
       }
 
       // Markdown 强调/删除线/表格竖线等标记原样保留。
-      if (char == '|' || char == '*' || char == '~' || char == '#' || char == '>') {
+      if (char == '|' ||
+          char == '*' ||
+          char == '~' ||
+          char == '#' ||
+          char == '>') {
         flushText();
         parts.add(_Part.literal(char));
         index++;
@@ -575,7 +575,11 @@ class _MarkdownTranslator {
           continue;
         }
       }
-      if (char == '[' || char == '!' || char == '*' || char == '~' || char == '|') {
+      if (char == '[' ||
+          char == '!' ||
+          char == '*' ||
+          char == '~' ||
+          char == '|') {
         flush();
         parts.add(_Part.literal(char));
         index++;
@@ -612,9 +616,7 @@ class _MarkdownTranslator {
       // 全大写缩写（API、README、SHA 等）。
       RegExp(r'\b[A-Z][A-Z0-9]{2,}(?:[-_][A-Z0-9]+)*\b'),
       // 两字母技术缩写（PR/UI/CI 等）；排除常见英文介词/代词。
-      RegExp(
-        r'\b(?:PR|UI|UX|CI|CD|OS|DB|IO|AI|ID|IP|QA|AR|VR|2D|3D)\b',
-      ),
+      RegExp(r'\b(?:PR|UI|UX|CI|CD|OS|DB|IO|AI|ID|IP|QA|AR|VR|2D|3D)\b'),
       // 常见技术专有名词固定写法。
       RegExp(
         r'\b(?:GitHub|GitLab|Flutter|Dart|Android|Windows|Linux|macOS|iOS|'
@@ -739,13 +741,17 @@ class _MarkdownTranslator {
       buffer.clear();
     }
 
-    void addComment(String rawText, String prefixLiteral, String suffixLiteral) {
+    void addComment(
+      String rawText,
+      String prefixLiteral,
+      String suffixLiteral,
+    ) {
       final leading = RegExp(r'^\s*').firstMatch(rawText)!.group(0)!;
       final trailing = RegExp(r'\s*$').firstMatch(rawText)!.group(0)!;
       final core = rawText.trim();
       if (core.isEmpty ||
-        !_hasTranslatableComment(core) ||
-        _isDirectiveComment(core)) {
+          !_hasTranslatableComment(core) ||
+          _isDirectiveComment(core)) {
         flushLiteral();
         buffer
           ..write(prefixLiteral)
@@ -800,8 +806,7 @@ class _MarkdownTranslator {
       }
 
       // SQL 行注释。
-      if (style == _CommentStyle.sqlDash &&
-          line.startsWith('--', index)) {
+      if (style == _CommentStyle.sqlDash && line.startsWith('--', index)) {
         flushLiteral();
         addComment(line.substring(index + 2), '--', '');
         index = line.length;
@@ -816,7 +821,8 @@ class _MarkdownTranslator {
           continue;
         }
         // 普通代码里的 # 只有位于行首或空白后才算注释，避免颜色值 #fff。
-        final atBoundary = index == 0 || RegExp(r'\s').hasMatch(line[index - 1]);
+        final atBoundary =
+            index == 0 || RegExp(r'\s').hasMatch(line[index - 1]);
         if (atBoundary && !_hashDirective(line.substring(index))) {
           flushLiteral();
           addComment(line.substring(index + 1), '#', '');
@@ -928,20 +934,12 @@ class _MarkdownTranslator {
     final close = line.indexOf('-->');
     if (close < 0) {
       if (line.trim().isEmpty) return (null, _BlockComment.htmlBlock);
-      return (
-        [
-          ..._tokenizeInlineText(line),
-        ],
-        _BlockComment.htmlBlock,
-      );
+      return ([..._tokenizeInlineText(line)], _BlockComment.htmlBlock);
     }
     final inner = line.substring(0, close);
     if (!_hasTranslatableComment(inner)) return (null, _BlockComment.none);
     return (
-      [
-        ..._tokenizeInlineText(inner),
-        _Part.literal(line.substring(close)),
-      ],
+      [..._tokenizeInlineText(inner), _Part.literal(line.substring(close))],
       _BlockComment.none,
     );
   }

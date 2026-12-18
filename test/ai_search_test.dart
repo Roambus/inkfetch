@@ -77,6 +77,27 @@ void main() {
       expect(plan.en, contains('downloader'));
       expect(plan.terms.length, 2);
       expect(plan.source, 'heuristic');
+      // 关键词会拆开并带上 GitHub 字段限定符，而不是把中文整句直搜。
+      expect(
+        plan.githubQueries,
+        contains('video downloader in:name,description'),
+      );
+      expect(plan.githubQueries, contains('视频 下载 in:name,description,readme'));
+    });
+
+    test('明确指定编程语言时追加 language 限定符', () {
+      final plan = heuristicPlan('用 python 写一个视频下载器');
+      expect(plan.githubQueries, isNotEmpty);
+      expect(
+        plan.githubQueries.first,
+        allOf(contains('video'), contains('language:Python')),
+      );
+      expect(plan.githubQueries.first, isNot(contains('python ')));
+      final model = parseModelOutput(
+        '{"intent":"安卓视频下载","zh":"视频 下载","en":"video downloader kotlin"}',
+      )!;
+      expect(model.githubQueries.first, contains('language:Kotlin'));
+      expect(model.githubQueries.first, isNot(contains('kotlin ')));
     });
 
     test('未命中词条时仍有可用的英文回退', () {
@@ -99,8 +120,10 @@ void main() {
     });
 
     test('关键词列表形式也能解析', () {
-      final plan = parseModelOutput('{"zh":["本地大模型","推理"],'
-          '"en":["local llm","inference"]}')!;
+      final plan = parseModelOutput(
+        '{"zh":["本地大模型","推理"],'
+        '"en":["local llm","inference"]}',
+      )!;
       expect(plan.zh, '本地大模型 推理');
       expect(plan.en, 'local llm inference');
     });
@@ -152,26 +175,70 @@ void main() {
         item('b/overlap', 50),
         item('c/en-high', 200),
       ];
-      final result = await discovery.searchRepositoriesMerged([
-        '笔记',
-        'notes app',
-      ], '好用的开源笔记软件', aiIntent: '笔记软件', aiSource: 'model');
-      expect(
-        result.repositories.map((r) => r.fullName).toList(),
-        ['c/en-high', 'b/overlap', 'a/zh-low'],
+      final result = await discovery.searchRepositoriesMerged(
+        ['笔记', 'notes app'],
+        '好用的开源笔记软件',
+        aiIntent: '笔记软件',
+        aiSource: 'model',
       );
+      expect(result.repositories.map((r) => r.fullName).toList(), [
+        'c/en-high',
+        'b/overlap',
+        'a/zh-low',
+      ]);
       expect(result.aiIntent, '笔记软件');
       expect(result.aiSource, 'model');
       expect(result.aiQueries, ['笔记', 'notes app']);
       expect(result.kind, DiscoveryKind.repositories);
     });
 
+    test('结构化查询零命中时回退宽松关键词，并按匹配度重排', () async {
+      // 两个结构化查询都没有结果，回退到宽松关键词。
+      routesByQuery['video downloader'] = [
+        {
+          'full_name': 'someone/video-toolkit',
+          'description': 'video downloader command line kit',
+          'stargazers_count': 50,
+        },
+        {
+          'full_name': 'famous/unrelated',
+          'description': 'a huge repository with unrelated content',
+          'stargazers_count': 9000,
+        },
+      ];
+      routesByQuery['视频 下载'] = [
+        {
+          'full_name': 'someone/chinese-downloader',
+          'description': '视频下载工具',
+          'stargazers_count': 80,
+        },
+      ];
+      final result = await discovery.searchRepositoriesMerged(
+        [
+          'video downloader in:name,description',
+          '视频 下载 in:name,description,readme',
+        ],
+        '好用的视频下载工具',
+        fallbackQueries: ['video downloader', '视频 下载'],
+        displayQueries: ['视频 下载', 'video downloader'],
+        relevanceTerms: ['视频 下载', 'video downloader'],
+        aiIntent: '视频下载工具',
+        aiSource: 'model',
+      );
+      expect(result.repositories.map((r) => r.fullName).toList(), [
+        'someone/chinese-downloader',
+        'someone/video-toolkit',
+        'famous/unrelated',
+      ]);
+      expect(result.aiQueries, ['视频 下载', 'video downloader']);
+    });
+
     test('单个关键词失败不影响其它关键词', () async {
       routesByQuery['好词'] = [item('a/good', 99)];
-      final result = await discovery.searchRepositoriesMerged(
-        ['好词', '坏词'],
-        '查询',
-      );
+      final result = await discovery.searchRepositoriesMerged([
+        '好词',
+        '坏词',
+      ], '查询');
       expect(result.repositories.map((r) => r.fullName), ['a/good']);
     });
 
@@ -312,7 +379,8 @@ void main() {
 class _FakeAiSearch extends AiSearchController {
   final AiSearchPlan plan;
 
-  _FakeAiSearch(this.plan) : super(modelManager: FakeOfflineModelManagerNeverReady());
+  _FakeAiSearch(this.plan)
+    : super(modelManager: FakeOfflineModelManagerNeverReady());
 
   @override
   Future<AiSearchPlan> analyze(String query) async => plan;

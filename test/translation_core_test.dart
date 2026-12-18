@@ -65,7 +65,8 @@ class _FakeEngine implements TranslationEngine {
     calls.add(List<String>.from(texts));
     sourceLangs.add(sourceLang);
     return [
-      for (final text in texts) '$prefix${_fakeTranslatePreservingTokens(text)}',
+      for (final text in texts)
+        '$prefix${_fakeTranslatePreservingTokens(text)}',
     ];
   }
 
@@ -96,9 +97,7 @@ class _GatedEngine implements TranslationEngine {
       started.complete();
       await gate;
     }
-    return [
-      for (final text in texts) _fakeTranslatePreservingTokens(text),
-    ];
+    return [for (final text in texts) _fakeTranslatePreservingTokens(text)];
   }
 
   @override
@@ -127,12 +126,12 @@ curl https://example.com/download
         needsChineseTranslation('# InkFetch\n\nDownload GitHub releases fast.'),
         isTrue,
       );
+      expect(needsChineseTranslation('これは日本語で書かれたプロジェクトの説明です。'), isTrue);
+      expect(needsChineseTranslation('12345 !!! https://example.com'), isFalse);
       expect(
-        needsChineseTranslation('これは日本語で書かれたプロジェクトの説明です。'),
+        isLikelyEnglish('Hello world, this is an English README.'),
         isTrue,
       );
-      expect(needsChineseTranslation('12345 !!! https://example.com'), isFalse);
-      expect(isLikelyEnglish('Hello world, this is an English README.'), isTrue);
       expect(isLikelyEnglish('これは日本語の説明です。'), isFalse);
     });
   });
@@ -141,8 +140,7 @@ curl https://example.com/download
     test('译文吞掉强调标记前的空格时自动补回，保持粗体可解析', () async {
       final translated = await translateMarkdownDocument(
         'Use **fast** GitHub releases.',
-        (texts) async =>
-            texts.map((text) => text.replaceAll(' ', '')).toList(),
+        (texts) async => texts.map((text) => text.replaceAll(' ', '')).toList(),
       );
       expect(translated, 'Use **fast** GitHubreleases.');
     });
@@ -218,10 +216,7 @@ value = 1  # Set value
         return texts.map(_fakeTranslatePreservingTokens).toList();
       });
       expect(calls, hasLength(2));
-      expect(
-        output,
-        contains('[Flutter 译](https://docs.flutter.dev)'),
-      );
+      expect(output, contains('[Flutter 译](https://docs.flutter.dev)'));
       expect(output, contains('`code`'));
       expect(output, contains('译'));
       expect(output, isNot(contains('broken translation')));
@@ -244,10 +239,7 @@ value = 1  # Set value
       expect(seen.join('\n'), isNot(contains('Do not translate')));
       expect(output, contains('| Flutter | 译 译 |'));
       // 图片地址保持原样，alt 文本参与翻译。
-      expect(
-        output,
-        contains('![译](https://example.com/badge.svg)'),
-      );
+      expect(output, contains('![译](https://example.com/badge.svg)'));
     });
 
     test('软换行的同一段落合并后再翻译', () async {
@@ -417,9 +409,7 @@ Another paragraph.
       );
       expect(await manager.isReady(), isFalse);
       final statuses = <OfflineModelState>[];
-      await manager.download(
-        onStatus: (status) => statuses.add(status.state),
-      );
+      await manager.download(onStatus: (status) => statuses.add(status.state));
       expect(await manager.isReady(), isTrue);
       expect(statuses, contains(OfflineModelState.verifying));
       expect(statuses, contains(OfflineModelState.extracting));
@@ -445,9 +435,8 @@ Another paragraph.
         if (rangeHeader != null) requestedRanges.add(rangeHeader);
         var start = 0;
         var end = zipBytes.length - 1;
-        final match = RegExp(
-          r'^bytes=(\d+)-(\d*)',
-        ).firstMatch(rangeHeader ?? '');
+        final match = RegExp(r'^bytes=(\d+)-(\d*)')
+            .firstMatch(rangeHeader ?? '');
         if (match != null) {
           start = int.parse(match.group(1)!);
           final rawEnd = match.group(2) ?? '';
@@ -536,7 +525,9 @@ Another paragraph.
         },
       );
       addTearDown(service.dispose);
-      final settings = TranslationSettings(provider: TranslationProvider.offline);
+      final settings = TranslationSettings(
+        provider: TranslationProvider.offline,
+      );
       final translated = await service.translateMarkdown(
         markdown: 'Hello world from InkFetch and GitHub.',
         settings: settings,
@@ -604,7 +595,9 @@ Another paragraph.
     });
 
     test('GGUF 模型直接下载校验，无需解压并清理旧模型目录', () async {
-      final ggufBytes = Uint8List.fromList(utf8.encode('GGUF-placeholder-model'));
+      final ggufBytes = Uint8List.fromList(
+        utf8.encode('GGUF-placeholder-model'),
+      );
       final directServer = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         0,
@@ -632,9 +625,8 @@ Another paragraph.
         '${Platform.pathSeparator}legacy-model',
       );
       await legacyDir.create(recursive: true);
-      await File(
-        '${legacyDir.path}${Platform.pathSeparator}old.onnx',
-      ).writeAsString('legacy');
+      await File('${legacyDir.path}${Platform.pathSeparator}old.onnx')
+          .writeAsString('legacy');
       final manager = OfflineModelManager(
         spec: directSpec,
         client: http.Client(),
@@ -699,14 +691,14 @@ Another paragraph.
       );
       final controller =
           TranslationController(
-                store: store,
-                modelManager: manager,
-                service: service,
-              )
-              ..loaded = true
-              ..settings = TranslationSettings(
-                provider: TranslationProvider.offline,
-              );
+              store: store,
+              modelManager: manager,
+              service: service,
+            )
+            ..loaded = true
+            ..settings = TranslationSettings(
+              provider: TranslationProvider.offline,
+            );
       addTearDown(controller.dispose);
       expect(await manager.isReady(), isFalse);
       final messages = <String>[];
@@ -719,7 +711,9 @@ Another paragraph.
       expect(await manager.isReady(), isTrue);
       expect(factoryCalls, 1);
       expect(
-        messages.any((message) => message.contains('下载') || message.contains('模型')),
+        messages.any(
+          (message) => message.contains('下载') || message.contains('模型'),
+        ),
         isTrue,
       );
     });
@@ -764,7 +758,8 @@ Another paragraph.
       final results = await Future.wait([prefetch, click]);
       expect(results[0], results[1]);
       expect(partials, isNotEmpty);
-      // 首批译文已回调，尚未翻译的段落暂时保留原文。
+      // 首批只译标题，第一段此刻仍是原文，译文能更早出现在界面上。
+      expect(partials.first, contains('First paragraph here.'));
       expect(partials.first, contains('Fourth paragraph here.'));
       expect(results.first, isNot(contains('Fourth paragraph here.')));
       expect(results.first, isNot(contains('Title One')));

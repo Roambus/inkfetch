@@ -36,6 +36,11 @@ class AiSearchPlan {
     if (en.trim().isNotEmpty) en.trim(),
   ];
 
+  /// 真正发给 GitHub 的结构化搜索表达式（带 `in:` / `language:` 限定符）。
+  /// 不再是自然语言整句直搜，命中范围限定在仓库名、描述、主题与 README。
+  List<String> get githubQueries =>
+      buildGithubSearchQueries(intent: intent, zh: zh, en: en);
+
   Map<String, dynamic> toJson() => {
     'intent': intent,
     'zh': zh,
@@ -86,9 +91,7 @@ final RegExp _leadingFillers = RegExp(
 );
 
 /// 结尾的礼貌/泛化词：不影响搜索语义。
-final RegExp _trailingFillers = RegExp(
-  r'(下|啊|呢|吧|呀|么|吗|呗|了)$',
-);
+final RegExp _trailingFillers = RegExp(r'(下|啊|呢|吧|呀|么|吗|呗|了)$');
 
 /// 高频技术词对照。模型不可用时用这张表把中文描述转成英文关键词；
 /// 覆盖下载器、播放器、开发框架、AI、运维、桌面/安卓工具等常见意图。
@@ -244,6 +247,21 @@ const Map<String, String> _zhEnTerms = {
   '节点': 'node-based',
   '连线': 'node-based',
   '工作流': 'workflow',
+  // 编程语言直接作为关键词与 language: 限定符的来源。
+  'python': 'python',
+  'java': 'java',
+  'kotlin': 'kotlin',
+  'golang': 'golang',
+  'rust': 'rust',
+  'javascript': 'javascript',
+  'typescript': 'typescript',
+  'flutter': 'flutter',
+  'dart': 'dart',
+  'swift': 'swift',
+  'php': 'php',
+  'ruby': 'ruby',
+  'react': 'react',
+  'vue': 'vue',
 };
 
 /// 完全没命中对照表时兜底用的功能词映射，避免英文关键词为空。
@@ -286,13 +304,17 @@ AiSearchPlan heuristicPlan(String query) {
       .toList();
 
   final enWords = <String>[];
+  final zhWords = <String>[];
   void matchPiece(String piece) {
     // 整段优先（如「本地大模型」），再从头开始贪心匹配最长词。
-    if (_zhEnTerms.containsKey(piece.toLowerCase())) {
-      enWords.add(_zhEnTerms[piece.toLowerCase()]!);
+    final whole = _zhEnTerms[piece.toLowerCase()];
+    if (whole != null) {
+      enWords.add(whole);
+      zhWords.add(piece);
       return;
     }
     var rest = piece;
+    var offset = 0;
     while (rest.isNotEmpty) {
       var matched = false;
       for (var len = rest.length; len >= 1; len--) {
@@ -300,12 +322,17 @@ AiSearchPlan heuristicPlan(String query) {
         final term = _zhEnTerms[head] ?? _categoryFallbacks[head];
         if (term != null) {
           enWords.add(term);
+          zhWords.add(piece.substring(offset, offset + len));
           rest = rest.substring(len);
+          offset += len;
           matched = true;
           break;
         }
       }
-      if (!matched) rest = rest.substring(1);
+      if (!matched) {
+        rest = rest.substring(1);
+        offset++;
+      }
     }
   }
 
@@ -313,12 +340,159 @@ AiSearchPlan heuristicPlan(String query) {
     matchPiece(piece);
   }
   final en = enWords.toSet().toList().take(6).join(' ');
+  // 中文查询用命中的核心词（空格分隔）而不是整句：GitHub 对整句自然语言
+  // 几乎无命中，拆成关键词后中文仓库描述才有可检索性。
+  final zhKeywords = zhWords.toSet().toList().take(6).join(' ');
   return AiSearchPlan(
     intent: zh,
-    zh: zh,
+    zh: zhKeywords.isEmpty ? zh : zhKeywords,
     en: en.isEmpty ? 'github' : en,
     source: 'heuristic',
   );
+}
+
+/// GitHub 仓库搜索里纯属“类别词”的英文词：单独出现会让查询过宽或过窄，
+/// 组装查询时在没有更具体词的前提下剔除。
+const Set<String> _genericEnTerms = {
+  'tool',
+  'tools',
+  'app',
+  'apps',
+  'software',
+  'program',
+  'project',
+  'framework',
+  'library',
+  'open source',
+  'free',
+  'cross-platform',
+  'lightweight',
+  'system',
+  'platform',
+  'github',
+};
+
+const Set<String> _genericZhTerms = {
+  '工具',
+  '软件',
+  '应用',
+  '程序',
+  '框架',
+  '库',
+  '项目',
+  '系统',
+  '平台',
+  '开源',
+  '免费',
+  '跨平台',
+  '轻量级',
+};
+
+/// 用户在句子里明确点名的编程语言 → GitHub `language:` 取值。
+const Map<String, String> _languageNames = {
+  'python': 'Python',
+  'java': 'Java',
+  'kotlin': 'Kotlin',
+  'golang': 'Go',
+  'rust': 'Rust',
+  'c++': 'C++',
+  'cpp': 'C++',
+  'c#': 'C#',
+  'csharp': 'C#',
+  'javascript': 'JavaScript',
+  'js': 'JavaScript',
+  'typescript': 'TypeScript',
+  'ts': 'TypeScript',
+  'flutter': 'Dart',
+  'dart': 'Dart',
+  'swift': 'Swift',
+  'php': 'PHP',
+  'ruby': 'Ruby',
+  'scala': 'Scala',
+  'lua': 'Lua',
+  'react': 'JavaScript',
+  'vue': 'Vue',
+};
+
+String? _detectLanguage(String text) {
+  final lower = text.toLowerCase();
+  for (final entry in _languageNames.entries) {
+    final key = entry.key;
+    if (RegExp(r'^[a-z0-9+#]+$').hasMatch(key)) {
+      // 拉丁词按词边界匹配，避免把 English 里的 go/js 当成语言。
+      if (RegExp('(?<![a-z0-9+#])${RegExp.escape(key)}(?![a-z0-9+#])')
+          .hasMatch(lower)) {
+        return entry.value;
+      }
+    } else if (lower.contains(key)) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
+List<String> _splitQueryTokens(String value) {
+  return value
+      .toLowerCase()
+      .split(RegExp(r'''[\s,，。;；、/\\|()（）\[\]【】"“”'`]+'''))
+      .map((token) => token.trim())
+      .where((token) => token.isNotEmpty)
+      .toList();
+}
+
+/// 把关键词计划组装成 GitHub 支持的搜索表达式。
+///
+/// 例如「视频 下载 工具 / video downloader tool」会生成：
+/// * `video downloader in:name,description`
+/// * `视频 下载 in:name,description,readme`
+///
+/// 用户明确指定语言时追加 `language:Python` 之类的限定符。
+List<String> buildGithubSearchQueries({
+  required String intent,
+  required String zh,
+  required String en,
+}) {
+  final language = _detectLanguage('$intent $zh $en');
+  final languageKey = language?.toLowerCase();
+
+  var enTokens = _splitQueryTokens(en);
+  final filteredEn = enTokens
+      .where(
+        (token) => !_genericEnTerms.contains(token) && token != languageKey,
+      )
+      .toList();
+  if (filteredEn.isNotEmpty) enTokens = filteredEn;
+  if (language == 'Dart') {
+    enTokens = enTokens.where((t) => t != 'flutter' && t != 'dart').toList();
+  }
+
+  var zhTokens = _splitQueryTokens(zh);
+  final filteredZh = zhTokens
+      .where(
+        (token) => !_genericZhTerms.contains(token) && token != languageKey,
+      )
+      .toList();
+  if (filteredZh.isNotEmpty) zhTokens = filteredZh;
+
+  final queries = <String>[];
+  if (enTokens.isNotEmpty) {
+    final langPart = language == null ? '' : ' language:$language';
+    queries.add('${enTokens.join(' ')} in:name,description$langPart');
+  }
+  if (zhTokens.isNotEmpty) {
+    final langPart = language == null ? '' : ' language:$language';
+    queries.add('${zhTokens.join(' ')} in:name,description,readme$langPart');
+  }
+  if (queries.isEmpty) {
+    final fallback = en.trim().isNotEmpty
+        ? en.trim()
+        : (zh.trim().isNotEmpty ? zh.trim() : intent.trim());
+    if (fallback.isNotEmpty) {
+      queries.add('$fallback in:name,description,readme');
+    }
+  }
+  // 同一表达式只发一次；保持英文精确查询在前。
+  return queries.toSet().take(3).toList();
 }
 
 /// 从模型输出里解析查询计划。容忍 Markdown 围栏与前后噪声，

@@ -36,6 +36,8 @@ Future<LocalLlamaLoad> loadLocalLlama({
   int microBatchSize = 256,
 }) async {
   final cores = Platform.numberOfProcessors;
+  // 安卓/iOS 的八核多为大小核；线程数超过性能核（通常 4 个）时每个 token
+  // 都要等小核同步，反而变慢，因此保持 4 线程上限。
   final maxThreads = Platform.isAndroid || Platform.isIOS ? 4 : 12;
   final threads = math.max(1, math.min(maxThreads, cores));
 

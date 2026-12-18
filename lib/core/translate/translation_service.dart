@@ -14,10 +14,12 @@ import 'translation_cache.dart';
 import 'translation_engine.dart';
 import 'translation_settings.dart';
 
-typedef ApiEngineFactory =
-    TranslationEngine Function(TranslationSettings settings);
-typedef OfflineEngineFactory =
-    TranslationEngine Function(String modelDirectory);
+typedef ApiEngineFactory = TranslationEngine Function(
+  TranslationSettings settings,
+);
+typedef OfflineEngineFactory = TranslationEngine Function(
+  String modelDirectory,
+);
 
 class _RunningTranslation {
   final Future<String> future;
@@ -61,11 +63,7 @@ class TranslationService {
   ) {
     final factory = apiEngineFactory;
     if (factory != null) return factory(settings);
-    return createApiEngine(
-      settings,
-      provider: provider,
-      client: apiClient,
-    );
+    return createApiEngine(settings, provider: provider, client: apiClient);
   }
 
   /// 离线引擎常驻复用：加载一次模型后，后续翻译与预热都直接复用会话。
@@ -227,7 +225,8 @@ class TranslationService {
     } else {
       // Hy-MT1.5-1.8B 支持多语言互译；块级语言检测由 MarkdownTranslator 完成，
       // 已是中文的文档在入口处就会直接返回。
-      if (!await modelManager.isReady()) {
+      // 已预热/加载过引擎时不必每次再探测模型文件。
+      if (_offlineEngine == null && !await modelManager.isReady()) {
         throw const TranslationException(
           '离线翻译模型尚未下载，请在「设置 → 翻译」下载模型，或改用在线翻译 API',
         );
@@ -257,6 +256,8 @@ class TranslationService {
           // 离线引擎会把多段合并成一次生成；保留整批交给引擎按行分组，
           // 避免每个模板单独调用一次模型导致长文档耗时数分钟。
           maxChunkItems: 40,
+          // 与离线引擎单次生成上限对齐，每生成完一批就立刻回传部分译文。
+          maxChunkChars: provider.isOnline ? 3200 : 1800,
           cancelToken: cancelToken,
           onProgress: onProgress,
         ),
@@ -306,6 +307,7 @@ class TranslationService {
     String? signature,
     int parallelism = 1,
     int maxChunkItems = 40,
+    int maxChunkChars = 3200,
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
   }) async {
@@ -331,7 +333,8 @@ class TranslationService {
     for (final index in missing) {
       final length = texts[index].length;
       if (current.isNotEmpty &&
-          (current.length >= maxChunkItems || currentChars + length > 3200)) {
+          (current.length >= maxChunkItems ||
+              currentChars + length > maxChunkChars)) {
         chunks.add(current);
         current = [];
         currentChars = 0;
@@ -374,9 +377,10 @@ class TranslationService {
           result[indices[j]] = output[j];
         }
         if (signature != null) {
+          // 段落记忆异步落盘，不阻塞下一批推理与界面更新。
           for (var j = 0; j < indices.length; j++) {
             if (output[j].trim().isNotEmpty) {
-              await cache.putParagraph(signature, input[j], output[j]);
+              unawaited(cache.putParagraph(signature, input[j], output[j]));
             }
           }
         }

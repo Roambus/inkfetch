@@ -66,6 +66,7 @@ class TranslationController extends ChangeNotifier {
     try {
       settings = await _settingsStore.load();
       await refreshModelStatus(notify: false);
+      _warmOfflineIfReady();
     } finally {
       loaded = true;
       _loadFuture = null;
@@ -73,9 +74,19 @@ class TranslationController extends ChangeNotifier {
     }
   }
 
+  /// 用户默认走离线翻译且模型已下载时，启动即后台加载模型。
+  /// 这样首次点击「翻译」时直接推理，不再现场等待几百 MB 的模型装载。
+  void _warmOfflineIfReady() {
+    if (settings.provider == TranslationProvider.offline &&
+        modelStatus.state == OfflineModelState.ready) {
+      unawaited(service.warmUpOffline());
+    }
+  }
+
   Future<void> saveSettings(TranslationSettings next) async {
     settings = next;
     await _settingsStore.save(next);
+    _warmOfflineIfReady();
     notifyListeners();
   }
 
@@ -121,6 +132,7 @@ class TranslationController extends ChangeNotifier {
       modelStatus = next;
       if (notify) notifyListeners();
     }
+    if (notify) _warmOfflineIfReady();
   }
 
   Future<void> downloadModel() async {
@@ -128,9 +140,7 @@ class TranslationController extends ChangeNotifier {
     await _downloadModelOnce();
   }
 
-  Future<void> _downloadModelOnce({
-    void Function(String message)? onProgress,
-  }) {
+  Future<void> _downloadModelOnce({void Function(String message)? onProgress}) {
     final existing = _downloadFuture;
     if (existing != null) return existing;
     final token = OfflineDownloadCancelToken();
@@ -173,10 +183,7 @@ class TranslationController extends ChangeNotifier {
     }
 
     try {
-      await _modelManager.download(
-        onStatus: report,
-        cancelToken: cancelToken,
-      );
+      await _modelManager.download(onStatus: report, cancelToken: cancelToken);
       modelStatus = const OfflineModelStatus(
         OfflineModelState.ready,
         progress: 1,

@@ -17,6 +17,7 @@ class GitHubRepository {
   final String name;
   final String fullName;
   final String description;
+  final List<String> topics;
   final String? language;
   final String defaultBranch;
   final String htmlUrl;
@@ -31,6 +32,7 @@ class GitHubRepository {
     required this.name,
     required this.fullName,
     required this.description,
+    this.topics = const [],
     required this.defaultBranch,
     required this.htmlUrl,
     this.language,
@@ -55,6 +57,11 @@ class GitHubRepository {
       name: name,
       fullName: fullName.isEmpty ? '$owner/$name' : fullName,
       description: (json['description'] as String? ?? '').trim(),
+      topics: [
+        if (json['topics'] is List)
+          for (final topic in json['topics'] as List)
+            if (topic is String && topic.trim().isNotEmpty) topic.trim(),
+      ],
       language: json['language'] as String?,
       defaultBranch: json['default_branch'] as String? ?? 'HEAD',
       htmlUrl:
@@ -77,6 +84,7 @@ class GitHubRepository {
     'name': name,
     'owner': {'login': owner},
     'description': description,
+    if (topics.isNotEmpty) 'topics': topics,
     'language': language,
     'default_branch': defaultBranch,
     'html_url': htmlUrl,
@@ -86,6 +94,94 @@ class GitHubRepository {
     'fork': fork,
     'pushed_at': updatedAt?.toIso8601String(),
   };
+}
+
+const Set<String> _relevanceStopWords = {
+  'tool',
+  'tools',
+  'app',
+  'apps',
+  'software',
+  'program',
+  'project',
+  'framework',
+  'library',
+  'open',
+  'source',
+  'free',
+  'cross-platform',
+  'lightweight',
+  'system',
+  'platform',
+  'github',
+  '工具',
+  '软件',
+  '应用',
+  '程序',
+  '框架',
+  '项目',
+  '系统',
+  '平台',
+  '开源',
+  '免费',
+  '跨平台',
+  '轻量级',
+};
+
+List<String> _relevanceKeywords(Iterable<String> values) {
+  final result = <String>[];
+  final seen = <String>{};
+  for (final value in values) {
+    for (final raw in value.toLowerCase().split(
+      RegExp(r'[\s,，。;；、/\\|()（）]+'),
+    )) {
+      final token = raw.trim();
+      if (token.length < 2 || _relevanceStopWords.contains(token)) continue;
+      if (seen.add(token)) result.add(token);
+    }
+  }
+  return result;
+}
+
+/// AI 搜索结果重排：名称/主题命中 > 描述命中 > 语言命中，同分再按 star。
+///
+/// 查询限定符已经缩小了候选集合，这里只做本地轻量打分，不增加网络请求；
+/// 没有任何关键词命中时退化为原来的 star 排序。
+List<GitHubRepository> rankRepositoriesByRelevance(
+  Iterable<GitHubRepository> repositories, {
+  List<String> terms = const [],
+  String? intent,
+}) {
+  final keywords = _relevanceKeywords([...terms, ?intent]);
+  if (keywords.isEmpty) {
+    final list = [...repositories]..sort((a, b) => b.stars.compareTo(a.stars));
+    return list;
+  }
+  int score(GitHubRepository repo) {
+    final name = '${repo.name} ${repo.owner}'.toLowerCase();
+    final topics = repo.topics.join(' ').toLowerCase();
+    final description = repo.description.toLowerCase();
+    final language = (repo.language ?? '').toLowerCase();
+    var value = 0;
+    for (final keyword in keywords) {
+      if (name.contains(keyword)) value += 12;
+      if (topics.contains(keyword)) value += 8;
+      if (description.contains(keyword)) value += 4;
+      if (language.isNotEmpty && language == keyword) value += 10;
+    }
+    return value;
+  }
+
+  final scored =
+      [for (final repo in repositories) (repo: repo, score: score(repo))]
+        ..sort((a, b) {
+          final byScore = b.score.compareTo(a.score);
+          if (byScore != 0) return byScore;
+          final byStars = b.repo.stars.compareTo(a.repo.stars);
+          if (byStars != 0) return byStars;
+          return a.repo.fullName.compareTo(b.repo.fullName);
+        });
+  return [for (final item in scored) item.repo];
 }
 
 class RepositoryDiscovery {
@@ -865,15 +961,19 @@ class GitHubDiscovery {
     );
   }
 
-  /// AI 搜索：并行执行多组中英关键词，合并去重后按 star 排序。
+  /// AI 搜索：并行执行多组 GitHub 查询表达式，合并去重后按本地匹配度重排。
   ///
-  /// 任一关键词失败不影响其它关键词的结果；全部失败才抛出明确错误。
-  /// 每组只取第一页前 20 条，合并结果封顶 40 条，避免列表过长。
+  /// 任一查询失败不影响其它查询的结果；全部失败才抛出明确错误。
+  /// 结构化查询零命中时自动用 [fallbackQueries]（宽松关键词）补一轮，
+  /// 兼顾精确度和召回；每组只取第一页前 20 条，合并结果封顶 40 条。
   Future<DiscoveryResult> searchRepositoriesMerged(
     List<String> terms,
     String originalQuery, {
     String? aiIntent,
     String? aiSource,
+    List<String> fallbackQueries = const [],
+    List<String> displayQueries = const [],
+    List<String> relevanceTerms = const [],
   }) async {
     final cleaned = [
       for (final term in terms)
@@ -883,35 +983,60 @@ class GitHubDiscovery {
       throw const DiscoveryException('没有可用的搜索关键词');
     }
     final unique = <String>{...cleaned}.toList();
-    final outcomes = await Future.wait([
-      for (final term in unique)
-        () async {
-          try {
-            return await _searchRepositories(term, originalQuery);
-          } catch (error) {
-            return error; // 失败标记，与空结果区分开。
-          }
-        }(),
-    ]);
     final seen = <String>{};
     final merged = <GitHubRepository>[];
     var fromCache = false;
     var succeeded = 0;
-    for (final outcome in outcomes) {
-      if (outcome is! DiscoveryResult) continue; // 该关键词搜索失败
-      succeeded++;
-      fromCache |= outcome.fromCache;
-      for (final repo in outcome.repositories.take(20)) {
-        final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
-        if (key.isEmpty || !seen.add(key)) continue;
-        merged.add(repo);
+
+    Future<void> runQueries(List<String> queries) async {
+      final outcomes = await Future.wait([
+        for (final term in queries)
+          () async {
+            try {
+              return await _searchRepositories(term, originalQuery);
+            } catch (error) {
+              return error; // 失败标记，与空结果区分开。
+            }
+          }(),
+      ]);
+      for (final outcome in outcomes) {
+        if (outcome is! DiscoveryResult) continue; // 该查询搜索失败
+        succeeded++;
+        fromCache |= outcome.fromCache;
+        for (final repo in outcome.repositories.take(20)) {
+          final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
+          if (key.isEmpty || !seen.add(key)) continue;
+          merged.add(repo);
+        }
       }
+    }
+
+    await runQueries(unique);
+    if (merged.isEmpty && fallbackQueries.isNotEmpty) {
+      final loose = <String>[];
+      final seenQueries = unique.toSet();
+      for (final raw in fallbackQueries) {
+        final query = raw.trim();
+        if (query.isEmpty || !seenQueries.add(query)) continue;
+        loose.add(query);
+      }
+      if (loose.isNotEmpty) await runQueries(loose);
     }
     if (succeeded == 0) {
       throw const DiscoveryException('搜索暂时不可用，请稍后重试');
     }
-    merged.sort((a, b) => b.stars.compareTo(a.stars));
-    final capped = merged.take(40).toList();
+    final wanted = displayQueries.isEmpty
+        ? unique
+        : [
+            for (final raw in displayQueries)
+              if (raw.trim().isNotEmpty) raw.trim(),
+          ];
+    final ranked = rankRepositoriesByRelevance(
+      merged,
+      terms: relevanceTerms.isEmpty ? wanted : relevanceTerms,
+      intent: aiIntent,
+    );
+    final capped = ranked.take(40).toList();
     return DiscoveryResult(
       kind: DiscoveryKind.repositories,
       query: originalQuery,
@@ -920,7 +1045,7 @@ class GitHubDiscovery {
       fromCache: fromCache,
       hasMore: false,
       aiIntent: aiIntent,
-      aiQueries: unique,
+      aiQueries: wanted.isEmpty ? unique : wanted,
       aiSource: aiSource,
     );
   }
@@ -1225,7 +1350,8 @@ class GitHubDiscovery {
       if (hasChinese && candidates.isNotEmpty) {
         sortCandidates();
         final chosen = candidates.first;
-        final path = chosen['path'] as String? ?? chosen['name'] as String? ?? '';
+        final path =
+            chosen['path'] as String? ?? chosen['name'] as String? ?? '';
         final defaultPath = defaultJson?['path'] as String? ?? '';
         if (defaultJson != null && defaultPath == path) {
           final decoded = await _decodeReadmeJson(
@@ -1235,13 +1361,7 @@ class GitHubDiscovery {
           );
           if (decoded != null) return decoded;
         }
-        return await _fetchReadmeByPath(
-          owner,
-          repo,
-          path,
-          ref,
-          refresh,
-        );
+        return await _fetchReadmeByPath(owner, repo, path, ref, refresh);
       }
       if (defaultJson != null) {
         final decoded = await _decodeReadmeJson(
@@ -1279,11 +1399,7 @@ class GitHubDiscovery {
     );
     final json = contentResult.value;
     if (json is! Map<String, dynamic>) return null;
-    return _decodeReadmeJson(
-      json,
-      contentResult.fromCache,
-      fallbackPath: path,
-    );
+    return _decodeReadmeJson(json, contentResult.fromCache, fallbackPath: path);
   }
 
   Future<_ReadmeResult?> _decodeReadmeJson(
@@ -1545,12 +1661,7 @@ class GitHubDiscovery {
     );
   }
 
-  void _remember(
-    String key,
-    dynamic value,
-    String body,
-    DateTime cachedAt,
-  ) {
+  void _remember(String key, dynamic value, String body, DateTime cachedAt) {
     if (_memoryCache.length > 300) {
       final oldest = _memoryCache.keys.take(60).toList();
       for (final item in oldest) {

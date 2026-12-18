@@ -17,9 +17,10 @@ class AiIntentEngine {
   String? _modelPath;
 
   static const _systemPrompt =
-      '你是 GitHub 搜索助手。把用户的中文自然语言需求转成简洁的搜索关键词。'
+      '你是 GitHub 搜索助手。把用户的中文自然语言需求提炼成用于 GitHub 仓库搜索的核心词。'
       '只输出 JSON：{"intent":"...","zh":"中文关键词","en":"English keywords"}。'
-      '关键词用空格分隔，3-6 个词，不要解释。';
+      'zh/en 关键词用空格分隔，各 2-6 个词，优先输出仓库名和描述里常见的名词，'
+      '去掉“工具、软件、请帮我”这类泛词，不要句子，不要解释。';
 
   /// 实际使用的推理设备描述，用于设置页展示。
   String? get deviceLabel => _load?.deviceLabel;
@@ -84,10 +85,7 @@ class AiIntentEngine {
               role: LlamaChatRole.system,
               text: _systemPrompt,
             ),
-            LlamaChatMessage.fromText(
-              role: LlamaChatRole.user,
-              text: query,
-            ),
+            LlamaChatMessage.fromText(role: LlamaChatRole.user, text: query),
           ],
           addAssistant: true,
           enableThinking: false,

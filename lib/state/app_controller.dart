@@ -593,7 +593,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.4.0-beta.8';
+  String currentAppVersion = '3.4.0-beta.9';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -787,10 +787,9 @@ class AppController extends ChangeNotifier {
       if (task.deleteRequested) continue;
       final phase = task.snapshot?.phase;
       final name = task.snapshot?.filename ?? _basename(task.inputUrl);
-      if (phase == DownloadPhase.completed && _desktopNotified.add(task.taskId)) {
-        unawaited(
-          DesktopWindow.notify(title: '下载完成', body: name),
-        );
+      if (phase == DownloadPhase.completed &&
+          _desktopNotified.add(task.taskId)) {
+        unawaited(DesktopWindow.notify(title: '下载完成', body: name));
       } else if (phase == DownloadPhase.failed &&
           _desktopNotified.add(task.taskId)) {
         unawaited(
@@ -821,12 +820,16 @@ class AppController extends ChangeNotifier {
     if (active.isEmpty) {
       if (_desktopProgressShown) {
         _desktopProgressShown = false;
-        unawaited(DesktopWindow.setTaskbarProgress(done: 0, total: 0, state: 'none'));
+        unawaited(
+          DesktopWindow.setTaskbarProgress(done: 0, total: 0, state: 'none'),
+        );
       }
       return;
     }
     final selected = selectedTask;
-    final task = selected != null && selected.isActive ? selected : active.first;
+    final task = selected != null && selected.isActive
+        ? selected
+        : active.first;
     final snap = task.snapshot;
     if (snap == null) return;
     var state = 'normal';
@@ -849,11 +852,7 @@ class AppController extends ChangeNotifier {
     if (state != 'none' && total <= 0) state = 'indeterminate';
     _desktopProgressShown = state != 'none';
     unawaited(
-      DesktopWindow.setTaskbarProgress(
-        done: done,
-        total: total,
-        state: state,
-      ),
+      DesktopWindow.setTaskbarProgress(done: done, total: total, state: state),
     );
   }
 
@@ -1505,8 +1504,8 @@ class AppController extends ChangeNotifier {
 
   /// AI 搜索：中文自然语言查询。
   ///
-  /// 点击瞬间先用启发式关键词并行检索中英文并展示结果；本地意图模型
-  /// （若已下载）随后给出更准的查询计划，结果集做并集去重后按 star 排序，
+  /// 点击瞬间先用启发式关键词生成 GitHub 结构化查询并展示结果；本地意图
+  /// 模型（若已下载）随后给出更准的关键词，结果集按匹配度重排，
   /// 保证「先有结果、结果越等越准」。
   Future<void> searchAi(String query) async {
     final seq = ++_searchSeq;
@@ -1528,10 +1527,13 @@ class AppController extends ChangeNotifier {
 
     try {
       final instant = await discovery.searchRepositoriesMerged(
-        fallback.terms,
+        fallback.githubQueries,
         query,
         aiIntent: fallback.intent,
         aiSource: fallback.source,
+        fallbackQueries: fallback.terms,
+        displayQueries: fallback.terms,
+        relevanceTerms: fallback.terms,
       );
       if (_disposed || seq != _searchSeq) return;
       discoveryResult = instant;
@@ -1553,11 +1555,12 @@ class AppController extends ChangeNotifier {
     if (_disposed || seq != _searchSeq) return;
     if (plan.source != 'model') return;
     final current = discoveryResult;
-    final sameQueries = current != null &&
+    final sameQueries =
+        current != null &&
         current.aiQueries.length == plan.terms.length &&
         List<String>.from(current.aiQueries)
-            .map((e) => e.toLowerCase())
-            .join('\u0000') ==
+                .map((e) => e.toLowerCase())
+                .join('\u0000') ==
             plan.terms.map((e) => e.toLowerCase()).join('\u0000');
     if (current != null && sameQueries) {
       // 查询一致则只补充意图摘要，不再重复请求。
@@ -1572,10 +1575,13 @@ class AppController extends ChangeNotifier {
     _safeNotify();
     try {
       final refined = await discovery.searchRepositoriesMerged(
-        plan.terms,
+        plan.githubQueries,
         query,
         aiIntent: plan.intent,
         aiSource: plan.source,
+        fallbackQueries: plan.terms,
+        displayQueries: plan.terms,
+        relevanceTerms: plan.terms,
       );
       if (_disposed || seq != _searchSeq) return;
       discoveryResult = _mergeAiResults(current, refined, plan);
@@ -1589,7 +1595,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// 合并启发式与模型两轮搜索结果：按 fullName 去重、star 排序、封顶 40 条。
+  /// 合并启发式与模型两轮搜索结果：按 fullName 去重、匹配度重排、封顶 40 条。
   DiscoveryResult _mergeAiResults(
     DiscoveryResult? previous,
     DiscoveryResult refined,
@@ -1603,8 +1609,12 @@ class AppController extends ChangeNotifier {
       if (key.isEmpty || !seen.add(key)) continue;
       merged.add(repo);
     }
-    merged.sort((a, b) => b.stars.compareTo(a.stars));
-    return refined.withAiPlan(repositories: merged.take(40).toList());
+    final ranked = rankRepositoriesByRelevance(
+      merged,
+      terms: plan.terms,
+      intent: plan.intent,
+    );
+    return refined.withAiPlan(repositories: ranked.take(40).toList());
   }
 
   Future<void> loadMoreRepositories() async {
@@ -1951,8 +1961,7 @@ class AppController extends ChangeNotifier {
     return _tasks
         .where(
           (task) =>
-              !task.deleteRequested &&
-              (task.job != null || task.preparing),
+              !task.deleteRequested && (task.job != null || task.preparing),
         )
         .toList();
   }

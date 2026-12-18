@@ -7,6 +7,7 @@ import 'package:inkfetch/core/translate/translation_cache.dart';
 import 'package:inkfetch/core/translate/translation_engine.dart';
 import 'package:inkfetch/core/translate/translation_service.dart';
 import 'package:inkfetch/core/translate/translation_settings.dart';
+import 'package:inkfetch/state/translation_controller.dart';
 
 class _MemoryStore implements KeyValueStore {
   final Map<String, String> values = {};
@@ -83,9 +84,7 @@ void main() {
       );
       service = TranslationService(
         store: _MemoryStore(),
-        modelManager: OfflineModelManager(
-          supportDirectory: () async => temp,
-        ),
+        modelManager: OfflineModelManager(supportDirectory: () async => temp),
         offlineEngineFactory: (_) => engine,
       );
       await _readyModelRoot(temp);
@@ -152,6 +151,31 @@ void main() {
       );
       expect(engine.calls, isEmpty);
       expect(await service.cacheCount(), 0);
+    });
+
+    test('离线模型已就绪时启动即后台预热，首击不再等待模型装载', () async {
+      var factoryCalls = 0;
+      final manager = OfflineModelManager(supportDirectory: () async => temp);
+      final localService = TranslationService(
+        store: _MemoryStore(),
+        modelManager: manager,
+        offlineEngineFactory: (_) {
+          factoryCalls++;
+          return _RecordingEngine((input) => input);
+        },
+      );
+      addTearDown(localService.dispose);
+      final controller = TranslationController(
+        store: _MemoryStore(),
+        modelManager: manager,
+        service: localService,
+      );
+      addTearDown(controller.dispose);
+      await controller.ensureLoaded();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(controller.settings.provider, TranslationProvider.offline);
+      expect(controller.modelStatus.state, OfflineModelState.ready);
+      expect(factoryCalls, 1);
     });
 
     test('段落级翻译记忆命中时跳过引擎，清除缓存同时清空 TM', () async {
