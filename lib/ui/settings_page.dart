@@ -7,6 +7,7 @@ import '../core/mirrors.dart';
 import '../core/models.dart';
 import '../core/relay.dart';
 import '../state/app_controller.dart';
+import 'ai_search_settings_card.dart';
 import 'theme.dart';
 import 'translation_settings_card.dart';
 import 'widgets.dart';
@@ -74,6 +75,8 @@ class SettingsPage extends StatelessWidget {
                   _buildRelay(context),
                   const SizedBox(height: 12),
                   TranslationSettingsCard(controller: c.translation),
+                  const SizedBox(height: 12),
+                  AiSearchSettingsCard(controller: c),
                   const SizedBox(height: 12),
                   _buildAppearance(context),
                   const SizedBox(height: 12),

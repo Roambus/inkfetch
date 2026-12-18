@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 3.4.0-beta.7+33
+version: 3.4.0-beta.8+34
 
 environment:
   sdk: ^3.13.0
@@ -82,13 +82,13 @@ flutter:
 hooks:
   user_defines:
     llamadart:
-      # 只打包 llama.cpp 的 CPU 后端，避免把 Vulkan / LiteRT-LM 等未使用的运行库打进安装包。
+      # 只打包 llama.cpp 的 CPU + GPU（Vulkan/OpenCL）后端，不打包 LiteRT-LM 等未用运行库。
       llamadart_native_runtimes: [llama_cpp]
       llamadart_native_backends:
         platforms:
-          windows-x64: [cpu]
-          android-arm64: [cpu]
-          android-x64: [cpu]
+          windows-x64: [cpu, vulkan]
+          android-arm64: [cpu, vulkan, opencl]
+          android-x64: [cpu, vulkan, opencl]
 
 
 

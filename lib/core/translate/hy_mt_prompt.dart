@@ -11,6 +11,34 @@ String buildHyMtPromptText(String text, {String targetLang = 'zh'}) {
   return '将以下文本翻译为$target，注意只需要输出翻译后的结果，不要额外解释：\n\n$text';
 }
 
+/// 批量翻译提示词：多段文本之间用空行分隔，要求模型逐段对应输出。
+///
+/// 单段分别调用模型时每条都要重复一遍提示词与模板解析，长文档会被拆成上百次
+/// 生成；把多段合并成一次生成能显著减少提示词开销与调用固定耗时。
+String buildHyMtBatchPromptText(List<String> texts, {String targetLang = 'zh'}) {
+  final target = _targetLanguageNames[targetLang.toLowerCase()] ?? targetLang;
+  return '将以下文本逐段翻译为$target，保留段落之间的空行，'
+      '只输出对应的译文，不要额外解释：\n\n${texts.join('\n\n')}';
+}
+
+/// 解析批量翻译结果。只有段数与输入一致且每段非空时才返回，否则返回 null，
+/// 由调用方回退到逐段翻译，避免段落错位或丢内容。
+List<String>? parseHyMtBatchOutput(String raw, int expected) {
+  if (expected <= 0) return const [];
+  var text = cleanHyMtOutput(raw);
+  if (text.isEmpty) return null;
+  // 去掉模型偶尔包裹的 Markdown 代码围栏。
+  text = text.replaceFirst(RegExp(r'^```[A-Za-z0-9_-]*\s*\n'), '');
+  text = text.replaceFirst(RegExp(r'\n```\s*$'), '');
+  final parts = text
+      .split(RegExp(r'\r?\n[ \t]*\r?\n+'))
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (parts.length != expected) return null;
+  return parts;
+}
+
 const Map<String, String> _targetLanguageNames = {
   'zh': '中文',
   'zh-hans': '中文',

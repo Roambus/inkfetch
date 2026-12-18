@@ -184,7 +184,7 @@ Future<GitHubApiResponse> _get(
       options.client ??
       (HttpClient()
         ..connectionTimeout = options.timeout
-        ..userAgent = 'InkFetch/3.4.0-beta.7'
+        ..userAgent = 'InkFetch/3.4.0-beta.8'
         ..findProxy = ((uri) => HttpClient.findProxyFromEnvironment(uri)));
   try {
     final request = await client

@@ -552,6 +552,15 @@ class DiscoveryResult {
   final bool hasMore;
   final String? searchTerm;
 
+  /// AI 搜索：识别出的用户意图摘要（仅中文自然语言搜索时有值）。
+  final String? aiIntent;
+
+  /// AI 搜索：实际使用的中英关键词。
+  final List<String> aiQueries;
+
+  /// AI 搜索：查询计划来源（`model`/`heuristic`/null）。
+  final String? aiSource;
+
   const DiscoveryResult({
     required this.kind,
     required this.query,
@@ -563,7 +572,33 @@ class DiscoveryResult {
     this.page = 1,
     this.hasMore = false,
     this.searchTerm,
+    this.aiIntent,
+    this.aiQueries = const [],
+    this.aiSource,
   });
+
+  DiscoveryResult withAiPlan({
+    String? intent,
+    List<String>? queries,
+    String? source,
+    List<GitHubRepository>? repositories,
+    String? warning,
+    bool? fromCache,
+  }) => DiscoveryResult(
+    kind: kind,
+    query: query,
+    file: file,
+    repositories: repositories ?? this.repositories,
+    owner: owner,
+    warning: warning ?? this.warning,
+    fromCache: fromCache ?? this.fromCache,
+    page: page,
+    hasMore: hasMore,
+    searchTerm: searchTerm,
+    aiIntent: intent ?? aiIntent,
+    aiQueries: queries ?? aiQueries,
+    aiSource: source ?? aiSource,
+  );
 }
 
 class DiscoveryException implements Exception {
@@ -827,6 +862,66 @@ class GitHubDiscovery {
       page: page,
       hasMore: repos.length >= 30,
       searchTerm: term,
+    );
+  }
+
+  /// AI 搜索：并行执行多组中英关键词，合并去重后按 star 排序。
+  ///
+  /// 任一关键词失败不影响其它关键词的结果；全部失败才抛出明确错误。
+  /// 每组只取第一页前 20 条，合并结果封顶 40 条，避免列表过长。
+  Future<DiscoveryResult> searchRepositoriesMerged(
+    List<String> terms,
+    String originalQuery, {
+    String? aiIntent,
+    String? aiSource,
+  }) async {
+    final cleaned = [
+      for (final term in terms)
+        if (term.trim().isNotEmpty) term.trim(),
+    ];
+    if (cleaned.isEmpty) {
+      throw const DiscoveryException('没有可用的搜索关键词');
+    }
+    final unique = <String>{...cleaned}.toList();
+    final outcomes = await Future.wait([
+      for (final term in unique)
+        () async {
+          try {
+            return await _searchRepositories(term, originalQuery);
+          } catch (error) {
+            return error; // 失败标记，与空结果区分开。
+          }
+        }(),
+    ]);
+    final seen = <String>{};
+    final merged = <GitHubRepository>[];
+    var fromCache = false;
+    var succeeded = 0;
+    for (final outcome in outcomes) {
+      if (outcome is! DiscoveryResult) continue; // 该关键词搜索失败
+      succeeded++;
+      fromCache |= outcome.fromCache;
+      for (final repo in outcome.repositories.take(20)) {
+        final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
+        if (key.isEmpty || !seen.add(key)) continue;
+        merged.add(repo);
+      }
+    }
+    if (succeeded == 0) {
+      throw const DiscoveryException('搜索暂时不可用，请稍后重试');
+    }
+    merged.sort((a, b) => b.stars.compareTo(a.stars));
+    final capped = merged.take(40).toList();
+    return DiscoveryResult(
+      kind: DiscoveryKind.repositories,
+      query: originalQuery,
+      repositories: capped,
+      warning: fromCache ? '当前显示缓存的搜索结果' : null,
+      fromCache: fromCache,
+      hasMore: false,
+      aiIntent: aiIntent,
+      aiQueries: unique,
+      aiSource: aiSource,
     );
   }
 

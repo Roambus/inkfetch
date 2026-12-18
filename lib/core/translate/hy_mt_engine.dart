@@ -4,18 +4,22 @@ import 'dart:math' as math;
 
 import 'package:llamadart/llamadart.dart';
 
+import '../llm/local_llama.dart';
 import 'hy_mt_prompt.dart';
 import 'translation_engine.dart';
 
 /// 离线 Hy-MT1.5-1.8B（2-bit IQ2_M GGUF）翻译引擎。
 ///
-/// 通过 llamadart 调用 llama.cpp 在本机推理；提示词、采样参数与停止标记
-/// 按腾讯混元官方说明配置，逐段翻译为简体中文。
+/// 通过 llamadart 调用 llama.cpp 在本机推理；自动优先使用 GPU（Windows Vulkan、
+/// Android OpenCL/Vulkan），不可用时回退 CPU。提示词、采样参数与停止标记按
+/// 腾讯混元官方说明配置，逐段翻译为简体中文；多条短文本合并成一次生成以
+/// 大幅缩短长文档翻译时间。
 class HyMtEngine implements TranslationEngine {
   final String modelDir;
 
   LlamaEngine? _engine;
-  Future<LlamaEngine>? _loading;
+  LocalLlamaLoad? _load;
+  Future<LocalLlamaLoad>? _loading;
   bool _disposed = false;
   Future<void> _queue = Future<void>.value();
 
@@ -24,16 +28,21 @@ class HyMtEngine implements TranslationEngine {
   @override
   String get displayName => '离线翻译（Hy-MT1.5-1.8B 2-bit）';
 
+  /// 实际使用的推理设备描述，例如 `Vulkan · NVIDIA GeForce RTX 4070 SUPER`。
+  String? get deviceLabel => _load?.deviceLabel;
+
+  bool get usingGpu => _load?.usingGpu ?? false;
+
   /// 预加载模型，减少首次翻译等待。
   Future<void> warmUp() async {
     await _ensureReady();
   }
 
-  Future<LlamaEngine> _ensureReady() async {
+  Future<LocalLlamaLoad> _ensureReady() async {
     if (_disposed) {
       throw const TranslationException('离线翻译引擎已释放');
     }
-    final existing = _engine;
+    final existing = _load;
     if (existing != null) return existing;
     final future = _loading ??= _loadEngine();
     try {
@@ -44,30 +53,22 @@ class HyMtEngine implements TranslationEngine {
     }
   }
 
-  Future<LlamaEngine> _loadEngine() async {
+  Future<LocalLlamaLoad> _loadEngine() async {
     final file = await _findModelFile();
     try {
-      final cores = Platform.numberOfProcessors;
-      final maxThreads = Platform.isAndroid || Platform.isIOS ? 4 : 8;
-      final threads = math.max(1, math.min(maxThreads, cores));
-      final engine = await LlamaEngine.load(
-        LlamaModel(ModelSource.path(file.path)),
-        params: ModelParams(
-          contextSize: 4096,
-          device: ComputeDevice.cpu,
-          gpuLayers: 0,
-          numberOfThreads: threads,
-          numberOfThreadsBatch: threads,
-          batchSize: 512,
-          microBatchSize: 256,
-        ),
+      final load = await loadLocalLlama(
+        modelPath: file.path,
+        contextSize: 4096,
+        batchSize: 512,
+        microBatchSize: 256,
       );
       if (_disposed) {
-        await engine.dispose();
+        await load.engine.dispose();
         throw const TranslationException('离线翻译引擎已释放');
       }
-      _engine = engine;
-      return engine;
+      _load = load;
+      _engine = load.engine;
+      return load;
     } on TranslationException {
       rethrow;
     } catch (error) {
@@ -107,32 +108,121 @@ class HyMtEngine implements TranslationEngine {
       if (engine == null) {
         throw const TranslationException('离线翻译引擎已释放');
       }
-      final result = <String>[];
-      for (final text in texts) {
-        final source = text.trim();
-        if (source.isEmpty) {
-          result.add(text);
-          continue;
-        }
+      final parts = List<List<String>?>.filled(texts.length, null);
+      final tasks = <_SegmentTask>[];
+      for (var i = 0; i < texts.length; i++) {
+        final source = texts[i].trim();
+        if (source.isEmpty) continue;
         final segments = splitHyMtSegments(source);
-        final translated = <String>[];
-        for (final segment in segments) {
-          if (_disposed) {
-            throw const TranslationException('离线翻译引擎已释放');
-          }
-          translated.add(
-            await _translateSegment(
-              engine,
-              segment,
-              targetLang: targetLang,
+        parts[i] = List<String>.filled(segments.length, '');
+        for (var j = 0; j < segments.length; j++) {
+          final segment = segments[j];
+          tasks.add(
+            _SegmentTask(
+              textIndex: i,
+              segmentIndex: j,
+              text: segment,
+              // 含换行的片段可能自带段落结构，单独翻译避免空行分隔错位。
+              batchable: !segment.contains('\n'),
             ),
           );
         }
-        final joined = joinHyMtTranslated(translated);
-        result.add(joined.isEmpty ? text : joined);
       }
-      return result;
+
+      final maxBatchItems = Platform.isAndroid || Platform.isIOS ? 6 : 10;
+      final maxBatchChars = Platform.isAndroid || Platform.isIOS ? 900 : 1500;
+      var cursor = 0;
+      while (cursor < tasks.length) {
+        if (_disposed) {
+          throw const TranslationException('离线翻译引擎已释放');
+        }
+        final first = tasks[cursor];
+        if (!first.batchable) {
+          final one = await _translateSegment(
+            engine,
+            first.text,
+            targetLang: targetLang,
+          );
+          parts[first.textIndex]![first.segmentIndex] = one;
+          cursor++;
+          continue;
+        }
+        final batch = <_SegmentTask>[];
+        var chars = 0;
+        while (cursor < tasks.length) {
+          final task = tasks[cursor];
+          if (!task.batchable) break;
+          final length = task.text.length;
+          if (batch.isNotEmpty &&
+              (batch.length >= maxBatchItems || chars + length > maxBatchChars)) {
+            break;
+          }
+          batch.add(task);
+          chars += length;
+          cursor++;
+        }
+        final translated = await _translateBatch(
+          engine,
+          [for (final task in batch) task.text],
+          targetLang: targetLang,
+        );
+        for (var i = 0; i < batch.length; i++) {
+          parts[batch[i].textIndex]![batch[i].segmentIndex] = translated[i];
+        }
+      }
+
+      final joined = <String>[];
+      for (var i = 0; i < texts.length; i++) {
+        final source = texts[i].trim();
+        if (source.isEmpty) {
+          joined.add(texts[i]);
+          continue;
+        }
+        final value = joinHyMtTranslated(parts[i] ?? const []);
+        joined.add(value.isEmpty ? texts[i] : value);
+      }
+      return joined;
     });
+  }
+
+  Future<List<String>> _translateBatch(
+    LlamaEngine engine,
+    List<String> texts, {
+    required String targetLang,
+  }) async {
+    if (texts.length == 1) {
+      return [
+        await _translateSegment(engine, texts.first, targetLang: targetLang),
+      ];
+    }
+    try {
+      final promptText = buildHyMtBatchPromptText(texts, targetLang: targetLang);
+      final totalChars = texts.fold<int>(0, (sum, text) => sum + text.length);
+      final maxTokens = math.min(
+        2048,
+        math.max(160, (totalChars * 1.45).ceil() + 96),
+      );
+      final raw = await _generate(
+        engine,
+        promptText,
+        maxTokens: maxTokens,
+        stopSequences: hyMtStopSequences,
+      );
+      final parsed = parseHyMtBatchOutput(raw, texts.length);
+      if (parsed != null) return parsed;
+    } catch (_) {
+      // 批量生成异常或解析失败时回退逐段翻译。
+    }
+    final result = <String>[];
+    for (final text in texts) {
+      if (_disposed) {
+        throw const TranslationException('离线翻译引擎已释放');
+      }
+      result.add(
+        await _translateSegment(engine, text, targetLang: targetLang),
+      );
+    }
+    return result;
   }
 
   Future<String> _translateSegment(
@@ -142,41 +232,56 @@ class HyMtEngine implements TranslationEngine {
   }) async {
     try {
       final promptText = buildHyMtPromptText(text, targetLang: targetLang);
-      final rendered = await engine.chatTemplate(
-        [
-          LlamaChatMessage.fromText(
-            role: LlamaChatRole.user,
-            text: promptText,
-          ),
-        ],
-        addAssistant: false,
-        includeTokenCount: false,
-      );
       final maxTokens = math.min(
         2048,
         math.max(64, (text.length * 1.6).ceil() + 24),
       );
-      final output = StringBuffer();
-      final stream = engine.generate(
-        rendered.prompt,
-        params: GenerationParams(
-          maxTokens: maxTokens,
-          temp: 0.7,
-          topK: 20,
-          topP: 0.6,
-          penalty: 1.05,
-          stopSequences: hyMtStopSequences,
-        ),
+      final raw = await _generate(
+        engine,
+        promptText,
+        maxTokens: maxTokens,
+        stopSequences: hyMtStopSequences,
       );
-      await for (final chunk in stream) {
-        output.write(chunk);
-      }
-      return cleanHyMtOutput(output.toString());
+      return cleanHyMtOutput(raw);
     } on TranslationException {
       rethrow;
     } catch (error) {
       throw TranslationException('离线翻译失败：$error');
     }
+  }
+
+  Future<String> _generate(
+    LlamaEngine engine,
+    String promptText, {
+    required int maxTokens,
+    required List<String> stopSequences,
+  }) async {
+    final rendered = await engine.chatTemplate(
+      [
+        LlamaChatMessage.fromText(
+          role: LlamaChatRole.user,
+          text: promptText,
+        ),
+      ],
+      addAssistant: false,
+      includeTokenCount: false,
+    );
+    final output = StringBuffer();
+    final stream = engine.generate(
+      rendered.prompt,
+      params: GenerationParams(
+        maxTokens: maxTokens,
+        temp: 0.7,
+        topK: 20,
+        topP: 0.6,
+        penalty: 1.05,
+        stopSequences: stopSequences,
+      ),
+    );
+    await for (final chunk in stream) {
+      output.write(chunk);
+    }
+    return output.toString();
   }
 
   /// 同一个模型上下文一次只能执行一次生成，用串行队列保护并发调用。
@@ -203,6 +308,7 @@ class HyMtEngine implements TranslationEngine {
     }
     final engine = _engine;
     _engine = null;
+    _load = null;
     _loading = null;
     if (engine != null) {
       try {
@@ -210,4 +316,18 @@ class HyMtEngine implements TranslationEngine {
       } catch (_) {}
     }
   }
+}
+
+class _SegmentTask {
+  final int textIndex;
+  final int segmentIndex;
+  final String text;
+  final bool batchable;
+
+  const _SegmentTask({
+    required this.textIndex,
+    required this.segmentIndex,
+    required this.text,
+    required this.batchable,
+  });
 }

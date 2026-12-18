@@ -254,12 +254,14 @@ class TranslationService {
           sourceLang: sourceLang,
           signature: signature,
           parallelism: provider.isOnline ? 3 : 1,
-          // 离线模型逐段推理较慢，每段单独成块，取消与进度更新可以按段生效。
-          maxChunkItems: provider.isOnline ? 40 : 1,
+          // 离线引擎会把多段合并成一次生成；保留整批交给引擎按行分组，
+          // 避免每个模板单独调用一次模型导致长文档耗时数分钟。
+          maxChunkItems: 40,
           cancelToken: cancelToken,
           onProgress: onProgress,
         ),
         onPartial: onPartial,
+        onProgress: onProgress,
         cancelToken: cancelToken,
       );
       final finalText = _applyGlossary(translated, settings.glossary);

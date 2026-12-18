@@ -18,10 +18,16 @@ Future<String> translateMarkdownDocument(
   String markdown,
   TranslateBatch translateBatch, {
   void Function(String markdown)? onPartial,
+  void Function(String message)? onProgress,
   TranslationCancelToken? cancelToken,
 }) => _MarkdownTranslator(
   translateBatch,
-).run(markdown, onPartial: onPartial, cancelToken: cancelToken);
+).run(
+  markdown,
+  onPartial: onPartial,
+  onProgress: onProgress,
+  cancelToken: cancelToken,
+);
 
 class _Part {
   final String text;
@@ -182,6 +188,7 @@ class _MarkdownTranslator {
   Future<String> run(
     String markdown, {
     void Function(String markdown)? onPartial,
+    void Function(String message)? onProgress,
     TranslationCancelToken? cancelToken,
   }) async {
     final rawLines = markdown.split('\n');
@@ -279,7 +286,9 @@ class _MarkdownTranslator {
     var batchIndex = 0;
     while (cursor < templates.length) {
       cancelToken?.throwIfCancelled();
-      final batchSize = batchIndex == 0 ? 3 : 6;
+      // 首批 2 段让首屏译文尽量快出现；后续一次 12 段，离线引擎可合并成
+      // 单次生成，在线 API 则由服务层按体积和条数再次切块。
+      final batchSize = batchIndex == 0 ? 2 : 12;
       final end = (cursor + batchSize).clamp(0, templates.length).toInt();
       final batch = templates.sublist(cursor, end);
       cursor = end;
@@ -327,6 +336,7 @@ class _MarkdownTranslator {
         }
       }
 
+      onProgress?.call('正在翻译 $cursor/${templates.length} 段');
       if (onPartial != null && cursor < templates.length) {
         onPartial(_compose());
       }

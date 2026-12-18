@@ -157,6 +157,16 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         discriminator: widget.discriminator,
         cancelToken: token,
         onProgress: _updateProgress,
+        onPartial: (partial) {
+          if (!mounted || token.isCancelled || seq != _translationSeq) return;
+          setState(() {
+            // 边译边展示：首批译文返回后立即切换为译文视图，其余段落先保留原文。
+            _translatedPreview = partial;
+            if (!_expandable) _translated = partial;
+            _showTranslation = true;
+            _error = null;
+          });
+        },
       );
       if (!mounted || token.isCancelled || seq != _translationSeq) return;
       setState(() {
@@ -190,6 +200,16 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         discriminator: widget.discriminator,
         cancelToken: token,
         onProgress: _updateProgress,
+        onPartial: (partial) {
+          if (!mounted || token.isCancelled || seq != _translationSeq) return;
+          setState(() {
+            // 长文档逐批返回译文时立即刷新页面，不必等整篇翻译完成。
+            _translated = partial;
+            _translatedPreview = sliceMarkdownPreview(partial).data;
+            _showTranslation = true;
+            _error = null;
+          });
+        },
       );
       if (!mounted || token.isCancelled || seq != _translationSeq) return;
       setState(() {

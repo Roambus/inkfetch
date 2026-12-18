@@ -540,14 +540,29 @@ class _HomePageState extends State<HomePage> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: kContentWidth),
-              child: Text(
-                result.kind == DiscoveryKind.userRepositories
-                    ? '${result.owner} 的公开仓库 · ${repos.length} 个，按 star 排序'
-                    : '找到 ${repos.length} 个相关项目 · 按 star 排序',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppPalette.of(context).muted,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text(
+                    result.kind == DiscoveryKind.userRepositories
+                        ? '${result.owner} 的公开仓库 · ${repos.length} 个，按 star 排序'
+                        : '找到 ${repos.length} 个相关项目 · 按 star 排序',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppPalette.of(context).muted,
+                    ),
+                  ),
+                  // AI 搜索：展示识别出的意图与实际使用的中英关键词。
+                  if (result.aiQueries.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _AiPlanChips(
+                      intent: result.aiIntent ?? '',
+                      queries: result.aiQueries,
+                      source: result.aiSource ?? '',
+                      refining: c.aiSearching,
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
@@ -749,6 +764,62 @@ class _QuickChip extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// AI 搜索的计划条：意图摘要 + 实际使用的中英关键词徽章。
+class _AiPlanChips extends StatelessWidget {
+  final String intent;
+  final List<String> queries;
+  final String source;
+  final bool refining;
+
+  const _AiPlanChips({
+    required this.intent,
+    required this.queries,
+    required this.source,
+    required this.refining,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final label = switch (source) {
+      'model' => 'AI 意图',
+      _ => '关键词匹配',
+    };
+    final busy = refining ? ' · 正在优化搜索词…' : '';
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (intent.isNotEmpty)
+          Text(
+            '$label：$intent$busy',
+            style: TextStyle(fontSize: 11.5, color: palette.muted),
+          )
+        else if (busy.isNotEmpty)
+          Text(
+            'AI 正在优化搜索词…',
+            style: TextStyle(fontSize: 11.5, color: palette.muted),
+          ),
+        for (final query in queries)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: palette.border),
+            ),
+            child: Text(
+              query,
+              style: TextStyle(fontSize: 11, color: palette.muted),
+            ),
+          ),
+      ],
     );
   }
 }

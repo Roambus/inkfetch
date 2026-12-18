@@ -107,12 +107,16 @@ class _SourceProbe {
 
 class OfflineModelManager {
   final OfflineModelSpec spec;
+
+  /// 模型在应用支持目录下的分类子目录（如 `translate`、`ai-search`）。
+  final String category;
   final http.Client? _injectedClient;
   final Future<Directory> Function() _supportDirectory;
   http.Client? _ownedClient;
 
   OfflineModelManager({
     this.spec = hyMt15Model,
+    this.category = 'translate',
     http.Client? client,
     Future<Directory> Function()? supportDirectory,
   }) : _injectedClient = client,
@@ -124,7 +128,7 @@ class OfflineModelManager {
     final root = await _supportDirectory();
     return Directory(
       '${root.path}${Platform.pathSeparator}models'
-      '${Platform.pathSeparator}translate'
+      '${Platform.pathSeparator}$category'
       '${Platform.pathSeparator}${spec.id}',
     );
   }

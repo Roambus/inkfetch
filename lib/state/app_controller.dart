@@ -27,6 +27,8 @@ import '../core/storage.dart';
 import '../core/task_journal.dart';
 import '../core/update_check.dart';
 import '../core/url_parser.dart';
+import '../core/ai_search/ai_intent_planner.dart';
+import 'ai_search_controller.dart';
 import 'translation_controller.dart';
 
 /// 用户主动取消更新下载时由下载结果转成的内部信号，
@@ -193,6 +195,7 @@ class AppController extends ChangeNotifier {
     NetworkStatusService? networkStatus,
     NetworkPolicy? networkPolicy,
     TranslationController? translation,
+    AiSearchController? aiSearch,
   }) : _store = store ?? AppStore(),
        // Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
        // 测试可以注入文件实现，免得在测试里碰平台通道。
@@ -200,10 +203,14 @@ class AppController extends ChangeNotifier {
        _journalOverride = journal,
        _networkStatusOverride = networkStatus,
        _networkPolicy = networkPolicy ?? const NetworkPolicy(),
-       translation = translation ?? TranslationController();
+       translation = translation ?? TranslationController(),
+       aiSearch = aiSearch ?? AiSearchController();
 
   /// 翻译设置、离线模型状态与说明卡片翻译入口。
   final TranslationController translation;
+
+  /// AI 搜索：中文自然语言意图分析与模型管理。
+  final AiSearchController aiSearch;
 
   /// Windows 上续传状态写注册表，其他平台仍旧写下载目录里的 `.octopart`。
   final ResumeStore _resume;
@@ -346,6 +353,9 @@ class AppController extends ChangeNotifier {
   bool loadingMoreRepositories = false;
   String? discoveryError;
   String searchQuery = '';
+
+  /// AI 搜索：首轮启发式结果已展示，模型优化轮检索进行中。
+  bool aiSearching = false;
   int _searchSeq = 0;
   int _repositorySeq = 0;
 
@@ -583,7 +593,7 @@ class AppController extends ChangeNotifier {
   /// 启动后延迟检查一次，不阻塞首屏。结果放在这里，弹窗由 AppShell 决定。
   UpdateCheckResult? updateResult;
   bool checkingUpdate = false;
-  String currentAppVersion = '3.4.0-beta.7';
+  String currentAppVersion = '3.4.0-beta.8';
 
   /// 应用内更新包的独立状态。普通下载任务不会被更新包覆盖。
   DownloadSnapshot? updateSnapshot;
@@ -676,6 +686,9 @@ class AppController extends ChangeNotifier {
     _listenNativeEvents();
     _syncDesktopProtection();
     unawaited(translation.ensureLoaded());
+    // AI 搜索：启动即读取模型状态并后台预热引擎，点击搜索时无需再等加载。
+    unawaited(aiSearch.ensureLoaded());
+    unawaited(aiSearch.warmUp());
     unawaited(NativeBridge.loadAndroidAbi());
     var legacyQueue = <String>[];
     try {
@@ -1386,6 +1399,7 @@ class AppController extends ChangeNotifier {
     _searchSeq++;
     _repositorySeq++;
     searching = false;
+    aiSearching = false;
     openingRepository = false;
     loadingMoreRepositories = false;
     discoveryResult = null;
@@ -1415,11 +1429,17 @@ class AppController extends ChangeNotifier {
   }
 
   /// 统一搜索入口。关键词、用户页和仓库直接进入浏览结果；具体文件进入文件卡。
+  /// 中文自然语言输入走 AI 搜索：先用启发式关键词立即出结果，模型分析完成后
+  /// 再用更准的中英查询补充合并。
   Future<void> search([String? raw]) async {
     final query = (raw ?? urlInput).trim();
     if (query.isEmpty) {
       discoveryError = '输入项目名、owner/repo 或文件链接';
       _safeNotify();
+      return;
+    }
+    if (isNaturalLanguageQuery(query)) {
+      await searchAi(query);
       return;
     }
     urlInput = query;
@@ -1481,6 +1501,110 @@ class AppController extends ChangeNotifier {
         _safeNotify();
       }
     }
+  }
+
+  /// AI 搜索：中文自然语言查询。
+  ///
+  /// 点击瞬间先用启发式关键词并行检索中英文并展示结果；本地意图模型
+  /// （若已下载）随后给出更准的查询计划，结果集做并集去重后按 star 排序，
+  /// 保证「先有结果、结果越等越准」。
+  Future<void> searchAi(String query) async {
+    final seq = ++_searchSeq;
+    _repositorySeq++;
+    urlInput = query;
+    searchQuery = query;
+    searching = true;
+    loadingMoreRepositories = false;
+    discoveryError = null;
+    discoveryResult = null;
+    repositoryDetail = null;
+    downloadSection = 0;
+    _safeNotify();
+
+    // 启发式规划是纯同步规则，点击瞬间就有一组可用的中英关键词。
+    final fallback = heuristicPlan(query);
+    // 模型分析只依赖本地推理，与网络搜索并行启动。
+    final modelPlanFuture = aiSearch.analyze(query);
+
+    try {
+      final instant = await discovery.searchRepositoriesMerged(
+        fallback.terms,
+        query,
+        aiIntent: fallback.intent,
+        aiSource: fallback.source,
+      );
+      if (_disposed || seq != _searchSeq) return;
+      discoveryResult = instant;
+      searching = false;
+      _safeNotify();
+    } catch (error) {
+      if (seq == _searchSeq) {
+        discoveryError = error is DiscoveryException
+            ? error.message
+            : _friendly(error);
+        searching = false;
+        _safeNotify();
+        return;
+      }
+    }
+
+    // 模型计划与启发式不同时，用模型查询再搜一轮并合并进当前结果。
+    final plan = await modelPlanFuture;
+    if (_disposed || seq != _searchSeq) return;
+    if (plan.source != 'model') return;
+    final current = discoveryResult;
+    final sameQueries = current != null &&
+        current.aiQueries.length == plan.terms.length &&
+        List<String>.from(current.aiQueries)
+            .map((e) => e.toLowerCase())
+            .join('\u0000') ==
+            plan.terms.map((e) => e.toLowerCase()).join('\u0000');
+    if (current != null && sameQueries) {
+      // 查询一致则只补充意图摘要，不再重复请求。
+      discoveryResult = current.withAiPlan(
+        intent: plan.intent,
+        source: plan.source,
+      );
+      _safeNotify();
+      return;
+    }
+    aiSearching = true;
+    _safeNotify();
+    try {
+      final refined = await discovery.searchRepositoriesMerged(
+        plan.terms,
+        query,
+        aiIntent: plan.intent,
+        aiSource: plan.source,
+      );
+      if (_disposed || seq != _searchSeq) return;
+      discoveryResult = _mergeAiResults(current, refined, plan);
+    } catch (_) {
+      // 优化轮失败时保留启发式结果，不打断浏览。
+    } finally {
+      if (!_disposed && seq == _searchSeq) {
+        aiSearching = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  /// 合并启发式与模型两轮搜索结果：按 fullName 去重、star 排序、封顶 40 条。
+  DiscoveryResult _mergeAiResults(
+    DiscoveryResult? previous,
+    DiscoveryResult refined,
+    AiSearchPlan plan,
+  ) {
+    if (previous == null) return refined;
+    final seen = <String>{};
+    final merged = <GitHubRepository>[];
+    for (final repo in [...refined.repositories, ...previous.repositories]) {
+      final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
+      if (key.isEmpty || !seen.add(key)) continue;
+      merged.add(repo);
+    }
+    merged.sort((a, b) => b.stars.compareTo(a.stars));
+    return refined.withAiPlan(repositories: merged.take(40).toList());
   }
 
   Future<void> loadMoreRepositories() async {
@@ -4627,6 +4751,7 @@ class AppController extends ChangeNotifier {
     if (_networkStatusOverride == null) unawaited(_networkStatus?.dispose());
     unawaited(_nativeSub?.cancel() ?? Future<void>.value());
     translation.dispose();
+    aiSearch.dispose();
     super.dispose();
   }
 }
