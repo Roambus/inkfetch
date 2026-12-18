@@ -55,13 +55,14 @@ class _RecordingEngine implements TranslationEngine {
 }
 
 Future<Directory> _readyModelRoot(Directory temp) async {
+  final spec = defaultOfflineModelSpec;
   final dir = Directory(
     '${temp.path}${Platform.pathSeparator}models'
     '${Platform.pathSeparator}translate'
-    '${Platform.pathSeparator}${hyMt3Model.id}',
+    '${Platform.pathSeparator}${spec.id}',
   );
   await dir.create(recursive: true);
-  for (final name in hyMt3Model.requiredFiles) {
+  for (final name in spec.requiredFiles) {
     await File('${dir.path}${Platform.pathSeparator}$name').writeAsString('x');
   }
   await File('${dir.path}${Platform.pathSeparator}.ready').writeAsString('{}');
@@ -197,11 +198,19 @@ void main() {
       expect(calls, greaterThan(0));
     });
 
-    test('默认离线模型为 Hy-MT3-1.8B 1.25-bit，启动时清理旧 Hy-MT1.5 模型目录', () async {
+    test('离线模型按平台选择：Windows 用 Q4_K_M GPU 模型，移动端用 1.25-bit，并清理旧 Hy-MT1.5 目录', () async {
       expect(hyMt3Model.id, 'hy-mt3-1.8b-1.25bit');
       expect(hyMt3Model.fileName, 'Hy-MT3-1.8B-1.25bit.gguf');
       expect(hyMt3Model.sha256.length, 64);
       expect(hyMt3Model.requiredFiles, contains('Hy-MT3-1.8B-1.25bit.gguf'));
+      expect(hyMt3GpuModel.id, 'hy-mt3-1.8b-q4-km');
+      expect(hyMt3GpuModel.fileName, 'Hy-MT3-1.8B-Q4_K_M.gguf');
+      expect(hyMt3GpuModel.sha256.length, 64);
+      expect(hyMt3GpuModel.sizeBytes, greaterThan(hyMt3Model.sizeBytes));
+      expect(
+        defaultOfflineModelSpec.id,
+        Platform.isWindows ? hyMt3GpuModel.id : hyMt3Model.id,
+      );
 
       final legacyDir = Directory(
         '${temp.path}${Platform.pathSeparator}models'

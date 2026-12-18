@@ -74,3 +74,6 @@ __pycache__/
 
 # DSH 自检产物
 .dsh/
+
+# 本地子项目（仅本地开发，不推送 GitHub）
+/subprojects/

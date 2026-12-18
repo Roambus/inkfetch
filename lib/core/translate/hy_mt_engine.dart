@@ -8,11 +8,12 @@ import '../llm/local_llama.dart';
 import 'hy_mt_prompt.dart';
 import 'translation_engine.dart';
 
-/// 离线 Hy-MT3-1.8B（1.25-bit STQ1_0 GGUF）翻译引擎。
+/// 离线 Hy-MT3-1.8B 翻译引擎。
 ///
-/// 通过带 STQ1_0 内核的 llamadart/llama.cpp 在本机推理；当前 STQ1_0 仅有 CPU
-/// 内核，固定使用 CPU 后端。提示词、采样参数与停止标记按腾讯混元官方说明配置，
-/// 逐段翻译；多条短文本合并成一次生成以大幅缩短长文档翻译时间。
+/// 支持 1.25-bit（STQ1_0 三值量化，只有 CPU 内核）与 Q4_K_M（K-quants，
+/// 支持 Vulkan/OpenCL GPU）两种 GGUF。Q4_K_M 优先使用 GPU 后端并自动回退
+/// CPU；1.25-bit 固定 CPU + ARM NEON 内核。提示词、采样参数与停止标记按
+/// 腾讯混元官方说明配置，逐段翻译；多条短文本合并成一次生成以大幅缩短长文档翻译时间。
 class HyMtEngine implements TranslationEngine {
   final String modelDir;
 
@@ -25,7 +26,12 @@ class HyMtEngine implements TranslationEngine {
   HyMtEngine({required this.modelDir});
 
   @override
-  String get displayName => '离线翻译（Hy-MT3-1.8B 1.25-bit）';
+  String get displayName {
+    final lower = modelDir.toLowerCase();
+    return lower.contains('q4')
+        ? '离线翻译（Hy-MT3-1.8B Q4_K_M · GPU）'
+        : '离线翻译（Hy-MT3-1.8B 1.25-bit）';
+  }
 
   /// 实际使用的推理设备描述，例如 `Vulkan · NVIDIA GeForce RTX 4070 SUPER`。
   String? get deviceLabel => _load?.deviceLabel;
@@ -71,15 +77,15 @@ class HyMtEngine implements TranslationEngine {
 
   Future<LocalLlamaLoad> _loadEngine() async {
     final file = await _findModelFile();
+    // STQ1_0（1.25-bit）只有 CPU 内核；Q4_K_M 等标准量化可走 Vulkan/OpenCL GPU。
+    final isStq = file.path.toLowerCase().contains('1.25bit');
     try {
       final load = await loadLocalLlama(
         modelPath: file.path,
         contextSize: 4096,
         batchSize: 512,
         microBatchSize: 256,
-        // Hy-MT3 1.25-bit 使用 STQ1_0 三值量化，当前只有 CPU 后端带对应内核，
-        // 直接走 CPU 可避免 GPU 后端不支持该类型导致的加载/回退开销。
-        preferGpu: false,
+        preferGpu: !isStq,
       );
       if (_disposed) {
         await load.engine.dispose();

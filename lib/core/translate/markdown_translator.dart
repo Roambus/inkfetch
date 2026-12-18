@@ -20,11 +20,15 @@ Future<String> translateMarkdownDocument(
   void Function(String markdown)? onPartial,
   void Function(String message)? onProgress,
   TranslationCancelToken? cancelToken,
+  int firstBatchItems = 1,
+  int batchItems = 12,
 }) => _MarkdownTranslator(translateBatch).run(
   markdown,
   onPartial: onPartial,
   onProgress: onProgress,
   cancelToken: cancelToken,
+  firstBatchItems: firstBatchItems,
+  batchItems: batchItems,
 );
 
 class _Part {
@@ -184,6 +188,8 @@ class _MarkdownTranslator {
     void Function(String markdown)? onPartial,
     void Function(String message)? onProgress,
     TranslationCancelToken? cancelToken,
+    int firstBatchItems = 1,
+    int batchItems = 12,
   }) async {
     final rawLines = markdown.split('\n');
     _lines
@@ -280,9 +286,9 @@ class _MarkdownTranslator {
     var batchIndex = 0;
     while (cursor < templates.length) {
       cancelToken?.throwIfCancelled();
-      // 首批只译 1 段，让标题/首段译文最快回调到界面；后续一次 12 段，
-      // 离线引擎可合并成单次生成，在线 API 则由服务层按体积和条数再次切块。
-      final batchSize = batchIndex == 0 ? 1 : 12;
+      final batchSize = batchIndex == 0
+          ? (firstBatchItems < 1 ? 1 : firstBatchItems)
+          : (batchItems < 1 ? 1 : batchItems);
       final end = (cursor + batchSize).clamp(0, templates.length).toInt();
       final batch = templates.sublist(cursor, end);
       cursor = end;

@@ -210,7 +210,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
       builder: (context) => AlertDialog(
         title: const Text('删除离线模型？'),
         content: Text(
-          '将删除已下载的 ${hyMt3Model.displayName}，之后可重新下载。',
+          '将删除已下载的 ${defaultOfflineModelSpec.displayName}，之后可重新下载。',
         ),
         actions: [
           TextButton(
@@ -387,6 +387,8 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
 
   Widget _buildOfflineSection(BuildContext context) {
     final palette = AppPalette.of(context);
+    final offlineModel = defaultOfflineModelSpec;
+    final isGpuModel = offlineModel.id.contains('q4');
     final status = _t.modelStatus;
     final downloading =
         _t.isDownloading ||
@@ -425,7 +427,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      hyMt3Model.displayName,
+                      offlineModel.displayName,
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -433,7 +435,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                       ),
                     ),
                   ),
-                  QuietTag(text: hyMt3Model.sizeLabel),
+                  QuietTag(text: offlineModel.sizeLabel),
                 ],
               ),
               const SizedBox(height: 8),
@@ -498,8 +500,8 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
         ),
         const SizedBox(height: 9),
         Text(
-          '离线模型来自 ModelScope 的 AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF，下载后校验 SHA-256；'
-          '基于腾讯混元 Hy-MT3-1.8B 1.25-bit 三值量化模型（约 440 MB），'
+          '离线模型来自 ModelScope 的 ${isGpuModel ? 'Tencent-Hunyuan/Hy-MT3-1.8B-GGUF' : 'AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF'}，下载后校验 SHA-256；'
+          '${isGpuModel ? '基于腾讯混元 Hy-MT3-1.8B 官方 Q4_K_M 模型（约 1.3 GB），桌面端优先使用 GPU 加速，不可用时回退 CPU' : '基于腾讯混元 Hy-MT3-1.8B 1.25-bit 三值量化模型（约 440 MB），使用 STQ1_0 CPU 内核'}，'
           '支持中文、英语、日语、韩语、法语、德语、西班牙语、俄语、阿拉伯语等 100 余种语言互译。',
           style: TextStyle(fontSize: 11, color: palette.faint, height: 1.55),
         ),

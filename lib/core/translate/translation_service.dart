@@ -255,15 +255,19 @@ class TranslationService {
           parallelism: provider.isOnline ? 3 : 1,
           // 离线引擎会把多段合并成一次生成；保留整批交给引擎按行分组，
           // 避免每个模板单独调用一次模型导致长文档耗时数分钟。
-          maxChunkItems: 40,
+          maxChunkItems: provider.isOnline ? 40 : 4,
           // 与离线引擎单次生成上限对齐，每生成完一批就立刻回传部分译文。
-          maxChunkChars: provider.isOnline ? 3200 : 1800,
+          maxChunkChars: provider.isOnline ? 3200 : 600,
           cancelToken: cancelToken,
           onProgress: onProgress,
         ),
         onPartial: onPartial,
         onProgress: onProgress,
         cancelToken: cancelToken,
+        // 在线 API 可一次多发；离线推理按小分片返回，首批 1 段、后续 3 段，
+        // 长文档每完成一小批就刷新界面，避免等 12 段大块生成完才显示。
+        firstBatchItems: 1,
+        batchItems: provider.isOnline ? 12 : 3,
       );
       final finalText = _applyGlossary(translated, settings.glossary);
       await cache.put(key, finalText);

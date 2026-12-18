@@ -43,6 +43,7 @@ class OfflineModelSpec {
 ///
 /// 模型包直接以单个 `.gguf` 文件发布，下载校验后无需解压；由带 STQ1_0
 /// 内核的 llama.cpp（llamadart）在本机推理，支持 100 余种语言互译。
+/// 该量化当前只有 CPU 内核，主要用于手机等端侧设备。
 const OfflineModelSpec hyMt3Model = OfflineModelSpec(
   id: 'hy-mt3-1.8b-1.25bit',
   displayName: 'Hy-MT3-1.8B 离线翻译模型（1.25-bit）',
@@ -54,6 +55,27 @@ const OfflineModelSpec hyMt3Model = OfflineModelSpec(
   sizeBytes: 461860960,
   requiredFiles: ['Hy-MT3-1.8B-1.25bit.gguf'],
 );
+
+/// 腾讯混元官方 Hy-MT3-1.8B Q4_K_M GGUF 离线翻译模型。
+///
+/// K-quants 有完整的 Vulkan/OpenCL GPU 内核，桌面端可用显卡加速；
+/// 与 1.25-bit 相比质量更高（FLORES-200 81.10 vs 80.06），但文件约 1.3 GB。
+const OfflineModelSpec hyMt3GpuModel = OfflineModelSpec(
+  id: 'hy-mt3-1.8b-q4-km',
+  displayName: 'Hy-MT3-1.8B 离线翻译模型（Q4_K_M · GPU 加速）',
+  fileName: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+  downloadUrl:
+      'https://www.modelscope.cn/models/Tencent-Hunyuan/Hy-MT3-1.8B-GGUF/'
+      'resolve/master/Hy-MT3-1.8B-Q4_K_M.gguf',
+  sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
+  sizeBytes: 1348432160,
+  requiredFiles: ['Hy-MT3-1.8B-Q4_K_M.gguf'],
+);
+
+/// 当前平台默认使用的离线模型：Windows 桌面优先 GPU 加速的 Q4_K_M，
+/// Android 等移动端使用 1.25-bit（440 MB）省空间并走 STQ1_0 CPU 内核。
+OfflineModelSpec get defaultOfflineModelSpec =>
+    Platform.isWindows ? hyMt3GpuModel : hyMt3Model;
 
 enum OfflineModelState {
   missing,
@@ -115,11 +137,12 @@ class OfflineModelManager {
   http.Client? _ownedClient;
 
   OfflineModelManager({
-    this.spec = hyMt3Model,
+    OfflineModelSpec? spec,
     this.category = 'translate',
     http.Client? client,
     Future<Directory> Function()? supportDirectory,
-  }) : _injectedClient = client,
+  }) : spec = spec ?? defaultOfflineModelSpec,
+       _injectedClient = client,
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   http.Client get _client => _injectedClient ?? (_ownedClient ??= http.Client());
