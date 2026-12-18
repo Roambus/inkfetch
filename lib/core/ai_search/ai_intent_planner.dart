@@ -9,6 +9,41 @@ library;
 
 import 'dart:convert' show JsonDecoder;
 
+/// 一个能力/需求侧面，由模型理解需求后拆出。
+///
+/// zh/en 是同义词和技术表达，aliases 是可选的常见项目名（模型想不起来时
+/// 必须为空，不能编造）。这些都是模型每次查询动态产出的，不做静态项目映射。
+class AiFacet {
+  final String facet;
+  final List<String> zh;
+  final List<String> en;
+  final List<String> aliases;
+
+  const AiFacet({
+    required this.facet,
+    this.zh = const [],
+    this.en = const [],
+    this.aliases = const [],
+  });
+
+  Map<String, dynamic> toJson() => {
+    'facet': facet,
+    if (zh.isNotEmpty) 'zh': zh,
+    if (en.isNotEmpty) 'en': en,
+    if (aliases.isNotEmpty) 'aliases': aliases,
+  };
+}
+
+/// 模型直接建议的一条 GitHub 搜索表达式及范围。
+class AiQuerySpec {
+  final String q;
+  final String scope;
+
+  const AiQuerySpec({required this.q, this.scope = 'name_description'});
+
+  Map<String, dynamic> toJson() => {'q': q, 'scope': scope};
+}
+
 /// 一次 AI 搜索的查询计划。
 class AiSearchPlan {
   /// 识别出的用户意图摘要，用于在结果页展示。
@@ -20,15 +55,40 @@ class AiSearchPlan {
   /// 英文关键词。
   final String en;
 
-  /// 计划来源：`model`（本地模型）或 `heuristic`（规则）。
+  /// 计划来源：`model`（本地模型）、`heuristic`（规则兜底）或
+  /// `heuristic-fallback`（模型失败后的字面兜底）。
   final String source;
+
+  /// 模型对用户真实需求的完整复述。
+  final String need;
+
+  /// 必须满足的能力/约束与加分项，用于重排而不是全部塞进 AND 查询。
+  final List<String> mustHave;
+  final List<String> niceToHave;
+
+  /// 模型拆出的能力组及扩写词。
+  final List<AiFacet> facets;
+
+  /// 模型给出的结构化检索词（代码仍会校验与补齐作用域）。
+  final List<AiQuerySpec> queries;
 
   const AiSearchPlan({
     required this.intent,
     required this.zh,
     required this.en,
     required this.source,
+    this.need = '',
+    this.mustHave = const [],
+    this.niceToHave = const [],
+    this.facets = const [],
+    this.queries = const [],
   });
+
+  bool get hasStructuredUnderstanding =>
+      facets.isNotEmpty ||
+      queries.isNotEmpty ||
+      mustHave.isNotEmpty ||
+      niceToHave.isNotEmpty;
 
   /// 传给 GitHub 搜索的去重关键词列表（保持 zh、en 顺序）。
   List<String> get terms => [
@@ -36,15 +96,51 @@ class AiSearchPlan {
     if (en.trim().isNotEmpty) en.trim(),
   ];
 
-  /// 真正发给 GitHub 的结构化搜索表达式（带 `in:` / `language:` 限定符）。
-  /// 不再是自然语言整句直搜，命中范围限定在仓库名、描述、主题与 README。
-  List<String> get githubQueries =>
-      buildGithubSearchQueries(intent: intent, zh: zh, en: en);
+  /// 页面上展示的“理解结果”：优先展示模型拆出的能力组。
+  List<String> get displayQueries {
+    if (facets.isNotEmpty) {
+      return [
+        for (final facet in facets)
+          if (facet.facet.trim().isNotEmpty) facet.facet.trim(),
+      ].take(6).toList();
+    }
+    return terms;
+  }
+
+  /// 宽松兜底查询：只在某条精确查询零命中或全部查询无结果时使用。
+  List<String> get fallbackQueries {
+    if (facets.isNotEmpty) {
+      final loose = <String>[];
+      for (final facet in facets) {
+        if (facet.en.isNotEmpty) loose.add(facet.en.first);
+        if (facet.zh.isNotEmpty) loose.add(facet.zh.join(' '));
+      }
+      if (loose.isNotEmpty) return loose.take(6).toList();
+    }
+    return terms;
+  }
+
+  /// 真正发给 GitHub 的结构化搜索表达式。
+  ///
+  /// 结构化计划会把模型的理解结果编译成多条互补查询；旧版或无模型兜底仍走
+  /// [buildGithubSearchQueries] 的单组字面查询。
+  List<String> get githubQueries => hasStructuredUnderstanding
+      ? compileStructuredGithubQueries(this)
+      : buildGithubSearchQueries(intent: intent, zh: zh, en: en);
+
+  String get summary => need.trim().isNotEmpty
+      ? need.trim()
+      : (intent.trim().isNotEmpty ? intent.trim() : zh.trim());
 
   Map<String, dynamic> toJson() => {
     'intent': intent,
+    'need': need,
     'zh': zh,
     'en': en,
+    if (mustHave.isNotEmpty) 'must_have': mustHave,
+    if (niceToHave.isNotEmpty) 'nice_to_have': niceToHave,
+    if (facets.isNotEmpty) 'concepts': [for (final f in facets) f.toJson()],
+    if (queries.isNotEmpty) 'queries': [for (final q in queries) q.toJson()],
     'source': source,
   };
 }
@@ -495,8 +591,203 @@ List<String> buildGithubSearchQueries({
   return queries.toSet().take(3).toList();
 }
 
-/// 从模型输出里解析查询计划。容忍 Markdown 围栏与前后噪声，
-/// 只有 zh 与 en 都非空才视为成功。
+String _normalizeFacetScope(String raw) {
+  final lower = raw.toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
+  if (lower.contains('readme')) return 'name,description,readme';
+  if (lower.contains('name') && lower.contains('description')) {
+    return 'name,description';
+  }
+  if (lower.contains('topic')) return 'name,description,topics';
+  if (lower.contains('name')) return 'name';
+  return 'name,description';
+}
+
+String _quoteIfPhrase(String term) {
+  final cleaned = term.replaceAll('"', '').trim();
+  if (cleaned.isEmpty) return '';
+  return cleaned.contains(RegExp(r'\s')) ? '"$cleaned"' : cleaned;
+}
+
+/// 把模型的结构化理解结果编译成 4~6 条互补的 GitHub 查询。
+///
+/// 每一条只承担一个召回目标，避免把多个能力 AND 在一起导致零命中：
+/// 1. 模型给出的项目别名/精确查询（仅模型主动给出时才使用）；
+/// 2. 每个能力 facet 一条英文技术表达查询（优先 README 范围，提高召回）；
+/// 3. 一条中文同义词并集查询，照顾中文 README；
+/// 4. 模型直接生成的 queries（如果与前面不同）。
+///
+/// 所有查询都走 GitHub 默认的 best match 排序（调用方不再强制 sort=stars）；
+/// “本地/离线/开源/热门”等约束保留在 must_have/nice_to_have，由重排打分。
+List<String> compileStructuredGithubQueries(AiSearchPlan plan) {
+  final queries = <String>[];
+  final seen = <String>{};
+  void add(String query) {
+    final cleaned = query.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleaned.isEmpty) return;
+    final key = cleaned.toLowerCase().replaceAll('"', '');
+    if (seen.add(key)) queries.add(cleaned);
+  }
+
+  String withScope(String raw, String scope) {
+    final q = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (q.isEmpty) return '';
+    if (RegExp(r'\bin:', caseSensitive: false).hasMatch(q)) return q;
+    return '$q in:$scope';
+  }
+
+  // 1) 别名：只使用模型这次动态给出的项目名，不做静态映射。
+  var aliasCount = 0;
+  for (final facet in plan.facets) {
+    for (final alias in facet.aliases) {
+      final cleaned = alias.replaceAll('"', '').trim();
+      if (cleaned.isEmpty) continue;
+      add('${_quoteIfPhrase(cleaned)} in:name,description');
+      aliasCount++;
+      if (aliasCount >= 2) break;
+    }
+    if (aliasCount >= 2) break;
+  }
+
+  // 2) 核心能力组合查询：覆盖全部核心 facet 交集（通常最相关、命中量适中），
+  // 例如 image generation video generation workflow in:name,description,readme。
+  final combinedTerms = <String>[];
+  for (final facet in plan.facets) {
+    if (facet.en.isEmpty) continue;
+    final term = facet.en.first.replaceAll('"', '').trim();
+    if (term.isNotEmpty) combinedTerms.add(term);
+    if (combinedTerms.length >= 3) break;
+  }
+  if (combinedTerms.length >= 2) {
+    add('${combinedTerms.join(' ')} in:name,description,readme');
+  }
+
+  // 3) 模型主动给出的检索词：校验并补齐 in: 范围，最多取 2 条。
+  for (final spec in plan.queries.take(2)) {
+    add(withScope(spec.q, _normalizeFacetScope(spec.scope)));
+  }
+
+  // 4) 每个 facet 取一个英文技术表达单独召回（并集补充，避免跨 facet AND）。
+  var facetCount = 0;
+  for (final facet in plan.facets) {
+    if (facet.en.isEmpty) continue;
+    final phrase = _quoteIfPhrase(facet.en.first);
+    if (phrase.isNotEmpty) add('$phrase in:name,description,readme');
+    facetCount++;
+    if (facetCount >= 2) break;
+  }
+
+  // 5) 中文查询：把各 facet 的首个中文同义词拼成一条宽松查询。
+  final zhTerms = <String>[];
+  for (final facet in plan.facets) {
+    if (facet.zh.isEmpty) continue;
+    final term = facet.zh.first.replaceAll('"', '').trim();
+    if (term.isNotEmpty && !zhTerms.contains(term)) zhTerms.add(term);
+    if (zhTerms.length >= 3) break;
+  }
+  if (zhTerms.isNotEmpty) {
+    add('${zhTerms.join(' ')} in:name,description,readme');
+  }
+
+  // 6) 仍然不足时用 zh/en 兜底补足至少一条。
+  if (queries.isEmpty) {
+    final en = _quoteIfPhrase(plan.en);
+    final zh = plan.zh.trim();
+    if (en.isNotEmpty) add('$en in:name,description,readme');
+    if (zh.isNotEmpty) add('$zh in:name,description,readme');
+  }
+  if (queries.isEmpty) {
+    final intent = plan.intent.trim();
+    if (intent.isNotEmpty) add('$intent in:name,description,readme');
+  }
+  return queries.take(6).toList();
+}
+
+String _readPlainString(Object? value) {
+  if (value is String) return value.trim();
+  if (value is List) {
+    return value
+        .whereType<String>()
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .join(' ')
+        .trim();
+  }
+  return '';
+}
+
+List<String> _readStringList(Object? value) {
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return const [];
+    return [trimmed];
+  }
+  if (value is List) {
+    return [
+      for (final item in value)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+  }
+  return const [];
+}
+
+List<AiFacet> _readFacets(Object? value) {
+  if (value is! List) return const [];
+  final result = <AiFacet>[];
+  for (final item in value) {
+    if (item is! Map) continue;
+    final map = item.cast<Object?, Object?>();
+    final name = _readPlainString(
+      map['facet'] ?? map['name'] ?? map['capability'],
+    );
+    final zh = _readStringList(map['zh'] ?? map['zh_terms'] ?? map['中文']);
+    final en = _readStringList(
+      map['en'] ?? map['en_terms'] ?? map['terms'] ?? map['english'],
+    );
+    final aliases = _readStringList(
+      map['aliases'] ?? map['project_aliases'] ?? map['projects'],
+    );
+    if (name.isEmpty && zh.isEmpty && en.isEmpty && aliases.isEmpty) continue;
+    result.add(
+      AiFacet(
+        facet: name.isEmpty ? (zh.isNotEmpty ? zh.first : en.first) : name,
+        zh: zh,
+        en: en,
+        aliases: aliases,
+      ),
+    );
+    if (result.length >= 8) break;
+  }
+  return result;
+}
+
+List<AiQuerySpec> _readQuerySpecs(Object? value) {
+  if (value is! List) return const [];
+  final result = <AiQuerySpec>[];
+  for (final item in value) {
+    if (item is String) {
+      final q = item.trim();
+      if (q.isNotEmpty) result.add(AiQuerySpec(q: q));
+    } else if (item is Map) {
+      final map = item.cast<Object?, Object?>();
+      final q = _readPlainString(map['q'] ?? map['query'] ?? map['terms']);
+      if (q.isEmpty) continue;
+      final scope = _readPlainString(
+        map['scope'] ?? map['in'] ?? map['field'] ?? 'name_description',
+      );
+      result.add(
+        AiQuerySpec(q: q, scope: scope.isEmpty ? 'name_description' : scope),
+      );
+    }
+    if (result.length >= 8) break;
+  }
+  return result;
+}
+
+/// 从模型输出里解析查询计划。容忍 Markdown 围栏与前后噪声。
+///
+/// 新格式优先读取 need / must_have / nice_to_have / concepts / queries；
+/// 同时兼容旧模型输出的 `{"intent","zh","en"}`。只有理解结果与关键词全部
+/// 为空时才视为失败。
 AiSearchPlan? parseModelOutput(String raw) {
   if (raw.trim().isEmpty) return null;
   var text = raw.trim();
@@ -513,22 +804,54 @@ AiSearchPlan? parseModelOutput(String raw) {
   } on FormatException {
     return null;
   }
-  String read(String key) {
-    final value = decoded[key];
-    if (value is String) return value.trim();
-    if (value is List) {
-      return value.whereType<String>().map((e) => e.trim()).join(' ').trim();
-    }
-    return '';
-  }
+  String read(String key) => _readPlainString(decoded[key]);
 
-  final zh = read('zh');
-  final en = read('en');
-  if (zh.isEmpty && en.isEmpty) return null;
+  final need = read('need');
+  final intentRaw = read('intent');
+  final mustHave = _readStringList(decoded['must_have'] ?? decoded['mustHave']);
+  final niceToHave = _readStringList(
+    decoded['nice_to_have'] ?? decoded['niceToHave'],
+  );
+  final facets = _readFacets(
+    decoded['concepts'] ?? decoded['facets'] ?? decoded['capabilities'],
+  );
+  final queries = _readQuerySpecs(
+    decoded['queries'] ?? decoded['search_queries'],
+  );
+
+  var zh = read('zh');
+  var en = read('en');
+  if (zh.isEmpty && facets.isNotEmpty) {
+    zh = [
+      for (final facet in facets)
+        if (facet.zh.isNotEmpty) facet.zh.first,
+    ].join(' ').trim();
+  }
+  if (en.isEmpty && facets.isNotEmpty) {
+    en = [
+      for (final facet in facets)
+        if (facet.en.isNotEmpty) facet.en.first,
+    ].join(' ').trim();
+  }
+  final hasUnderstanding =
+      need.isNotEmpty ||
+      mustHave.isNotEmpty ||
+      niceToHave.isNotEmpty ||
+      facets.isNotEmpty ||
+      queries.isNotEmpty;
+  if (zh.isEmpty && en.isEmpty && !hasUnderstanding) return null;
+  final intent = intentRaw.isNotEmpty
+      ? intentRaw
+      : (need.isNotEmpty ? need : zh);
   return AiSearchPlan(
-    intent: read('intent').isEmpty ? zh : read('intent'),
-    zh: zh,
+    intent: intent,
+    zh: zh.isEmpty ? en : zh,
     en: en.isEmpty ? zh : en,
     source: 'model',
+    need: need,
+    mustHave: mustHave,
+    niceToHave: niceToHave,
+    facets: facets,
+    queries: queries,
   );
 }

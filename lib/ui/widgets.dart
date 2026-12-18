@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -492,20 +494,37 @@ class Pressable extends StatefulWidget {
 
 class _PressableState extends State<Pressable> {
   bool _down = false;
+  bool _hovered = false;
+  bool _focused = false;
 
   @override
   void didUpdateWidget(covariant Pressable oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onTap == null) _down = false;
+    if (widget.onTap == null) {
+      _down = false;
+      _hovered = false;
+      _focused = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final enabled = widget.onTap != null;
+    final radius = widget.borderRadius ?? BorderRadius.circular(12);
+    Color overlayColor = Colors.transparent;
+    if (_down && enabled) {
+      overlayColor = palette.ink.withValues(alpha: 0.075);
+    } else if (_focused && enabled) {
+      overlayColor = palette.accent.withValues(alpha: 0.08);
+    } else if (_hovered && enabled) {
+      overlayColor = palette.ink.withValues(alpha: 0.03);
+    }
     return Semantics(
       button: true,
       enabled: enabled,
+      focusable: enabled,
+      focused: enabled && _focused,
       label: widget.semanticLabel,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -513,21 +532,34 @@ class _PressableState extends State<Pressable> {
           opacity: enabled ? 1 : 0.45,
           duration: Motion.durationOf(context, Motion.quick),
           child: AnimatedScale(
-            scale: _down && enabled ? 0.985 : 1,
+            scale: _down && enabled ? 0.975 : 1,
             duration: Motion.durationOf(context, Motion.tap),
             curve: Motion.out,
             child: Material(
               type: MaterialType.transparency,
-              borderRadius: widget.borderRadius,
+              borderRadius: radius,
+              clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: widget.onTap,
-                borderRadius: widget.borderRadius,
-                hoverColor: palette.ink.withValues(alpha: 0.05),
-                focusColor: palette.accent.withValues(alpha: 0.14),
-                highlightColor: palette.ink.withValues(alpha: 0.08),
+                borderRadius: radius,
+                hoverColor: Colors.transparent,
+                focusColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                onHover: enabled
+                    ? (value) {
+                        if (_hovered != value) setState(() => _hovered = value);
+                      }
+                    : null,
+                onFocusChange: enabled
+                    ? (value) {
+                        if (_focused != value) setState(() => _focused = value);
+                      }
+                    : null,
                 onTapDown: enabled
                     ? (_) {
-                        HapticFeedback.selectionClick();
+                        if (Platform.isAndroid || Platform.isIOS) {
+                          HapticFeedback.selectionClick();
+                        }
                         setState(() => _down = true);
                       }
                     : null,
@@ -535,7 +567,34 @@ class _PressableState extends State<Pressable> {
                 onTapCancel: enabled
                     ? () => setState(() => _down = false)
                     : null,
-                child: widget.child,
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    widget.child,
+                    // 前景状态层：不透明卡片/芯片也能看见 hover、按下和焦点环。
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedContainer(
+                          key: const ValueKey('pressable-state-layer'),
+                          duration: Motion.durationOf(context, Motion.quick),
+                          decoration: BoxDecoration(
+                            color: overlayColor,
+                            borderRadius: radius,
+                            border: _focused && enabled
+                                ? Border.all(color: palette.accent, width: 2)
+                                : _hovered && enabled
+                                ? Border.all(
+                                    color: palette.border.withValues(
+                                      alpha: 0.9,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

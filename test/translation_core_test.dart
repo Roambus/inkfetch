@@ -763,9 +763,9 @@ Another paragraph.
       expect(partials.first, contains('Fourth paragraph here.'));
       expect(results.first, isNot(contains('Fourth paragraph here.')));
       expect(results.first, isNot(contains('Title One')));
-      // 两路请求共享一次翻译任务；6 个模板按首批 1 + 后续 3 + 3 共 3 次调用，
-      // 让离线翻译每完成一小批就能刷新界面。
-      expect(engine.calls.length, 3);
+      // 两路请求共享一次翻译任务；6 个模板按首批 1 + 后续 5（离线批上限
+      // 12 段）共 2 次调用，比旧版 1+3+3 的三次调用少一次固定开销。
+      expect(engine.calls.length, 2);
     });
   });
 }

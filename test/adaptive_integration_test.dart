@@ -175,7 +175,7 @@ void main() {
             locked: false,
           ),
         ],
-        totalBudget: 8,
+        totalBudget: 2,
         now: now,
       );
       expect(steady.locked.single, isFalse);

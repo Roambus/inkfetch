@@ -27,6 +27,16 @@ import 'steal_policy.dart';
 /// 测量窗口里连加两条，边际收益完全失真；太长则慢源攥着配额迟迟不吐出来。
 const Duration kAdaptiveCooldown = Duration(milliseconds: 1800);
 
+/// 主动探测增量要等满一个观测窗口再判断，但短于窗口间隔（1.5s）——
+/// 这样“加 2 条 → 下一窗口验证 → 没收益就退回”可以连续推进，不会白等一轮。
+const Duration kProbeCooldown = Duration(milliseconds: 1200);
+
+/// 加了连接却没收益后，多少时间内不再试探该源（约 3 个观测窗口）。
+const Duration kProbeLockDuration = Duration(milliseconds: 4500);
+
+/// 主动探测一次增加多少条连接。
+const int kProbeStep = 2;
+
 /// 一个源在当前采样窗口的观测快照。
 ///
 /// 全部字段由调用方从自己的运行态里取，引擎不读任何外部状态。
@@ -100,6 +110,9 @@ enum TuneReason {
 
   /// 加了连接但吞吐没涨（或反降），锁定该源不再押注。
   plateaued,
+
+  /// 预算还有余量，主动加一批连接做下一次边际探测。
+  exploring,
 
   /// 吞吐跌破该源自身历史峰值的 30%，配额减半。
   halved,
@@ -228,10 +241,21 @@ AdaptiveDecision reallocateByMarginalGain({
       continue;
     }
 
+    // 试探锁定不是永久黑名单：锁定期满后重新放回候选，允许下一轮
+    // 主动探测再试一次（线路/限流状态可能已经变化）。
+    var isLocked = o.locked;
+    final rawColdUntil = o.coldUntil;
+    final expiredProbeLock =
+        isLocked && rawColdUntil != null && !now.isBefore(rawColdUntil);
+    if (expiredProbeLock) {
+      isLocked = false;
+      locked[i] = false;
+    }
+    final coldUntil = expiredProbeLock ? null : rawColdUntil;
+
     // 冷却必须挡在所有调整判据**前面**：刚改过配额的那个窗口，吞吐里混着
     // 新旧两种配额的量，任何判据都不可信。这里与题面 priority 表的字面顺序
     // 不同（表里写的是 grew > cooling），原因见文件末尾的说明。
-    final coldUntil = o.coldUntil;
     if (coldUntil != null && now.isBefore(coldUntil)) {
       quotas[i] = quota;
       reasons[site] = TuneReason.cooling;
@@ -255,7 +279,7 @@ AdaptiveDecision reallocateByMarginalGain({
       // 跟中位数比是看不出问题的。
       adjusted = math.max(1, adjusted ~/ 2);
       reason = TuneReason.halved;
-    } else if (!o.locked && _grewByThreshold(o.previousBps, o.observedBps)) {
+    } else if (!isLocked && _grewByThreshold(o.previousBps, o.observedBps)) {
       // grew 不要求「上窗口加过连接」：探测阶段基数估得准，首窗口就涨了
       // 也该继续加。要求前提反而会让开局浪费掉几个窗口的爬坡机会。
       if (quota < cap) {
@@ -266,21 +290,17 @@ AdaptiveDecision reallocateByMarginalGain({
         // 连接」，其实配额一分没动——排查限流问题时这个假信号很误导。
         reason = TuneReason.steady;
       }
-    } else if (!o.locked &&
+    } else if (!isLocked &&
         _plateaued(
           previousBps: o.previousBps,
           observedBps: o.observedBps,
           previousQuota: o.previousQuota,
           currentQuota: quota,
         )) {
-      // 加了连接没换来吞吐：锁住，不再往这个源上加。
-      // 但不往下砍——它现在还能用，砍掉会让别的源去接它的活，反而更慢。
-      //
-      // 这里的 `plateaued` 在「已经顶到 maxConns」时也不误导：能走到这个
-      // 分支说明 previousQuota < currentQuota，即上一窗口**真的**加了连接、
-      // 这一窗口没换来收益，锁住它就是正确动作。真正会误导的是「本来就在
-      // 上限、这轮没加」却报 plateaued——那种情况被 `previousQuota >=
-      // currentQuota` 提前挡掉了，落不到这里。
+      // 加了连接没换来吞吐：**退回这次增量**并锁定一段冷却期。
+      // 不退回的话，这次失败试探会永久占着预算，别的源也拿不到；
+      // 退回后预算可在本轮继续分给其它仍有希望的源。
+      adjusted = math.max(1, math.min(quota - 1, o.previousQuota));
       locked[i] = true;
       reason = TuneReason.plateaued;
     }
@@ -290,7 +310,9 @@ AdaptiveDecision reallocateByMarginalGain({
 
     // 只有配额**真的**变了才进冷却。保持不动也进冷却的话，
     // steady 的源会被无谓冻住，后面真出问题时调整要晚一个窗口。
-    if (adjusted != quota) {
+    if (reason == TuneReason.plateaued) {
+      cold[site] = now.add(kProbeLockDuration);
+    } else if (adjusted != quota) {
       cold[site] = now.add(kAdaptiveCooldown);
     }
   }
@@ -342,6 +364,46 @@ AdaptiveDecision reallocateByMarginalGain({
     // steady）下配额却变小了，只有 budgetTrimmed 才是真实原因。
     if (!_reasonExplainsCut(reasons[site])) {
       reasons[site] = TuneReason.budgetTrimmed;
+    }
+  }
+
+  // 预算还没用满，且已有源在真实产出数据：主动补一批连接做边际探测。
+  //
+  // 只靠“吞吐先涨 ≥5% 才加连接”会形成循环依赖：不加连接，吞吐本来
+  // 就不会涨，于是剩余预算永远空着。这里每个源每次只试一小批（2 条），
+  // 1.2 秒后下一窗口验证：涨了留、没涨由 plateaued 退回并冷却。
+  // 只挑本窗口 steady 且有实测流量的源，starved / cooling / locked /
+  // 刚 grew / 刚被退回的源都不参与，避免把预算扔进死源或震荡。
+  if (assigned < hardCap) {
+    final candidates = <int>[];
+    for (var i = 0; i < count; i++) {
+      final site = observations[i].siteIndex;
+      final cap = math.max(1, observations[i].maxConns);
+      if (disabled.contains(site) || locked[i]) continue;
+      if (quotas[i] <= 0 || quotas[i] >= cap) continue;
+      if (reasons[site] != TuneReason.steady) continue;
+      if (observations[i].observedBps <= 0) continue;
+      if (observations[i].consecutiveZeroWindows >= 2) continue;
+      candidates.add(i);
+    }
+    candidates.sort((a, b) {
+      final bySpeed = observations[b].observedBps.compareTo(
+        observations[a].observedBps,
+      );
+      if (bySpeed != 0) return bySpeed;
+      return quotas[b].compareTo(quotas[a]);
+    });
+    for (final i in candidates) {
+      if (assigned >= hardCap) break;
+      final site = observations[i].siteIndex;
+      final cap = math.max(1, observations[i].maxConns);
+      final room = math.min(cap - quotas[i], hardCap - assigned);
+      if (room <= 0) continue;
+      final add = math.min(kProbeStep, room);
+      quotas[i] += add;
+      assigned += add;
+      reasons[site] = TuneReason.exploring;
+      cold[site] = now.add(kProbeCooldown);
     }
   }
 

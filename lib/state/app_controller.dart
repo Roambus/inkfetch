@@ -22,6 +22,7 @@ import '../core/platform.dart';
 import '../core/probe.dart';
 import '../core/relay.dart';
 import '../core/resume_store.dart';
+import '../core/scheduler.dart';
 import '../core/site_parser.dart';
 import '../core/storage.dart';
 import '../core/task_journal.dart';
@@ -290,6 +291,10 @@ class AppController extends ChangeNotifier {
 
   bool get _registryResume => _resume is RegistryResumeStore;
 
+  /// 高频下载进度只走这个 ValueNotifier：传输坞、传输页进度卡监听它，
+  /// 搜索页、设置页、阅读页不监听，不会跟着每 300ms 重绘整页。
+  final ValueNotifier<DownloadSnapshot?> downloadProgress = ValueNotifier(null);
+
   AppSettings settings = AppSettings();
   List<HistoryEntry> history = [];
   bool initialized = false;
@@ -354,8 +359,11 @@ class AppController extends ChangeNotifier {
   String? discoveryError;
   String searchQuery = '';
 
-  /// AI 搜索：首轮启发式结果已展示，模型优化轮检索进行中。
+  /// AI 搜索：模型理解/检索阶段进行中。
   bool aiSearching = false;
+
+  /// 搜索进行中的阶段提示，例如“正在理解需求…”“已拆出 X/Y · 正在检索…”。
+  String searchPhaseMessage = '';
   int _searchSeq = 0;
   int _repositorySeq = 0;
 
@@ -1399,6 +1407,7 @@ class AppController extends ChangeNotifier {
     _repositorySeq++;
     searching = false;
     aiSearching = false;
+    searchPhaseMessage = '';
     openingRepository = false;
     loadingMoreRepositories = false;
     discoveryResult = null;
@@ -1428,8 +1437,8 @@ class AppController extends ChangeNotifier {
   }
 
   /// 统一搜索入口。关键词、用户页和仓库直接进入浏览结果；具体文件进入文件卡。
-  /// 中文自然语言输入走 AI 搜索：先用启发式关键词立即出结果，模型分析完成后
-  /// 再用更准的中英查询补充合并。
+  /// 中文自然语言输入走 AI 搜索：先由模型理解需求并扩写检索词，再发 GitHub
+  /// 请求；模型未就绪/分析失败时才退回字面关键词，并在界面明确标注。
   Future<void> search([String? raw]) async {
     final query = (raw ?? urlInput).trim();
     if (query.isEmpty) {
@@ -1504,15 +1513,17 @@ class AppController extends ChangeNotifier {
 
   /// AI 搜索：中文自然语言查询。
   ///
-  /// 点击瞬间先用启发式关键词生成 GitHub 结构化查询并展示结果；本地意图
-  /// 模型（若已下载）随后给出更准的关键词，结果集按匹配度重排，
-  /// 保证「先有结果、结果越等越准」。
+  /// 先让本地模型理解用户真正想完成的任务、拆出能力组并扩写中英文技术表达，
+  /// 再把编译后的互补查询发往 GitHub；期间界面依次展示“正在理解需求”与
+  /// “已拆出 X/Y · 正在检索”。模型未下载/分析失败时才用字面兜底并标注。
   Future<void> searchAi(String query) async {
     final seq = ++_searchSeq;
     _repositorySeq++;
     urlInput = query;
     searchQuery = query;
     searching = true;
+    aiSearching = true;
+    searchPhaseMessage = '正在理解需求…';
     loadingMoreRepositories = false;
     discoveryError = null;
     discoveryResult = null;
@@ -1520,101 +1531,55 @@ class AppController extends ChangeNotifier {
     downloadSection = 0;
     _safeNotify();
 
-    // 启发式规划是纯同步规则，点击瞬间就有一组可用的中英关键词。
-    final fallback = heuristicPlan(query);
-    // 模型分析只依赖本地推理，与网络搜索并行启动。
-    final modelPlanFuture = aiSearch.analyze(query);
-
+    AiSearchPlan plan;
     try {
-      final instant = await discovery.searchRepositoriesMerged(
-        fallback.githubQueries,
-        query,
-        aiIntent: fallback.intent,
-        aiSource: fallback.source,
-        fallbackQueries: fallback.terms,
-        displayQueries: fallback.terms,
-        relevanceTerms: fallback.terms,
-      );
-      if (_disposed || seq != _searchSeq) return;
-      discoveryResult = instant;
-      searching = false;
-      _safeNotify();
-    } catch (error) {
-      if (seq == _searchSeq) {
-        discoveryError = error is DiscoveryException
-            ? error.message
-            : _friendly(error);
-        searching = false;
-        _safeNotify();
-        return;
-      }
+      plan = await aiSearch.analyze(query);
+    } catch (_) {
+      plan = heuristicPlan(query);
     }
-
-    // 模型计划与启发式不同时，用模型查询再搜一轮并合并进当前结果。
-    final plan = await modelPlanFuture;
     if (_disposed || seq != _searchSeq) return;
-    if (plan.source != 'model') return;
-    final current = discoveryResult;
-    final sameQueries =
-        current != null &&
-        current.aiQueries.length == plan.terms.length &&
-        List<String>.from(current.aiQueries)
-                .map((e) => e.toLowerCase())
-                .join('\u0000') ==
-            plan.terms.map((e) => e.toLowerCase()).join('\u0000');
-    if (current != null && sameQueries) {
-      // 查询一致则只补充意图摘要，不再重复请求。
-      discoveryResult = current.withAiPlan(
-        intent: plan.intent,
-        source: plan.source,
-      );
-      _safeNotify();
-      return;
+
+    final usedModel = plan.source == 'model';
+    final facetLabels = plan.displayQueries;
+    if (usedModel) {
+      final understood = plan.summary.replaceAll(RegExp(r'\s+'), ' ');
+      final shortIntent = understood.length > 42
+          ? '${understood.substring(0, 42)}…'
+          : understood;
+      searchPhaseMessage = facetLabels.isNotEmpty
+          ? '已理解：$shortIntent · 已拆出 ${facetLabels.take(3).join(' / ')} · 正在检索…'
+          : '已理解：$shortIntent · 正在检索…';
+    } else {
+      searchPhaseMessage = '未启用语义理解（模型未就绪或分析失败），按字面关键词检索…';
     }
-    aiSearching = true;
     _safeNotify();
+
     try {
-      final refined = await discovery.searchRepositoriesMerged(
+      final result = await discovery.searchRepositoriesMerged(
         plan.githubQueries,
         query,
         aiIntent: plan.intent,
         aiSource: plan.source,
-        fallbackQueries: plan.terms,
-        displayQueries: plan.terms,
+        fallbackQueries: plan.fallbackQueries,
+        displayQueries: plan.displayQueries,
         relevanceTerms: plan.terms,
+        aiPlan: plan,
       );
       if (_disposed || seq != _searchSeq) return;
-      discoveryResult = _mergeAiResults(current, refined, plan);
-    } catch (_) {
-      // 优化轮失败时保留启发式结果，不打断浏览。
+      discoveryResult = result;
+    } catch (error) {
+      if (_disposed || seq != _searchSeq) return;
+      discoveryError = error is DiscoveryException
+          ? error.message
+          : _friendly(error);
     } finally {
       if (!_disposed && seq == _searchSeq) {
+        searching = false;
         aiSearching = false;
+        searchPhaseMessage = '';
         _safeNotify();
       }
     }
-  }
-
-  /// 合并启发式与模型两轮搜索结果：按 fullName 去重、匹配度重排、封顶 40 条。
-  DiscoveryResult _mergeAiResults(
-    DiscoveryResult? previous,
-    DiscoveryResult refined,
-    AiSearchPlan plan,
-  ) {
-    if (previous == null) return refined;
-    final seen = <String>{};
-    final merged = <GitHubRepository>[];
-    for (final repo in [...refined.repositories, ...previous.repositories]) {
-      final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
-      if (key.isEmpty || !seen.add(key)) continue;
-      merged.add(repo);
-    }
-    final ranked = rankRepositoriesByRelevance(
-      merged,
-      terms: plan.terms,
-      intent: plan.intent,
-    );
-    return refined.withAiPlan(repositories: ranked.take(40).toList());
   }
 
   Future<void> loadMoreRepositories() async {
@@ -1911,6 +1876,7 @@ class AppController extends ChangeNotifier {
     if (_taskById(taskId) == null || selectedTaskId == taskId) return;
     selectedTaskId = taskId;
     probeError = null;
+    downloadProgress.value = selectedTask?.snapshot;
     _safeNotify();
   }
 
@@ -2009,63 +1975,8 @@ class AppController extends ChangeNotifier {
 
   /// 探测计划中的连接数是按单任务算出的；启动前必须按本任务配额缩减，
   /// 否则 DownloadJob 的初始 _targetQuota 仍会沿用旧计划。
-  ProbeReport _reportWithQuota(ProbeReport report, int quota) {
-    final plan = report.plan;
-    if (plan.sites.isEmpty) return report;
-    final selected = plan.sites
-        .where((site) => site.connections > 0)
-        .take(quota)
-        .toList();
-    if (selected.isEmpty) return report;
-    final remaining = math.max(0, quota - selected.length);
-    final weights = selected.fold<int>(
-      0,
-      (sum, site) => sum + site.connections,
-    );
-    final sites = <SiteAllocation>[];
-    var distributed = 0;
-    for (var i = 0; i < selected.length; i++) {
-      final site = selected[i];
-      final extra = i == selected.length - 1
-          ? remaining - distributed
-          : weights == 0
-          ? remaining ~/ selected.length
-          : (remaining * site.connections / weights).floor();
-      distributed += extra;
-      sites.add(
-        SiteAllocation(
-          id: site.id,
-          name: site.name,
-          url: site.url,
-          lane: site.lane,
-          connections: math.max(1, 1 + extra),
-          score: site.score,
-          speedBps: site.speedBps,
-          maxConns: site.maxConns,
-        ),
-      );
-    }
-    return ProbeReport(
-      parsed: report.parsed,
-      sources: report.sources,
-      testedCount: report.testedCount,
-      usableCount: report.usableCount,
-      rangeCount: report.rangeCount,
-      totalSize: report.totalSize,
-      baselineHash: report.baselineHash,
-      plan: ThreadPlan(
-        totalConnections: sites.fold(0, (sum, site) => sum + site.connections),
-        chunkSize: plan.chunkSize,
-        chunkCount: plan.chunkCount,
-        sites: sites,
-        singleStream: plan.singleStream,
-        reason: plan.reason,
-      ),
-      expectedSha256: report.expectedSha256,
-      probedMs: report.probedMs,
-      pool: report.pool,
-    );
-  }
+  ProbeReport _reportWithQuota(ProbeReport report, int quota) =>
+      resizeProbeReportForQuota(report, quota);
 
   String? get pendingNetworkConfirmation {
     for (final task in _tasks) {
@@ -2683,14 +2594,23 @@ class AppController extends ChangeNotifier {
           value.phase != DownloadPhase.failed) {
         return;
       }
+      final previousPhase = task.snapshot?.phase;
       task.snapshot = value;
+      downloadProgress.value = value;
       final now = DateTime.now();
       final last = task.lastJournalWrite;
       if (last == null || now.difference(last) >= const Duration(seconds: 1)) {
         task.lastJournalWrite = now;
         unawaited(_upsertJournal(task));
       }
-      _safeNotify();
+      // 300ms 一次的进度心跳不再触发整棵应用的 ChangeNotifier 广播；
+      // 只有阶段变化（开始/暂停/校验/完成/失败）才通知外壳与其他页面。
+      // 通知栏仍按自己的 1s 节流同步最新快照。
+      if (previousPhase != value.phase) {
+        _safeNotify();
+      } else if (isAndroid) {
+        _syncNotification();
+      }
     }
 
     DownloadJob job;
@@ -4756,6 +4676,7 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _notificationFlushTimer?.cancel();
     _notificationFlushTimer = null;
+    downloadProgress.dispose();
     unawaited(_networkSub?.cancel() ?? Future<void>.value());
     if (_networkStatusOverride == null) unawaited(_networkStatus?.dispose());
     unawaited(_nativeSub?.cancel() ?? Future<void>.value());

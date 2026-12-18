@@ -37,9 +37,9 @@ const int _maxSiteChunkAttempts = 3;
 // 但也不能太久，否则线路明明恢复了却白白空着名额。
 const Duration _siteRetryDelay = Duration(seconds: 8);
 // 候选池一次补测几个储备源。
-const int _poolProbeBatch = 4;
-// 两次后台补测之间的最小间隔。补测要花真实带宽，不能跟下载抢。
-const Duration _poolProbeInterval = Duration(seconds: 5);
+const int _poolProbeBatch = 8;
+// 两次后台补测之间的最小间隔。首批立即启动，后续轮次快速接上。
+const Duration _poolProbeInterval = Duration(milliseconds: 250);
 // 候选池里攒够几个「随时能顶」的源就停止补测。
 const int _poolReadyTarget = 3;
 // 储备源补测的样本大小：刚好够算出身份哈希。
@@ -70,6 +70,10 @@ const Duration _stallTimeout = Duration(seconds: 6);
 // 现在这个下限只在「活不够分」时才会被用到（见 [_takePart]）：那时把
 // 分片切细确实能换来并行度，值这个请求往返。
 const int _splitFloor = 16 * 1024;
+
+/// 尾段预切分：进度到 90%（最后 10%）后，把剩余的大块切成 1MiB 段，
+/// 让空闲连接直接从队列消费，不必等一条慢流慢慢磨完或等抢占 tick。
+const int _tailPresplitSegment = 1024 * 1024;
 // 一条分片流多久没有新字节就判定为停滞，主动放弃并让别的连接接手。
 // 原来只靠 35 秒的整体超时，尾部只剩几十 KB 时等 35 秒太久了。
 const Duration _sampleInterval = Duration(milliseconds: 300);
@@ -307,6 +311,9 @@ class _StealContext {
   final TailCostPolicy tailCostPolicy;
   final int Function() totalMissingBytes;
 
+  /// 给定持有者所在源，返回另一条源上当前可用的最快速度；没有其它源时为 0。
+  final int Function(int ownerSite) helperSpeedFor;
+
   /// 正在重复下载的那些分片。
   final Map<int, List<_DuplicateRun>> runs = {};
 
@@ -328,17 +335,30 @@ class _StealContext {
     required this.policy,
     required this.tailCostPolicy,
     required this.totalMissingBytes,
+    required this.helperSpeedFor,
   });
 
   int duplicateCountFor(int chunk) => runs[chunk]?.length ?? 0;
 
-  bool reserve(_DuplicateRun run) {
+  /// 这个分片是否已经有正在跑的重复下载。
+  ///
+  /// 抢尾（[_stealTail]）与重复下载写的是同一段数据：重复下载在飞时再让
+  /// 空闲连接把同一片对半切走，只会把同一段带宽传两三遍，还把收尾拖到
+  /// 最后一份重复请求结束。有此标记时抢尾直接跳过这片。
+  bool hasActiveRun(int chunk) {
+    final list = runs[chunk];
+    return list != null && list.any((r) => !r.cancelled);
+  }
+
+  bool reserve(_DuplicateRun run, {bool urgent = false}) {
     final remaining = math.max(0, run.target.remaining);
     if (!tailCostPolicy.canSpendDuplicate(
       remainingBytes: remaining,
       duplicateCount: duplicateCountFor(run.target.chunk),
       outstandingDuplicateBytes: reservedDuplicateBytes,
       totalMissingBytes: totalMissingBytes(),
+      urgentSlowHolder: urgent,
+      maxUrgentBytes: policy.maxSlowStealBytes,
     )) {
       return false;
     }
@@ -389,6 +409,10 @@ class _StealContext {
     final candidates = <StealCandidate>[];
     for (final part in inFlight) {
       if (part.remaining <= 0) continue;
+      final elapsedMs = now.difference(part.requestStartedAt).inMilliseconds;
+      final holderBps = elapsedMs >= 250 && part.requestReceived > 0
+          ? (part.requestReceived * 1000 / elapsedMs).round()
+          : 0;
       candidates.add(
         StealCandidate(
           chunk: part.chunk,
@@ -396,6 +420,8 @@ class _StealContext {
           idleFor: now.difference(part.lastProgressAt),
           steals: part.stealAttempts,
           inFlight: true,
+          holderBps: holderBps,
+          helperBps: helperSpeedFor(part.ownerSite),
         ),
       );
     }
@@ -418,7 +444,12 @@ class _StealContext {
       final existing = runs[chunk];
       if (existing != null && existing.any((r) => !r.cancelled)) continue;
       final run = _DuplicateRun(part);
-      if (!reserve(run)) continue;
+      final reason = decision.reasons[chunk];
+      final urgent =
+          reason == StealReason.slowHolder ||
+          (reason == StealReason.stalled &&
+              part.remaining > policy.maxStealBytes);
+      if (!reserve(run, urgent: urgent)) continue;
       (runs[chunk] ??= []).add(run);
       part.stealAttempts += 1;
       created.add(run);
@@ -450,49 +481,38 @@ class _StealSupervisor {
   final DownloadJob _job;
   final _StealContext _ctx;
   Timer? _timer;
-  bool _busy = false;
 
-  /// 正在进行中的那一次 tick。
-  ///
-  /// 必须留着它，否则 [stop] 只是"以后不再发起新的抢占"，而**正在跑的那
-  /// 一次可能正在写文件**。主流程随后就会 `_raf.closeSync()`，两者撞上就是
-  /// `FileSystemException: An async operation is currently pending`——
-  /// 实测在 64MB 文件上偶发，表现为下载明明跑完了却报失败。
-  Future<void>? _inflight;
+  /// 所有仍在飞的重复下载。[stop] 必须逐个等待它们结束，否则主流程随后
+  /// `_raf.closeSync()` 会和正在进行的写入撞上
+  /// `FileSystemException: An async operation is currently pending`。
+  final Set<Future<void>> _inflight = {};
 
   _StealSupervisor(this._job, this._ctx);
 
   void start() {
     _timer?.cancel();
-    _timer = Timer.periodic(_StealContext.checkInterval, (_) {
-      if (_busy) return;
-      _busy = true;
-      _inflight = _tick().whenComplete(() {
-        _busy = false;
-        _inflight = null;
-      });
-      unawaited(_inflight);
-    });
+    _timer = Timer.periodic(_StealContext.checkInterval, (_) => _tick());
   }
 
-  /// 停止抢占，并**等到手上的那一次真正结束**。
+  /// 停止抢占，并等到所有在手的重复下载真正结束。
   ///
-  /// 调用方紧接着就会关文件句柄，所以这里不能只是取消计时器。
+  /// 调用方紧接着就会关文件句柄，所以这里不能只是取消计时器。先把所有
+  /// run 标成 cancelled，让等待响应/流的任务在下一个数据块就收手，再统一
+  /// 等待；不然已完成的 pass 会被一个慢重复下载多拖十几秒。
   Future<void> stop() async {
     _timer?.cancel();
     _timer = null;
-    final pending = _inflight;
-    if (pending != null) {
-      // 抢占失败只是少一次优化，不该让下载失败——异常在这里吃掉。
+    _ctx.cancelAll();
+    final pending = List<Future<void>>.of(_inflight);
+    for (final future in pending) {
       try {
-        await pending;
+        await future;
       } catch (_) {}
     }
-    _busy = false;
-    _inflight = null;
+    _inflight.clear();
   }
 
-  Future<void> _tick() async {
+  void _tick() {
     if (_job._abort || _job._cancelled || _job._paused) return;
     if (_job._client == null || _job._raf == null) return;
 
@@ -506,12 +526,15 @@ class _StealSupervisor {
     );
     if (runs.isEmpty) return;
 
-    try {
-      // 只取一个：这一轮抢一份就够了，剩下的交给下一个 tick，
-      // 避免一次涌上去把所有带宽都摊在重复下载上。
-      await _job._runDuplicateFromSupervisor(runs.first);
-    } finally {
-      _busy = false;
+    // 并发启动到 maxConcurrentSteals：每个 run 自己独立执行，不再串行等待
+    // 上一份整段下完；完成一个就释放一个名额，由后续 tick 继续补位。
+    for (final run in runs) {
+      late final Future<void> future;
+      future = _job
+          ._runDuplicateFromSupervisor(run)
+          .whenComplete(() => _inflight.remove(future))
+          .catchError((Object _) {});
+      _inflight.add(future);
     }
   }
 }
@@ -532,6 +555,7 @@ class DownloadJob {
   final ParsedUrl parsed;
   final ProbeReport report;
   final String destPath;
+
   /// 本任务当前分到的连接配额。控制器会在任务增减/暂停时动态再分配，
   /// 通过 [updateMaxConnections] 热更新，不必重建任务。
   int maxConnections;
@@ -617,6 +641,15 @@ class DownloadJob {
   ///
   /// 按写入块连续计数才是真实吞吐：窗口里有字节就有字节。
   final Map<int, int> _siteBytes = {};
+
+  /// 每个源从网络实际收到的字节数（每读到一块就累加）。
+  ///
+  /// 自适应窗口只有 1.5 秒，而 [_siteBytes] 是在 [_writeAt] 里累加的；
+  /// 分片写入以 1MB 为缓冲阈值，分片本身通常就有 1MB 甚至更大，所以一个
+  /// 新加的连接要等整片下完才会反映到 [_siteBytes]。若拿它做窗口观测，
+  /// 试探加连接后的第一个窗口看到的仍是旧吞吐，会被误判成 plateau 并
+  /// 立刻回退。这里按网络读取连续计数，让窗口看到真实吞吐。
+  final Map<int, int> _siteRecvBytes = {};
 
   /// 每个源当前在途的分片数。
   ///
@@ -916,6 +949,7 @@ class DownloadJob {
     _prevQuota.clear();
     _windowBytes.clear();
     _siteBytes.clear();
+    _siteRecvBytes.clear();
     _siteInFlight.clear();
     _siteAssigned.clear();
     _recentWindowTotals.clear();
@@ -1260,10 +1294,10 @@ class DownloadJob {
     _client = _createClient();
     // 槽位要先于采样定时器建好：定时器一开就可能结算第一个窗口并重配配额，
     // 那时槽位必须已经存在，否则配额无处安放。
-    final planBudget = report.plan.totalConnections > 0
-        ? report.plan.totalConnections
-        : maxConnections;
-    _slotBudget = math.max(1, math.min(maxConnections, planBudget));
+    // 槽位预算始终等于任务配额，不能用“初始计划已分配数”封顶：
+    // 早停时计划可能只有 1 个源、先分到 4~8 条，其余槽位必须留给
+    // 候选源晋升后立即接管，而不是永远闲置。
+    _slotBudget = math.max(1, maxConnections);
     _slots = List.generate(_slotBudget, (index) => _Slot(index));
     _passWorkers = [];
     _passActive = false;
@@ -1289,6 +1323,7 @@ class DownloadJob {
         policy: stealPolicy,
         tailCostPolicy: tailCostPolicy,
         totalMissingBytes: () => math.max(1, _total - _initialCompletedBytes),
+        helperSpeedFor: _fastestOtherSiteSpeed,
       );
       _stealCtx = stealCtx;
       _spawnSlotsTo(math.max(1, _slotBudget));
@@ -1298,6 +1333,10 @@ class DownloadJob {
         if (_abort) break;
         _passWorkers.add(_slotLoop(slot));
       }
+      // 首批探测可能只拿到一个源就早停了；不要等 1.5s 窗口结算再慢慢
+      // 补测候选池。下载一开始就让备用源并行接受校验，测通后立刻补进
+      // 配额并接管空闲槽位。
+      unawaited(_probeStandbyCandidates());
 
       // 起一个独立的监管者：它不管分片怎么分配，只负责发现
       // 「某条连接一直很慢」然后复制那一段给空闲连接去并行抢。
@@ -1395,6 +1434,17 @@ class DownloadJob {
   ///
   /// 绑定是持久的：槽位空闲时也不释放它的源，这样它在需要抢尾、接管
   /// 停滞分片时随时有路可走。配额降下来时才解除绑定。
+  // 只有真正绑定到源的槽位才会并发下载；候选源补位让槽位总数可能大于
+  // 当前可用连接数（maxConns 较小），若用槽位总数判断“活不够分”，普通
+  // 高速下载也会被提前对半切，请求数成倍放大。
+  int get _boundSlotCount {
+    var count = 0;
+    for (final slot in _slots) {
+      if (slot.siteIndex >= 0) count++;
+    }
+    return math.max(1, count);
+  }
+
   Future<void> _slotLoop(_Slot slot) async {
     while (!_abort) {
       if (_paused) {
@@ -1411,7 +1461,7 @@ class DownloadJob {
           await Future<void>.delayed(const Duration(milliseconds: 250));
           continue;
         }
-        part = _takePart(_slots.length);
+        part = _takePart(_boundSlotCount);
       } else {
         if (_inFlight.isEmpty) {
           // 队列空、在途也空：这一场真的没有活可干了。
@@ -1737,18 +1787,34 @@ class DownloadJob {
   /// 当前实测最快的可用源（不占配额名额）。
   ///
   /// 用于抢占：目的就是「换条更快的路」，沿用原来的源等于什么都没改变。
-  int _fastestEnabledSite() {
+  int _fastestEnabledSite() => _fastestSiteExcluding(-1);
+
+  int _siteSpeedBps(int site) {
+    final observed = _windowBps[site] ?? 0;
+    if (observed > 0) return observed;
+    return _progressByIndex[site]?.speedBps ?? _sites[site].speedBps;
+  }
+
+  int _fastestSiteExcluding(int exclude) {
     var best = -1;
     var bestSpeed = -1;
     for (var i = 0; i < _sites.length; i++) {
-      if (_siteDisabled.contains(i)) continue;
-      final speed = _windowBps[i] ?? _sites[i].speedBps;
+      if (i == exclude || _siteDisabled.contains(i)) continue;
+      final speed = _siteSpeedBps(i);
       if (speed > bestSpeed) {
         bestSpeed = speed;
         best = i;
       }
     }
     return best;
+  }
+
+  /// 给某条慢连接找另一条源的最快速度。只有一条源时返回 0：同源再开
+  /// 重复连接不吃速度差，交给旧的停滞/小尾片规则兜底即可。
+  int _fastestOtherSiteSpeed(int ownerSite) {
+    final best = _fastestSiteExcluding(ownerSite);
+    if (best < 0) return 0;
+    return math.max(0, _siteSpeedBps(best));
   }
 
   /// 用空闲槽位重复下载某一段。
@@ -1781,18 +1847,9 @@ class DownloadJob {
   /// 如果还用那个慢源去抢，等于什么也没改变。
   Future<void> _runDuplicateFromSupervisor(_DuplicateRun run) async {
     if (_sites.isEmpty) return;
-    // 选当前实测速度最高的源
-    var best = -1;
-    var bestSpeed = -1;
-    for (var i = 0; i < _sites.length; i++) {
-      if (_siteDisabled.contains(i)) continue;
-      final progress = _progressByIndex[i];
-      final speed = progress?.speedBps ?? _sites[i].speedBps;
-      if (speed > bestSpeed) {
-        bestSpeed = speed;
-        best = i;
-      }
-    }
+    // 优先选持有者以外的当前最快源；只有一条源时才退回全源最快。
+    var best = _fastestSiteExcluding(run.target.ownerSite);
+    if (best < 0) best = _fastestSiteExcluding(-1);
     if (best < 0) return;
     final worker = _WorkerState(best, _sites[best]);
     await _runDuplicate(worker, run);
@@ -1947,6 +2004,8 @@ class DownloadJob {
     _Part? donor;
     for (final part in _inFlight) {
       if (!part.canStealTail) continue;
+      // 已经有重复下载在飞的片不再拆：两套机制写同一段会重复传、重复写。
+      if (_stealCtx?.hasActiveRun(part.chunk) ?? false) continue;
       if (donor == null || part.remaining > donor.remaining) donor = part;
     }
     if (donor == null) {
@@ -2147,6 +2206,8 @@ class DownloadJob {
         received += take.length;
         part.requestReceived += take.length;
         _networkBytes += take.length;
+        _siteRecvBytes[worker.siteIndex] =
+            (_siteRecvBytes[worker.siteIndex] ?? 0) + take.length;
         final chunkAt = DateTime.now();
         final chunkInterval = chunkAt.difference(part.lastProgressAt);
         part.lastProgressAt = chunkAt;
@@ -2300,13 +2361,9 @@ class DownloadJob {
           Stream<List<int>> body = response.timeout(_stallTimeout);
           if (compressed) {
             if (encodingName == 'gzip' || encodingName == 'x-gzip') {
-              body = response
-                  .timeout(_stallTimeout)
-                  .transform(gzip.decoder);
+              body = response.timeout(_stallTimeout).transform(gzip.decoder);
             } else if (encodingName == 'deflate') {
-              body = response
-                  .timeout(_stallTimeout)
-                  .transform(zlib.decoder);
+              body = response.timeout(_stallTimeout).transform(zlib.decoder);
             } else {
               await response.drain<void>().catchError((_) {});
               continue;
@@ -2440,6 +2497,32 @@ class DownloadJob {
   ///
   /// 现在它在每个观测窗口结算之后被调用（[_settleWindow]），配额因此能
   /// 跟着实测速度随时变。
+  /// 尾段预切分：进度进入最后 10% 后，把未完成大分片切成 ≤1MiB 的小段。
+  ///
+  /// 只切队列里和在途的「剩余 >2MiB」大段，已经不足 1.25MiB 的尾部不动。
+  /// 在途段沿用 `_stealTail` 的同一套记账：压低持有者的 `end`，把后半段
+  /// 插进队列由别的空闲槽位正常领取。这样不打断当前连接，也不会产生空洞。
+  // 仅在尾段确实有在途大块、且有空闲槽位时由 _stealTail 按成本策略拆分；
+  // 不再预先批量切碎队列分片（那会在正常高速下载上把请求数放大数倍）。
+  void _presplitTail() {
+    if (_total <= 0 || report.plan.singleStream) return;
+    if (_completedBytes * 10 < _total * 9) return;
+
+    // 队列分片保持原粒度；这里只处理真正在途且剩余仍很大的分片，
+    // 且最多切出 4 个尾巴，避免把 2MiB 的普通分片也预切碎。
+    var splits = 0;
+    for (final part in List<_Part>.of(_inFlight)) {
+      if (splits >= 4) break;
+      if (part.remaining <= 2 * _tailPresplitSegment) continue;
+      final cut = part.start + part.written + _tailPresplitSegment;
+      if (cut <= part.start + part.written || cut > part.end) continue;
+      final tail = _Part(part.chunk, cut, part.end);
+      part.end = cut - 1;
+      _queue.insert(0, tail);
+      splits++;
+    }
+  }
+
   void _replan({bool allowReexplore = false}) {
     final now = DateTime.now();
     _releaseExpiredSites(now);
@@ -2460,6 +2543,8 @@ class DownloadJob {
       _rebindSlots();
       return;
     }
+
+    _presplitTail();
 
     // 尾段：剩下的活已经不够每条连接都分到一份。
     //
@@ -2827,9 +2912,7 @@ class DownloadJob {
     try {
       final batch = _poolStandby.take(_poolProbeBatch).toList();
       _poolStandby.removeRange(0, batch.length);
-      final candidatePriority = {
-        for (final c in batch) c.id: c.priority,
-      };
+      final candidatePriority = {for (final c in batch) c.id: c.priority};
       final results = await probeCandidateBatch(
         batch.map((c) => c.toCandidate()).toList(),
         parsed,
@@ -2866,6 +2949,12 @@ class DownloadJob {
       // 补测失败不影响下载：储备源本来就是增强项，不是必需项。
     } finally {
       _poolProbeRunning = false;
+    }
+    // 补测完成后立刻把 ready 候选换成连接配额，不等下一次窗口结算。
+    // 这里与 _replan 一样只在同步段内改配额与绑定，不跨 await。
+    if (_running && _passActive && !_abort && !_cancelled) {
+      _topUpFromPool();
+      _rebindSlots();
     }
   }
 
@@ -3204,6 +3293,10 @@ class DownloadJob {
     _lastSampleBytes = _completedBytes;
     _windowTicks = 0;
     _windowStartMs = DateTime.now().millisecondsSinceEpoch;
+    _siteLastSample.clear();
+    _siteLastRecvSample
+      ..clear()
+      ..addAll(Map<int, int>.of(_siteRecvBytes));
     _sampleTimer?.cancel();
     _sampleTimer = Timer.periodic(_sampleInterval, (_) {
       final downloaded = _downloadedNow();
@@ -3224,11 +3317,18 @@ class DownloadJob {
             .max(0, (delta / _sampleInterval.inMilliseconds) * 1000)
             .round();
         progress.speedBps = siteSpeed;
-        // 自适应判据要的是「一个窗口内这个源到底传了多少」，所以必须
-        // 在这里按源累加真实字节，而不是事后读 progress.speedBps：
-        // 上面那个 `disabled` 的 continue 会让被停用的源 speedBps 保持旧值
-        // 或 0，读它等于把「没测」误判成「真的零吞吐」，进而误停用。
-        _windowBytes[i] = (_windowBytes[i] ?? 0) + delta;
+        // 自适应判据要的是「一个窗口内这个源到底传了多少」。用网络接收
+        // 连续计数，而不是等分片写完才累加的 _siteBytes：1MB 的写入缓冲
+        // 会让 1.5s 窗口里的试探加连接看不到任何增量，随即被误判回退。
+        // 同时累加时也顺便把每个源的即时速度刷成真实网络吞吐。
+        final recvBytes = _siteRecvBytes[i] ?? 0;
+        final oldRecv = _siteLastRecvSample[i] ?? recvBytes;
+        _siteLastRecvSample[i] = recvBytes;
+        final recvDelta = math.max(0, recvBytes - oldRecv);
+        _windowBytes[i] = (_windowBytes[i] ?? 0) + recvDelta;
+        progress.speedBps = math
+            .max(0, (recvDelta / _sampleInterval.inMilliseconds) * 1000)
+            .round();
       }
       _windowTicks++;
       if (_windowTicks >= _adaptiveWindowTicks) {
@@ -3302,6 +3402,7 @@ class DownloadJob {
   }
 
   final Map<int, int> _siteLastSample = {};
+  final Map<int, int> _siteLastRecvSample = {};
 
   void _stopTimers() {
     _sampleTimer?.cancel();
@@ -3821,9 +3922,7 @@ void _pipelineHashIsolateEntry(_PipelineHashRequest request) {
     pumping = true;
     try {
       while (!finished) {
-        final target = finish
-            ? length - 1
-            : math.min(availableEnd, length - 1);
+        final target = finish ? length - 1 : math.min(availableEnd, length - 1);
         if (cursor <= target) {
           final want = math.min(buffer.length, target - cursor + 1);
           raf!.setPositionSync(cursor);

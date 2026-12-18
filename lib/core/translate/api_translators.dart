@@ -78,7 +78,8 @@ abstract class _HttpTranslator implements TranslationEngine {
   _HttpTranslator(this.settings, {http.Client? client, this.timeout})
     : _injectedClient = client;
 
-  http.Client get _client => _injectedClient ?? (_ownedClient ??= http.Client());
+  http.Client get _client =>
+      _injectedClient ?? (_ownedClient ??= http.Client());
 
   @override
   Future<void> dispose() async {
@@ -94,9 +95,8 @@ abstract class _HttpTranslator implements TranslationEngine {
     const maxAttempts = 3;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        final response = await call(
-          _client,
-        ).timeout(timeout ?? const Duration(seconds: 25));
+        final response = await call(_client)
+            .timeout(timeout ?? const Duration(seconds: 25));
         final status = response.statusCode;
         final retryable =
             status == 429 || status == 502 || status == 503 || status == 504;
@@ -164,9 +164,7 @@ abstract class _HttpTranslator implements TranslationEngine {
     } catch (_) {
       // 交给下面统一报错。
     }
-    throw TranslationException(
-      '翻译服务返回了无法解析的内容（HTTP ${response.statusCode}）',
-    );
+    throw TranslationException('翻译服务返回了无法解析的内容（HTTP ${response.statusCode}）');
   }
 
   Never _throwHttpError(http.Response response, {String? detail}) {
@@ -194,7 +192,6 @@ abstract class _HttpTranslator implements TranslationEngine {
       return '';
     }
   }
-
 }
 
 // ── DeepL ─────────────────────────────────────────────────────────
@@ -327,7 +324,8 @@ class AzureTranslator extends _HttpTranslator {
       'to': 'zh-Hans',
       if (sourceLang.isNotEmpty && sourceLang != 'auto') 'from': sourceLang,
     };
-    final uri = Uri.parse('$endpoint/translate').replace(queryParameters: query);
+    final uri = Uri.parse('$endpoint/translate')
+        .replace(queryParameters: query);
     final region = settings.azureRegion.trim();
     final response = await _send(
       (client) => client.post(
@@ -408,9 +406,7 @@ class BaiduTranslator extends _HttpTranslator {
     final appId = settings.baiduAppId.trim();
     final secret = settings.baiduSecret.trim();
     final salt = DateTime.now().millisecondsSinceEpoch.toString();
-    final sign = md5
-        .convert(utf8.encode('$appId$q$salt$secret'))
-        .toString();
+    final sign = md5.convert(utf8.encode('$appId$q$salt$secret')).toString();
     final response = await _send(
       (client) => client.post(
         Uri.parse('https://fanyi-api.baidu.com/api/trans/vip/translate'),
@@ -436,7 +432,9 @@ class BaiduTranslator extends _HttpTranslator {
     final json = _jsonObject(response);
     final errorCode = json['error_code']?.toString();
     if (errorCode != null && errorCode != '0' && errorCode.isNotEmpty) {
-      throw TranslationException('百度翻译错误（$errorCode）：${json['error_msg'] ?? ''}');
+      throw TranslationException(
+        '百度翻译错误（$errorCode）：${json['error_msg'] ?? ''}',
+      );
     }
     final list = json['trans_result'];
     if (list is! List) {
@@ -886,12 +884,13 @@ String _decodeHtmlEntities(String input) {
       .replaceAll('&gt;', '>')
       .replaceAll('&amp;', '&')
       .replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
-    final code = int.tryParse(m.group(1) ?? '');
-    return code == null ? m.group(0)! : String.fromCharCode(code);
-  }).replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
-    final code = int.tryParse(m.group(1) ?? '', radix: 16);
-    return code == null ? m.group(0)! : String.fromCharCode(code);
-  });
+        final code = int.tryParse(m.group(1) ?? '');
+        return code == null ? m.group(0)! : String.fromCharCode(code);
+      })
+      .replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);'), (m) {
+        final code = int.tryParse(m.group(1) ?? '', radix: 16);
+        return code == null ? m.group(0)! : String.fromCharCode(code);
+      });
 }
 
 String _percentEncode(String value) {

@@ -421,7 +421,30 @@ class _HomePageState extends State<HomePage> {
 
   List<Widget> _buildContentSlivers(double pad) {
     if (c.searching && c.discoveryResult == null) {
-      return [_padSliver(pad, const _SearchSkeleton())];
+      return [
+        _padSliver(
+          pad,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (c.searchPhaseMessage.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Center(
+                  child: Text(
+                    c.searchPhaseMessage,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppPalette.of(context).muted,
+                    ),
+                  ),
+                ),
+              ],
+              const _SearchSkeleton(),
+            ],
+          ),
+        ),
+      ];
     }
     if (c.discoveryError != null && c.discoveryResult == null) {
       return [
@@ -788,8 +811,8 @@ class _AiPlanChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final label = switch (source) {
-      'model' => 'AI 意图',
-      _ => '关键词匹配',
+      'model' => 'AI 理解',
+      _ => '关键词匹配（未启用语义理解）',
     };
     final busy = refining ? ' · 正在优化搜索词…' : '';
     return Wrap(

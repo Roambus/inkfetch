@@ -31,8 +31,7 @@ class _LanguageStats {
   int otherLetters = 0;
 
   int get letters => han + kana + hangul + otherLetters;
-  bool get hasSignificantKana =>
-      kana >= 3 && kana >= (han + kana) * 0.08;
+  bool get hasSignificantKana => kana >= 3 && kana >= (han + kana) * 0.08;
   bool get hasSignificantHangul =>
       hangul >= 3 && hangul >= (han + hangul) * 0.1;
 }
@@ -57,10 +56,7 @@ _LanguageStats _analyze(String raw) {
 String _stripNonProse(String input) {
   var text = input;
   // 围栏代码块整块忽略（包括代码块里的注释，注释不应影响说明语言判断）。
-  text = text.replaceAll(
-    RegExp(r'(```|~~~)[\s\S]*?\1', multiLine: true),
-    ' ',
-  );
+  text = text.replaceAll(RegExp(r'(```|~~~)[\s\S]*?\1', multiLine: true), ' ');
   // HTML 注释、标签。
   text = text.replaceAll(RegExp(r'<!--[\s\S]*?-->'), ' ');
   text = text.replaceAll(RegExp(r'<[^>]{1,300}>'), ' ');
@@ -80,7 +76,10 @@ String _stripNonProse(String input) {
   // 行内代码。
   text = text.replaceAll(RegExp(r'`+[^`]*`+'), ' ');
   // Markdown 标记和数字/符号本身不参与字母统计，但保留其他字母。
-  text = text.replaceAll(RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+', multiLine: true), '');
+  text = text.replaceAll(
+    RegExp(r'^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+', multiLine: true),
+    '',
+  );
   return text;
 }
 

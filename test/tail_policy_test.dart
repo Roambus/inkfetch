@@ -59,4 +59,36 @@ void main() {
       reason: '再复制 1MB 会超过 8% 的额外流量预算',
     );
   });
+
+  test('慢持有者的大尾片可突破 8% 预算，但受 8MB 上限约束', () {
+    expect(
+      policy.canSpendDuplicate(
+        remainingBytes: 4 * 1024 * 1024,
+        duplicateCount: 0,
+        outstandingDuplicateBytes: 0,
+        totalMissingBytes: 6 * 1024 * 1024,
+      ),
+      isFalse,
+    );
+    expect(
+      policy.canSpendDuplicate(
+        remainingBytes: 4 * 1024 * 1024,
+        duplicateCount: 0,
+        outstandingDuplicateBytes: 0,
+        totalMissingBytes: 6 * 1024 * 1024,
+        urgentSlowHolder: true,
+      ),
+      isTrue,
+    );
+    expect(
+      policy.canSpendDuplicate(
+        remainingBytes: 9 * 1024 * 1024,
+        duplicateCount: 0,
+        outstandingDuplicateBytes: 0,
+        totalMissingBytes: 12 * 1024 * 1024,
+        urgentSlowHolder: true,
+      ),
+      isFalse,
+    );
+  });
 }

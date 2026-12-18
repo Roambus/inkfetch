@@ -97,6 +97,7 @@ class TranslationController extends ChangeNotifier {
     required String discriminator,
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
+    void Function(TranslationProgress progress)? onStructuredProgress,
     void Function(String translated)? onPartial,
   }) async {
     await ensureLoaded();
@@ -104,6 +105,9 @@ class TranslationController extends ChangeNotifier {
         !await _modelManager.isReady()) {
       // 模型按需下载：首次点击离线翻译时自动下载，完成后立即继续翻译。
       onProgress?.call('首次使用离线翻译，正在准备模型…');
+      onStructuredProgress?.call(
+        const TranslationProgress(phase: TranslationPhase.preparing),
+      );
       await _downloadModelOnce(onProgress: onProgress);
     }
     return service.translateMarkdown(
@@ -112,6 +116,7 @@ class TranslationController extends ChangeNotifier {
       discriminator: discriminator,
       cancelToken: cancelToken,
       onProgress: onProgress,
+      onStructuredProgress: onStructuredProgress,
       onPartial: onPartial,
     );
   }

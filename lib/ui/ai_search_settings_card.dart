@@ -8,8 +8,8 @@ import 'widgets.dart';
 
 /// 设置页「AI 搜索」卡片：意图分析模型的下载、删除与说明。
 ///
-/// 未下载模型时 AI 搜索仍然可用（规则规划，零延迟），模型就绪后
-/// 自动启用更准的意图分析，因此这里不设开关，只管理模型。
+/// 未下载模型时仍可按字面关键词搜索（界面会标注未启用语义理解），模型就绪后
+/// 自动启用“先理解需求、扩写技术表达、再检索与重排”，因此这里不设开关，只管理模型。
 class AiSearchSettingsCard extends StatefulWidget {
   final AppController controller;
 
@@ -69,7 +69,7 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
       builder: (context) => AlertDialog(
         title: const Text('删除 AI 搜索模型？'),
         content: const Text(
-          '删除后中文自然语言搜索退回关键词规则匹配，仍可正常使用；'
+          '删除后中文自然语言搜索退回字面关键词匹配（未启用语义理解），仍可正常使用；'
           '需要时可重新下载。',
         ),
         actions: [
@@ -108,15 +108,13 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
     final progress = status.progress;
     final stateText = switch (status.state) {
       OfflineModelState.ready =>
-        _deviceLabel == null
-            ? '已就绪 · 正在加载推理引擎'
-            : '已就绪 · $_deviceLabel',
+        _deviceLabel == null ? '已就绪 · 正在加载推理引擎' : '已就绪 · $_deviceLabel',
       OfflineModelState.downloading => status.message ?? '正在下载模型',
       OfflineModelState.verifying => status.message ?? '正在校验模型',
       OfflineModelState.extracting => status.message ?? '正在解压模型',
       OfflineModelState.failed => status.message ?? '模型状态异常',
       OfflineModelState.paused => status.message ?? '已取消下载，进度已保存，可继续下载',
-      OfflineModelState.missing => '尚未下载，下载后 AI 搜索自动启用意图分析',
+      OfflineModelState.missing => '尚未下载，下载后启用需求理解与检索词扩写',
     };
     return AppCard(
       child: Column(
@@ -124,7 +122,7 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
         children: [
           SectionHeader(
             title: 'AI 搜索',
-            subtitle: '在搜索框用中文描述需求，自动翻译成中英关键词检索 GitHub',
+            subtitle: '用中文描述需求，先理解任务、拆解能力并扩写技术词，再检索与重排 GitHub',
           ),
           const SizedBox(height: 14),
           Container(
@@ -138,7 +136,11 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.travel_explore_rounded, size: 18, color: palette.accent),
+                    Icon(
+                      Icons.travel_explore_rounded,
+                      size: 18,
+                      color: palette.accent,
+                    ),
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
@@ -175,7 +177,10 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
                       OutlinedButton.icon(
                         key: const ValueKey('ai-search-model-delete'),
                         onPressed: _busy || downloading ? null : _delete,
-                        icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 17,
+                        ),
                         label: const Text('删除模型'),
                       ),
                     ] else ...[
@@ -186,7 +191,9 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
                             ? const SizedBox(
                                 width: 14,
                                 height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Icon(Icons.download_rounded, size: 17),
                         label: Text(

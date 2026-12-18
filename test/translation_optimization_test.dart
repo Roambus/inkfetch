@@ -198,40 +198,78 @@ void main() {
       expect(calls, greaterThan(0));
     });
 
-    test('离线模型按平台选择：Windows 用 Q4_K_M GPU 模型，移动端用 1.25-bit，并清理旧 Hy-MT1.5 目录', () async {
-      expect(hyMt3Model.id, 'hy-mt3-1.8b-1.25bit');
-      expect(hyMt3Model.fileName, 'Hy-MT3-1.8B-1.25bit.gguf');
-      expect(hyMt3Model.sha256.length, 64);
-      expect(hyMt3Model.requiredFiles, contains('Hy-MT3-1.8B-1.25bit.gguf'));
-      expect(hyMt3GpuModel.id, 'hy-mt3-1.8b-q4-km');
-      expect(hyMt3GpuModel.fileName, 'Hy-MT3-1.8B-Q4_K_M.gguf');
-      expect(hyMt3GpuModel.sha256.length, 64);
-      expect(hyMt3GpuModel.sizeBytes, greaterThan(hyMt3Model.sizeBytes));
-      expect(
-        defaultOfflineModelSpec.id,
-        Platform.isWindows ? hyMt3GpuModel.id : hyMt3Model.id,
+    test('结构化进度包含确定进度、总段数与完成态，缓存命中标记 fromCache', () async {
+      final progress = <TranslationProgress>[];
+      final markdown =
+          '# Heading\n\nFirst paragraph to translate.\n\n'
+          'Second paragraph to translate.\n\nThird paragraph to translate.';
+      final result = await service.translateMarkdown(
+        markdown: markdown,
+        settings: TranslationSettings(provider: TranslationProvider.offline),
+        onStructuredProgress: progress.add,
       );
+      expect(result, contains('First paragraph'));
+      final translating = progress
+          .where((p) => p.phase == TranslationPhase.translating)
+          .toList();
+      expect(translating, isNotEmpty);
+      expect(translating.first.totalTemplates, greaterThanOrEqualTo(3));
+      final done = progress.where((p) => p.phase == TranslationPhase.done);
+      expect(done, isNotEmpty);
+      expect(done.last.fraction, 1);
+      expect(done.last.completedTemplates, done.last.totalTemplates);
+      expect(done.last.label, contains('翻译完成'));
+      expect(done.last.fromCache, isFalse);
 
-      final legacyDir = Directory(
-        '${temp.path}${Platform.pathSeparator}models'
-        '${Platform.pathSeparator}translate'
-        '${Platform.pathSeparator}hy-mt15-1.8b-iq2-m',
+      final cached = <TranslationProgress>[];
+      await service.translateMarkdown(
+        markdown: markdown,
+        settings: TranslationSettings(provider: TranslationProvider.offline),
+        onStructuredProgress: cached.add,
       );
-      await legacyDir.create(recursive: true);
-      await File(
-        '${legacyDir.path}${Platform.pathSeparator}'
-        'HY-MT1.5-1.8B.i1-IQ2_M.gguf',
-      ).writeAsString('legacy');
-
-      final manager = OfflineModelManager(supportDirectory: () async => temp);
-      final controller = TranslationController(
-        store: _MemoryStore(),
-        modelManager: manager,
-      );
-      addTearDown(controller.dispose);
-      await controller.ensureLoaded();
-      expect(await legacyDir.exists(), isFalse);
-      expect(controller.modelStatus.state, OfflineModelState.ready);
+      expect(cached, isNotEmpty);
+      expect(cached.last.fromCache, isTrue);
+      expect(cached.last.fraction, 1);
+      expect(cached.last.label, '已使用本地缓存译文');
     });
+
+    test(
+      '离线模型按平台选择：Windows 用 Q4_K_M GPU 模型，移动端用 1.25-bit，并清理旧 Hy-MT1.5 目录',
+      () async {
+        expect(hyMt3Model.id, 'hy-mt3-1.8b-1.25bit');
+        expect(hyMt3Model.fileName, 'Hy-MT3-1.8B-1.25bit.gguf');
+        expect(hyMt3Model.sha256.length, 64);
+        expect(hyMt3Model.requiredFiles, contains('Hy-MT3-1.8B-1.25bit.gguf'));
+        expect(hyMt3GpuModel.id, 'hy-mt3-1.8b-q4-km');
+        expect(hyMt3GpuModel.fileName, 'Hy-MT3-1.8B-Q4_K_M.gguf');
+        expect(hyMt3GpuModel.sha256.length, 64);
+        expect(hyMt3GpuModel.sizeBytes, greaterThan(hyMt3Model.sizeBytes));
+        expect(
+          defaultOfflineModelSpec.id,
+          Platform.isWindows ? hyMt3GpuModel.id : hyMt3Model.id,
+        );
+
+        final legacyDir = Directory(
+          '${temp.path}${Platform.pathSeparator}models'
+          '${Platform.pathSeparator}translate'
+          '${Platform.pathSeparator}hy-mt15-1.8b-iq2-m',
+        );
+        await legacyDir.create(recursive: true);
+        await File(
+          '${legacyDir.path}${Platform.pathSeparator}'
+          'HY-MT1.5-1.8B.i1-IQ2_M.gguf',
+        ).writeAsString('legacy');
+
+        final manager = OfflineModelManager(supportDirectory: () async => temp);
+        final controller = TranslationController(
+          store: _MemoryStore(),
+          modelManager: manager,
+        );
+        addTearDown(controller.dispose);
+        await controller.ensureLoaded();
+        expect(await legacyDir.exists(), isFalse);
+        expect(controller.modelStatus.state, OfflineModelState.ready);
+      },
+    );
   });
 }

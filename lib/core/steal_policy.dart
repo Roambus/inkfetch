@@ -21,10 +21,18 @@ import 'dart:math' as math;
 class StealPolicy {
   /// 剩余量小于这个值时才允许「纯粹因为闲着」去抢。
   ///
-  /// 太小则抢不动（后段还剩几百 KB 时够不着），太大则重下浪费多。
-  /// 1MB 是折中：剩 1MB 以内重下的代价可以接受，而这正好复盖
+  /// 1MB 是折中：剩 1MB 以内重下的代价可以接受，而这正好覆盖
   /// 结尾最磨人的那一段。
   final int maxStealBytes;
+
+  /// 非停滞但持有者明显更慢时，允许抢的剩余量上限（默认 8MB）。
+  ///
+  /// 慢片走到尾段常常还剩好几 MB：只按 [maxStealBytes] 1MB 判断，要等
+  /// 它磨到 1MB 才会被帮，前面 3~7MB 的等待完全被浪费。
+  final int maxSlowStealBytes;
+
+  /// 持有者速度至少慢于辅助连接多少倍才触发 [maxSlowStealBytes] 规则。
+  final double minSlowdownRatio;
 
   /// 分片停滞超过这个时长，无论剩多少都允许被抢。
   ///
@@ -46,6 +54,8 @@ class StealPolicy {
 
   const StealPolicy({
     this.maxStealBytes = 1024 * 1024,
+    this.maxSlowStealBytes = 8 * 1024 * 1024,
+    this.minSlowdownRatio = 3.0,
     this.stalledAfter = const Duration(seconds: 8),
     this.maxConcurrentSteals = 2,
     this.maxStealsPerChunk = 2,
@@ -54,12 +64,14 @@ class StealPolicy {
   /// 保守策略：只在明显停滞时才抢，不做纯闲置抢占。
   static const conservative = StealPolicy(
     maxStealBytes: 0,
+    maxSlowStealBytes: 0,
     maxConcurrentSteals: 1,
   );
 
-  /// 激进策略：剩余 2MB 以内都抢，允许 3 份重复。
+  /// 激进策略：剩余 2MB 以内都抢，允许 3 份重复，慢持有者上限放宽到 16MB。
   static const aggressive = StealPolicy(
     maxStealBytes: 2 * 1024 * 1024,
+    maxSlowStealBytes: 16 * 1024 * 1024,
     maxConcurrentSteals: 3,
   );
 }
@@ -84,12 +96,20 @@ class StealCandidate {
   /// 是否仍在被某个连接下载（不在下载的应该走正常队列，不走抢占）。
   final bool inFlight;
 
+  /// 持有这一片的连接近期的实测速度（字节/秒）；未知为 0。
+  final int holderBps;
+
+  /// 当前可用的最快辅助连接速度（字节/秒）；未知为 0。
+  final int helperBps;
+
   const StealCandidate({
     required this.chunk,
     required this.remaining,
     required this.idleFor,
     this.steals = 0,
     this.inFlight = true,
+    this.holderBps = 0,
+    this.helperBps = 0,
   });
 }
 
@@ -112,8 +132,24 @@ enum StealReason {
   /// 持有者停滞太久。
   stalled,
 
-  /// 剩余量小，重下不亏。
+  /// 剩余量小，并且换快连接确实能省时间。
   smallRemainder,
+
+  /// 剩余量仍大，但持有者比辅助连接慢至少 [StealPolicy.minSlowdownRatio] 倍。
+  slowHolder,
+}
+
+/// 预计通过换连接节省的秒数（不做任何 I/O）。
+///
+/// `剩余量/持有者速度 - 剩余量/辅助连接速度`。任一速度未知时返回 null，
+/// 调用方退回旧的保守打分，避免把“没测到速度”当成“速度为 0”。
+double? estimatedStealSaveSeconds({
+  required int remainingBytes,
+  required int holderBps,
+  required int helperBps,
+}) {
+  if (remainingBytes <= 0 || holderBps <= 0 || helperBps <= 0) return null;
+  return remainingBytes / holderBps - remainingBytes / helperBps;
 }
 
 /// 挑选可以被抢占的分片。
@@ -125,6 +161,7 @@ StealDecision planSteals({
   required int idleWorkers,
   required int activeSteals,
   StealPolicy policy = const StealPolicy(),
+  int helperBps = 0,
 }) {
   if (idleWorkers <= 0) return StealDecision.empty;
 
@@ -141,30 +178,52 @@ StealDecision planSteals({
     if (c.remaining <= 0) continue;
     if (c.steals >= policy.maxStealsPerChunk) continue;
 
-    // 停滞的优先：它正在浪费一条连接。
+    final helper = c.helperBps > 0 ? c.helperBps : helperBps;
+    final saveSeconds = estimatedStealSaveSeconds(
+      remainingBytes: c.remaining,
+      holderBps: c.holderBps,
+      helperBps: helper,
+    );
+
+    // 停滞的优先：它正在浪费一条连接。速度未知时沿用旧打分。
     if (c.idleFor >= policy.stalledAfter) {
-      // 停得越久、剩得越多，越该抢。剩得多的抢过来收益大。
       final idleRatio =
           c.idleFor.inMilliseconds / policy.stalledAfter.inMilliseconds;
-      scored.add((
-        c: c,
-        reason: StealReason.stalled,
-        score: 2.0 * idleRatio + c.remaining / (1 << 20),
-      ));
+      final score = saveSeconds != null
+          ? 1000.0 + saveSeconds.clamp(0, 300)
+          : 1000.0 + 2.0 * idleRatio + c.remaining / (1 << 20);
+      scored.add((c: c, reason: StealReason.stalled, score: score));
       continue;
     }
 
-    // 剩余量小：重下的代价可控，收益是这一小段不必等慢源。
-    if (policy.maxStealBytes > 0 && c.remaining <= policy.maxStealBytes) {
-      // 剩得越接近上限，重下越亏，所以按「省下的时间」估分：
-      // 剩得少 = 抢过来能很快收掉，性价比高。
-      final fraction = c.remaining / policy.maxStealBytes;
-      scored.add((
-        c: c,
-        reason: StealReason.smallRemainder,
-        score: 1.0 - fraction * 0.5,
-      ));
+    final smallAllowed =
+        policy.maxStealBytes > 0 && c.remaining <= policy.maxStealBytes;
+    final slowAllowed =
+        policy.maxSlowStealBytes > 0 &&
+        c.remaining <= policy.maxSlowStealBytes &&
+        c.holderBps > 0 &&
+        helper > 0 &&
+        helper >= c.holderBps * policy.minSlowdownRatio;
+    if (!smallAllowed && !slowAllowed) continue;
+
+    double score;
+    if (saveSeconds != null) {
+      // 预计省不到 150ms 的重复请求得不偿失，还会白占一份带宽。
+      if (saveSeconds < 0.15) continue;
+      score = saveSeconds;
+    } else if (smallAllowed) {
+      // 速度未知时保留旧的保守打分，不把“没测到”当“没收益”。
+      score = 1.0 - (c.remaining / policy.maxStealBytes) * 0.5;
+    } else {
+      continue;
     }
+    scored.add((
+      c: c,
+      reason: smallAllowed
+          ? StealReason.smallRemainder
+          : StealReason.slowHolder,
+      score: score,
+    ));
   }
 
   if (scored.isEmpty) return StealDecision.empty;

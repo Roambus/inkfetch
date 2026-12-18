@@ -74,9 +74,10 @@ void main() {
         totalBudget: 16,
         now: now,
       );
-      expect(d.quotas, [4]);
+      expect(d.quotas, [3]);
       expect(d.reasons[0], TuneReason.plateaued);
       expect(d.locked, [true]);
+      expect(d.coldUntil[0], now.add(kProbeLockDuration));
     });
 
     test('没加过连接时，吞吐稳定不算停滞（不锁定）', () {
@@ -87,7 +88,7 @@ void main() {
         observations: [
           obs(0, quota: 4, prevQuota: 4, previous: 1000, observed: 1000),
         ],
-        totalBudget: 16,
+        totalBudget: 4,
         now: now,
       );
       expect(d.quotas, [4]);
@@ -100,7 +101,7 @@ void main() {
         observations: [
           obs(0, quota: 4, prevQuota: 0, previous: 1000, observed: 1000),
         ],
-        totalBudget: 16,
+        totalBudget: 4,
         now: now,
       );
       expect(d.reasons[0], TuneReason.steady);
@@ -199,7 +200,7 @@ void main() {
           obs(0, quota: 5, previous: 1000, observed: 1000),
           obs(1, quota: 5, previous: 10000, observed: 10000),
         ],
-        totalBudget: 16,
+        totalBudget: 6,
         now: now,
       );
       expect(d.quotas[0], 1);
@@ -304,7 +305,7 @@ void main() {
     test('配额没变不留冷却', () {
       final d = reallocateByMarginalGain(
         observations: [obs(0, quota: 4, previous: 0, observed: 1000)],
-        totalBudget: 16,
+        totalBudget: 4,
         now: now,
       );
       expect(d.reasons[0], TuneReason.steady);
@@ -529,7 +530,7 @@ void main() {
     test('单源没有可比的上一窗口时保持 steady', () {
       final d = reallocateByMarginalGain(
         observations: [obs(0, quota: 4, previous: 0, observed: 5000)],
-        totalBudget: 16,
+        totalBudget: 4,
         now: now,
       );
       // 没有上一窗口就没有边际收益可谈，不能据此加或锁
@@ -611,6 +612,103 @@ void main() {
       );
       expect(a.quotas, b.quotas);
       expect(a.reasons, b.reasons);
+    });
+  });
+
+  group('预算填充与试探回收', () {
+    test('有实测流量且预算有余时主动探测 +2，并进入短冷却', () {
+      final d = reallocateByMarginalGain(
+        observations: [obs(0, quota: 4, previous: 1000, observed: 1000)],
+        totalBudget: 16,
+        now: now,
+      );
+      expect(d.quotas, [6]);
+      expect(d.reasons[0], TuneReason.exploring);
+      expect(d.coldUntil[0], now.add(kProbeCooldown));
+      expect(d.totalQuota, lessThanOrEqualTo(16));
+    });
+
+    test('多个源每轮各探测一次，快速填满预算且不超各自上限', () {
+      final d = reallocateByMarginalGain(
+        observations: [
+          for (var i = 0; i < 4; i++)
+            obs(i, quota: 2, previous: 1000, observed: 1000 + i),
+        ],
+        totalBudget: 32,
+        now: now,
+      );
+      expect(d.quotas, [4, 4, 4, 4]);
+      expect(d.reasons.values.every((r) => r == TuneReason.exploring), isTrue);
+      expect(d.totalQuota, 16);
+    });
+
+    test('试探失败退回增量并把省出的预算转给其它源', () {
+      final d = reallocateByMarginalGain(
+        observations: [
+          obs(0, quota: 6, prevQuota: 4, previous: 1000, observed: 1010),
+          obs(1, quota: 2, previous: 900, observed: 900),
+        ],
+        totalBudget: 16,
+        now: now,
+      );
+      expect(d.quotas[0], 4);
+      expect(d.reasons[0], TuneReason.plateaued);
+      expect(d.locked[0], isTrue);
+      expect(d.quotas[1], 4);
+      expect(d.reasons[1], TuneReason.exploring);
+      expect(d.totalQuota, 8);
+    });
+
+    test('试探锁定到期后可再次主动探测，永久锁定仍不可加', () {
+      final expired = reallocateByMarginalGain(
+        observations: [
+          obs(
+            0,
+            quota: 4,
+            previous: 1000,
+            observed: 1000,
+            locked: true,
+            coldUntil: now.subtract(const Duration(milliseconds: 1)),
+          ),
+        ],
+        totalBudget: 16,
+        now: now,
+      );
+      expect(expired.locked[0], isFalse);
+      expect(expired.quotas[0], 6);
+      expect(expired.reasons[0], TuneReason.exploring);
+
+      final permanent = reallocateByMarginalGain(
+        observations: [
+          obs(0, quota: 4, previous: 1000, observed: 1000, locked: true),
+        ],
+        totalBudget: 16,
+        now: now,
+      );
+      expect(permanent.locked[0], isTrue);
+      expect(permanent.quotas[0], 4);
+      expect(permanent.reasons[0], TuneReason.steady);
+    });
+
+    test('全部源零流量或无余量时不发起主动探测', () {
+      final zero = reallocateByMarginalGain(
+        observations: [
+          obs(0, quota: 4, previous: 0, observed: 0),
+          obs(1, quota: 4, previous: 0, observed: 0),
+        ],
+        totalBudget: 16,
+        now: now,
+      );
+      expect(zero.quotas, [4, 4]);
+      expect(zero.coldUntil, isEmpty);
+
+      final full = reallocateByMarginalGain(
+        observations: [obs(0, quota: 8, previous: 1000, observed: 1000)],
+        totalBudget: 8,
+        now: now,
+      );
+      expect(full.quotas, [8]);
+      expect(full.reasons[0], TuneReason.steady);
     });
   });
 }

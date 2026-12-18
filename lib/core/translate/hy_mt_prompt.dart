@@ -11,26 +11,80 @@ String buildHyMtPromptText(String text, {String targetLang = 'zh'}) {
   return '将以下文本翻译为$target，注意只需要输出翻译后的结果，不要额外解释：\n\n$text';
 }
 
-/// 批量翻译提示词：多段文本之间用空行分隔，要求模型逐段对应输出。
+/// 批量翻译提示词：用显式编号对齐每个段落。
 ///
-/// 单段分别调用模型时每条都要重复一遍提示词与模板解析，长文档会被拆成上百次
-/// 生成；把多段合并成一次生成能显著减少提示词开销与调用固定耗时。
-String buildHyMtBatchPromptText(List<String> texts, {String targetLang = 'zh'}) {
+/// 空行是正文里本来就可能出现的内容，模型合并/新增空行时旧解析器只能整批
+/// 作废重来。显式编号让解析可以按编号回填，偶发漏段也只补缺失项。
+String buildHyMtBatchPromptText(
+  List<String> texts, {
+  String targetLang = 'zh',
+}) {
   final target = _targetLanguageNames[targetLang.toLowerCase()] ?? targetLang;
-  return '将以下文本逐段翻译为$target，保留段落之间的空行，'
-      '只输出对应的译文，不要额外解释：\n\n${texts.join('\n\n')}';
+  final buffer = StringBuffer(
+    '将以下编号文本逐段翻译为$target，不要额外解释。'
+    '输出必须原样保留每个编号标记（例如 <<<1>>>），'
+    '每个编号的译文紧跟在该标记之后，编号之间换行分隔：\n',
+  );
+  for (var i = 0; i < texts.length; i++) {
+    buffer.write('\n<<<${i + 1}>>>\n${texts[i]}\n');
+  }
+  return buffer.toString();
 }
 
-/// 解析批量翻译结果。只有段数与输入一致且每段非空时才返回，否则返回 null，
-/// 由调用方回退到逐段翻译，避免段落错位或丢内容。
+final RegExp _batchMarkerPattern = RegExp(
+  r'(?:<<<\s*(\d+)\s*>>>|\[\[\s*(\d+)\s*\]\]|【\s*(\d+)\s*】)',
+);
+
+/// 解析结构化批量输出，返回 `编号(0-based) -> 译文`。
+///
+/// 容错 `[[1]]`、`【1】` 等轻度变体与多余空行；重复编号保留后一个非空译文。
+/// [completeLast] 为 false 时（流式推理中），最后一个编号后的内容可能还没
+/// 生成完，不纳入结果，避免把半句话当成完整译文回调给界面。
+Map<int, String> parseHyMtBatchOutputMap(
+  String raw, {
+  bool completeLast = true,
+}) {
+  final text = cleanHyMtOutput(raw)
+      .replaceFirst(RegExp(r'^```[A-Za-z0-9_-]*\s*\n'), '')
+      .replaceFirst(RegExp(r'\n```\s*$'), '');
+  final matches = _batchMarkerPattern.allMatches(text).toList();
+  if (matches.isEmpty) return const {};
+  final result = <int, String>{};
+  for (var i = 0; i < matches.length; i++) {
+    final match = matches[i];
+    if (!completeLast && i == matches.length - 1) break;
+    final rawIndex = match.group(1) ?? match.group(2) ?? match.group(3);
+    final oneBased = int.tryParse(rawIndex ?? '');
+    if (oneBased == null || oneBased < 1) continue;
+    final start = match.end;
+    final end = i + 1 < matches.length ? matches[i + 1].start : text.length;
+    final value = text.substring(start, end).trim();
+    if (value.isEmpty) continue;
+    result[oneBased - 1] = value;
+  }
+  return result;
+}
+
+/// 解析批量翻译结果。优先按显式编号提取；只有完全没有编号标记时才兼容旧版
+/// 空行分隔输出。缺段或空段返回 null，由上层只重试缺失项。
 List<String>? parseHyMtBatchOutput(String raw, int expected) {
   if (expected <= 0) return const [];
-  var text = cleanHyMtOutput(raw);
+  final text = cleanHyMtOutput(raw);
   if (text.isEmpty) return null;
-  // 去掉模型偶尔包裹的 Markdown 代码围栏。
-  text = text.replaceFirst(RegExp(r'^```[A-Za-z0-9_-]*\s*\n'), '');
-  text = text.replaceFirst(RegExp(r'\n```\s*$'), '');
-  final parts = text
+  final marked = parseHyMtBatchOutputMap(text);
+  if (marked.isNotEmpty) {
+    final values = <String>[];
+    for (var i = 0; i < expected; i++) {
+      final value = marked[i];
+      if (value == null || value.isEmpty) return null;
+      values.add(value);
+    }
+    return values;
+  }
+  var legacy = text
+      .replaceFirst(RegExp(r'^```[A-Za-z0-9_-]*\s*\n'), '')
+      .replaceFirst(RegExp(r'\n```\s*$'), '');
+  final parts = legacy
       .split(RegExp(r'\r?\n[ \t]*\r?\n+'))
       .map((part) => part.trim())
       .where((part) => part.isNotEmpty)

@@ -35,11 +35,8 @@ class _TaskChip extends StatelessWidget {
       progress = 1;
     } else if (phase == DownloadPhase.verifying &&
         (snapshot?.verifyTotalBytes ?? 0) > 0) {
-      progress =
-          ((snapshot!.verifiedBytes ?? 0) / snapshot.verifyTotalBytes!).clamp(
-            0.0,
-            1.0,
-          );
+      progress = ((snapshot!.verifiedBytes ?? 0) / snapshot.verifyTotalBytes!)
+          .clamp(0.0, 1.0);
     } else {
       progress = (snapshot?.progress ?? 0).clamp(0.0, 1.0);
     }
@@ -229,6 +226,14 @@ class _TransfersPageState extends State<TransfersPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 进度 heartbeat 走独立 notifier；控制器只在低频结构变化时通知外壳。
+    return ValueListenableBuilder<DownloadSnapshot?>(
+      valueListenable: c.downloadProgress,
+      builder: (context, _, __) => _buildTransfersPage(context),
+    );
+  }
+
+  Widget _buildTransfersPage(BuildContext context) {
     _scheduleSelectedChipScroll();
     final snapshot = c.snapshot;
     return LayoutBuilder(
@@ -498,9 +503,7 @@ class _TransfersPageState extends State<TransfersPage> {
                             letterSpacing: -1.8,
                             height: 0.95,
                             color: failed ? palette.danger : palette.ink,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                         Padding(
@@ -579,17 +582,19 @@ class _TransfersPageState extends State<TransfersPage> {
             const SizedBox(height: 12),
             Row(
               children: [
-                _PrepareStep(label: '解析链接', active: !c.probing, done: c.probing),
+                _PrepareStep(
+                  label: '解析链接',
+                  active: !c.probing,
+                  done: c.probing,
+                ),
                 _PrepareStep(
                   label: '探测可用源',
                   active: c.probing,
-                  done: !c.probing && c.snapshot?.phase != DownloadPhase.preparing,
+                  done:
+                      !c.probing &&
+                      c.snapshot?.phase != DownloadPhase.preparing,
                 ),
-                _PrepareStep(
-                  label: '开始写入',
-                  active: !c.probing,
-                  done: false,
-                ),
+                _PrepareStep(label: '开始写入', active: !c.probing, done: false),
               ],
             ),
             const SizedBox(height: 10),
@@ -955,9 +960,7 @@ class _TransfersPageState extends State<TransfersPage> {
             label: const Text('取消下载'),
             style: OutlinedButton.styleFrom(
               foregroundColor: palette.danger,
-              side: BorderSide(
-                color: palette.danger.withValues(alpha: 0.45),
-              ),
+              side: BorderSide(color: palette.danger.withValues(alpha: 0.45)),
             ),
           ),
         if (!running && done) ...[
@@ -1008,7 +1011,8 @@ class _TransfersPageState extends State<TransfersPage> {
       c.cancelDownload();
       return;
     }
-    final percent = '${(snapshot.progress * 100).clamp(0, 100).toStringAsFixed(0)}%';
+    final percent =
+        '${(snapshot.progress * 100).clamp(0, 100).toStringAsFixed(0)}%';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

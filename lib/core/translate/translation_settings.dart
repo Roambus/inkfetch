@@ -142,8 +142,7 @@ class TranslationSettings {
         }
         return null;
       case TranslationProvider.tencent:
-        if (tencentSecretId.trim().isEmpty ||
-            tencentSecretKey.trim().isEmpty) {
+        if (tencentSecretId.trim().isEmpty || tencentSecretKey.trim().isEmpty) {
           return '请填写腾讯云 SecretId 和 SecretKey';
         }
         return null;

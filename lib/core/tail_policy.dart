@@ -98,10 +98,19 @@ class TailCostPolicy {
     required int duplicateCount,
     required int outstandingDuplicateBytes,
     required int totalMissingBytes,
+    bool urgentSlowHolder = false,
+    int maxUrgentBytes = 8 * 1024 * 1024,
   }) {
     if (duplicateCount >= 2 ||
         remainingBytes < math.max(minHedgeBytes, 4 * 1024)) {
       return false;
+    }
+    // 持有者比辅助连接慢数倍时，等它自己磨完的耗时远大于重传代价。
+    // 这类慢尾片可以突破总量 8% 的对冲预算，但仍受 8MB 单片与并发上限约束。
+    if (urgentSlowHolder &&
+        remainingBytes <= maxUrgentBytes &&
+        duplicateCount == 0) {
+      return true;
     }
     if (outstandingDuplicateBytes + remainingBytes >
         _duplicateBudget(totalMissingBytes)) {

@@ -13,23 +13,34 @@ import 'language_detect.dart';
 import 'translation_engine.dart';
 
 typedef TranslateBatch = Future<List<String>> Function(List<String> texts);
+typedef TranslateBatchPartial = Future<List<String>> Function(
+  List<String> texts,
+  void Function(int index, String translated) onOne,
+);
 
 Future<String> translateMarkdownDocument(
   String markdown,
   TranslateBatch translateBatch, {
+  TranslateBatchPartial? translateBatchPartial,
   void Function(String markdown)? onPartial,
   void Function(String message)? onProgress,
+  void Function(TranslationProgress progress)? onStructuredProgress,
   TranslationCancelToken? cancelToken,
   int firstBatchItems = 1,
   int batchItems = 12,
-}) => _MarkdownTranslator(translateBatch).run(
-  markdown,
-  onPartial: onPartial,
-  onProgress: onProgress,
-  cancelToken: cancelToken,
-  firstBatchItems: firstBatchItems,
-  batchItems: batchItems,
-);
+}) =>
+    _MarkdownTranslator(
+      translateBatch,
+      translateBatchPartial: translateBatchPartial,
+    ).run(
+      markdown,
+      onPartial: onPartial,
+      onProgress: onProgress,
+      onStructuredProgress: onStructuredProgress,
+      cancelToken: cancelToken,
+      firstBatchItems: firstBatchItems,
+      batchItems: batchItems,
+    );
 
 class _Part {
   final String text;
@@ -169,10 +180,14 @@ int? _indexFromAlpha(String value) {
 
 class _MarkdownTranslator {
   final TranslateBatch _translate;
+  final TranslateBatchPartial? _translatePartial;
   final List<String> _lines = [];
   final Set<int> _droppedLines = {};
 
-  _MarkdownTranslator(this._translate);
+  _MarkdownTranslator(
+    this._translate, {
+    TranslateBatchPartial? translateBatchPartial,
+  }) : _translatePartial = translateBatchPartial;
 
   String _compose() {
     final out = <String>[];
@@ -187,6 +202,7 @@ class _MarkdownTranslator {
     String markdown, {
     void Function(String markdown)? onPartial,
     void Function(String message)? onProgress,
+    void Function(TranslationProgress progress)? onStructuredProgress,
     TranslationCancelToken? cancelToken,
     int firstBatchItems = 1,
     int batchItems = 12,
@@ -282,6 +298,44 @@ class _MarkdownTranslator {
 
     // 分批翻译模板：首批尽量小，让页面顶部内容最快出现在译文里；
     // 后续按较大批次处理，减少引擎调用次数。
+    final totalTemplates = templates.length;
+    final cumulativeChars = <int>[0];
+    for (final template in templates) {
+      cumulativeChars.add(cumulativeChars.last + template.length);
+    }
+    final totalChars = cumulativeChars.last;
+    final totalStopwatch = Stopwatch()..start();
+    var completedTemplates = 0;
+    var retryCount = 0;
+    void emitStructured(TranslationPhase phase) {
+      final completedChars =
+          cumulativeChars[completedTemplates.clamp(0, totalTemplates)];
+      int? etaSeconds;
+      if (phase == TranslationPhase.translating &&
+          completedChars > 0 &&
+          completedChars < totalChars) {
+        final elapsedMs = totalStopwatch.elapsedMilliseconds;
+        if (elapsedMs > 200) {
+          final remainingChars = totalChars - completedChars;
+          etaSeconds = (elapsedMs * remainingChars / completedChars / 1000)
+              .ceil();
+        }
+      }
+      onStructuredProgress?.call(
+        TranslationProgress(
+          phase: phase,
+          completedTemplates: completedTemplates,
+          totalTemplates: totalTemplates,
+          completedChars: completedChars,
+          totalChars: totalChars,
+          elapsed: totalStopwatch.elapsed,
+          etaSeconds: etaSeconds,
+          retryCount: retryCount,
+        ),
+      );
+    }
+
+    emitStructured(TranslationPhase.translating);
     var cursor = 0;
     var batchIndex = 0;
     while (cursor < templates.length) {
@@ -291,10 +345,33 @@ class _MarkdownTranslator {
           : (batchItems < 1 ? 1 : batchItems);
       final end = (cursor + batchSize).clamp(0, templates.length).toInt();
       final batch = templates.sublist(cursor, end);
+      final batchStart = cursor;
       cursor = end;
       batchIndex++;
 
-      final translated = await _translate(batch);
+      final translated = _translatePartial != null
+          ? await _translatePartial(batch, (index, value) {
+              if (index < 0 || index >= batch.length) return;
+              cancelToken?.throwIfCancelled();
+              final affected = unitsByTemplate[batch[index]]!;
+              var applied = false;
+              for (final unit in affected) {
+                final restored = unit.restore(value);
+                if (restored != null) {
+                  _lines[unit.lineIndex] = restored;
+                  applied = true;
+                }
+              }
+              if (applied) {
+                completedTemplates = (batchStart + index + 1).clamp(
+                  0,
+                  totalTemplates,
+                );
+                emitStructured(TranslationPhase.translating);
+                onPartial?.call(_compose());
+              }
+            })
+          : await _translate(batch);
       if (translated.length != batch.length) {
         throw StateError('翻译结果数量与请求不一致');
       }
@@ -314,6 +391,8 @@ class _MarkdownTranslator {
 
       if (failed.isNotEmpty) {
         cancelToken?.throwIfCancelled();
+        retryCount++;
+        emitStructured(TranslationPhase.retrying);
         final texts = <String>[];
         for (final unit in failed) {
           texts.addAll(unit.textParts);
@@ -336,12 +415,21 @@ class _MarkdownTranslator {
         }
       }
 
+      completedTemplates = cursor;
       onProgress?.call('正在翻译 $cursor/${templates.length} 段');
+      emitStructured(
+        cursor >= templates.length
+            ? TranslationPhase.done
+            : TranslationPhase.translating,
+      );
       if (onPartial != null && cursor < templates.length) {
         onPartial(_compose());
       }
     }
 
+    if (completedTemplates >= totalTemplates) {
+      emitStructured(TranslationPhase.done);
+    }
     return _compose();
   }
 

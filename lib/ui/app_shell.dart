@@ -228,16 +228,15 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                                         _pages(nav),
                                                   ),
                                                 ),
-                                                // 传输坞：只要有任务在跑，
-                                                // 别的页面也得看得见。
+                                                // 传输坞：只要有任务在跑，别的页面也得看得见。
+                                                // 进度走独立的 downloadProgress 通知，
+                                                // 不把外壳和当前页面一起拖着重绘。
                                                 if (nav != 1)
-                                                  ListenableBuilder(
-                                                    listenable: c,
-                                                    builder: (context, _) =>
-                                                        TransferDock(
-                                                          controller: c,
-                                                          onOpen: () => _go(1),
-                                                        ),
+                                                  RepaintBoundary(
+                                                    child: TransferDock(
+                                                      controller: c,
+                                                      onOpen: () => _go(1),
+                                                    ),
                                                   ),
                                               ],
                                             ),

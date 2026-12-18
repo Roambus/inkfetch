@@ -144,6 +144,7 @@ class TranslationService {
     String discriminator = '',
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
+    void Function(TranslationProgress progress)? onStructuredProgress,
     void Function(String translated)? onPartial,
   }) async {
     cancelToken?.throwIfCancelled();
@@ -166,6 +167,14 @@ class TranslationService {
     final cached = await cache.get(key);
     if (cached != null) {
       onProgress?.call('已使用本地缓存的译文');
+      onStructuredProgress?.call(
+        TranslationProgress(
+          phase: TranslationPhase.done,
+          fromCache: true,
+          totalChars: markdown.length,
+          completedChars: markdown.length,
+        ),
+      );
       return cached;
     }
 
@@ -194,14 +203,21 @@ class TranslationService {
       settings: settings,
       cancelToken: cancelToken,
       onProgress: onProgress,
+      onStructuredProgress: onStructuredProgress,
       onPartial: (translated) => task.emitPartial(translated),
     );
     task = _RunningTranslation(future);
     if (onPartial != null) task.listeners.add(onPartial);
     _inFlight[key] = task;
+    void onCancel() {
+      if (identical(_inFlight[key], task)) _inFlight.remove(key);
+    }
+
+    cancelToken?.addListener(onCancel);
     try {
       return await future;
     } finally {
+      cancelToken?.removeListener(onCancel);
       if (onPartial != null) task.listeners.remove(onPartial);
       if (identical(_inFlight[key], task)) {
         _inFlight.remove(key);
@@ -216,6 +232,7 @@ class TranslationService {
     required TranslationSettings settings,
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
+    void Function(TranslationProgress progress)? onStructuredProgress,
     required void Function(String translated) onPartial,
   }) async {
     final provider = settings.provider;
@@ -241,33 +258,45 @@ class TranslationService {
         engine = onlineEngine;
       } else {
         onProgress?.call('正在加载离线翻译模型');
+        onStructuredProgress?.call(
+          const TranslationProgress(phase: TranslationPhase.loadingModel),
+        );
         engine = await _ensureOfflineEngine();
       }
       final sourceLang = isLikelyEnglish(markdown) ? 'en' : 'auto';
       onProgress?.call('正在翻译（${provider.shortLabel}）');
+      Future<List<String>> batch(
+        List<String> texts, {
+        void Function(int index, String translated)? onTemplate,
+      }) => _translateChunks(
+        engine,
+        texts,
+        sourceLang: sourceLang,
+        signature: signature,
+        parallelism: provider.isOnline ? 3 : 1,
+        // 离线引擎一次最多合并 12 段/1800 字；外层与内层使用同一上限，
+        // 避免外层只给 3 段把引擎能力锁死。ComfyUI README 的调用次数从
+        // 30 次降到 8 次左右。
+        maxChunkItems: provider.isOnline ? 40 : 12,
+        maxChunkChars: provider.isOnline ? 3200 : 1800,
+        cancelToken: cancelToken,
+        onProgress: onProgress,
+        onTemplate: onTemplate,
+      );
       final translated = await translateMarkdownDocument(
         markdown,
-        (texts) => _translateChunks(
-          engine,
-          texts,
-          sourceLang: sourceLang,
-          signature: signature,
-          parallelism: provider.isOnline ? 3 : 1,
-          // 离线引擎会把多段合并成一次生成；保留整批交给引擎按行分组，
-          // 避免每个模板单独调用一次模型导致长文档耗时数分钟。
-          maxChunkItems: provider.isOnline ? 40 : 4,
-          // 与离线引擎单次生成上限对齐，每生成完一批就立刻回传部分译文。
-          maxChunkChars: provider.isOnline ? 3200 : 600,
-          cancelToken: cancelToken,
-          onProgress: onProgress,
-        ),
+        (texts) => batch(texts),
+        translateBatchPartial: provider.isOnline
+            ? null
+            : (texts, onOne) => batch(texts, onTemplate: onOne),
         onPartial: onPartial,
         onProgress: onProgress,
+        onStructuredProgress: onStructuredProgress,
         cancelToken: cancelToken,
-        // 在线 API 可一次多发；离线推理按小分片返回，首批 1 段、后续 3 段，
-        // 长文档每完成一小批就刷新界面，避免等 12 段大块生成完才显示。
+        // 首批 1 段让页面顶部内容最快出现，后续直接按引擎能力 12 段一批；
+        // 流式段落回传由引擎在生成过程中逐段触发，不必靠缩小批次换首屏。
         firstBatchItems: 1,
-        batchItems: provider.isOnline ? 12 : 3,
+        batchItems: 12,
       );
       final finalText = _applyGlossary(translated, settings.glossary);
       await cache.put(key, finalText);
@@ -314,6 +343,7 @@ class TranslationService {
     int maxChunkChars = 3200,
     TranslationCancelToken? cancelToken,
     void Function(String message)? onProgress,
+    void Function(int index, String translated)? onTemplate,
   }) async {
     if (texts.isEmpty) return const [];
     final result = List<String>.filled(texts.length, '');
@@ -360,12 +390,36 @@ class TranslationService {
         final indices = chunks[index];
         final input = [for (final i in indices) texts[i]];
         List<String> output;
+        Future<void> remember(int localIndex, String value) async {
+          final globalIndex = indices[localIndex];
+          if (result[globalIndex].isNotEmpty) return;
+          result[globalIndex] = value;
+          if (signature != null && value.trim().isNotEmpty) {
+            unawaited(cache.putParagraph(signature, input[localIndex], value));
+          }
+          onTemplate?.call(globalIndex, value);
+        }
+
         try {
-          output = await engine.translate(
-            input,
-            sourceLang: sourceLang,
-            targetLang: 'zh',
-          );
+          if (engine is HyMtEngine) {
+            output = await engine.translateWithProgress(
+              input,
+              sourceLang: sourceLang,
+              targetLang: 'zh',
+              cancelToken: cancelToken,
+              onSegment: (localIndex, value) {
+                if (localIndex >= 0 && localIndex < indices.length) {
+                  unawaited(remember(localIndex, value));
+                }
+              },
+            );
+          } else {
+            output = await engine.translate(
+              input,
+              sourceLang: sourceLang,
+              targetLang: 'zh',
+            );
+          }
         } on TranslationException {
           firstError = true;
           rethrow;
@@ -379,6 +433,9 @@ class TranslationService {
         }
         for (var j = 0; j < indices.length; j++) {
           result[indices[j]] = output[j];
+          if (signature != null && output[j].trim().isNotEmpty) {
+            unawaited(cache.putParagraph(signature, input[j], output[j]));
+          }
         }
         if (signature != null) {
           // 段落记忆异步落盘，不阻塞下一批推理与界面更新。

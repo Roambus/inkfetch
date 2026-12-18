@@ -25,6 +25,13 @@ class TransferDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, controller.downloadProgress]),
+      builder: (context, _) => _buildDock(context),
+    );
+  }
+
+  Widget _buildDock(BuildContext context) {
     final snapshot = controller.snapshot;
     if (snapshot == null) return const SizedBox.shrink();
     final active =

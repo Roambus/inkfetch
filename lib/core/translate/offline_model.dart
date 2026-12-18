@@ -127,6 +127,37 @@ class _SourceProbe {
   });
 }
 
+class _ModelSourceStat {
+  final String url;
+  int bps;
+  int samples = 0;
+  int failures = 0;
+
+  _ModelSourceStat(this.url, this.bps);
+
+  void recordSuccess(int bytes, int elapsedMs) {
+    if (bytes <= 0) return;
+    final sample = (bytes * 1000 / math.max(1, elapsedMs)).round();
+    bps = samples == 0 ? sample : ((bps * 3 + sample) / 4).round();
+    samples++;
+    failures = 0;
+  }
+
+  void recordFailure() {
+    failures++;
+    bps = math.max(16 * 1024, bps ~/ 2);
+  }
+}
+
+class _ModelChunkObsolete implements Exception {
+  const _ModelChunkObsolete();
+}
+
+/// 离线模型下载的分片与连接策略。模型包（440MB~1.3GB）与主下载一样需要
+/// 多条连接分摊单连接限速，同时用小分片压低尾段和断流损失。
+const int _kModelMaxWorkers = 32;
+const int _kModelInitialWorkers = 6;
+
 class OfflineModelManager {
   final OfflineModelSpec spec;
 
@@ -145,7 +176,8 @@ class OfflineModelManager {
        _injectedClient = client,
        _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
-  http.Client get _client => _injectedClient ?? (_ownedClient ??= http.Client());
+  http.Client get _client =>
+      _injectedClient ?? (_ownedClient ??= http.Client());
 
   Future<Directory> _baseDir() async {
     final root = await _supportDirectory();
@@ -189,7 +221,9 @@ class OfflineModelManager {
   }) async {
     final dir = await _baseDir();
     await dir.create(recursive: true);
-    final zipFile = File('${dir.path}${Platform.pathSeparator}${spec.fileName}');
+    final zipFile = File(
+      '${dir.path}${Platform.pathSeparator}${spec.fileName}',
+    );
     final partFile = File('${zipFile.path}.part');
     final sidecarFile = File('${partFile.path}.json');
 
@@ -219,7 +253,9 @@ class OfflineModelManager {
       final urls = _candidateUrls();
       final probes = await _probeSources(urls);
       final rangeProbes = probes.where((probe) => probe.supportsRange).toList()
-        ..sort((a, b) => b.speedBytesPerSecond.compareTo(a.speedBytesPerSecond));
+        ..sort(
+          (a, b) => b.speedBytesPerSecond.compareTo(a.speedBytesPerSecond),
+        );
       final totalBytes = spec.sizeBytes > 0
           ? spec.sizeBytes
           : (rangeProbes.isNotEmpty ? rangeProbes.first.totalSize ?? 0 : 0);
@@ -231,13 +267,16 @@ class OfflineModelManager {
         final fastest = rangeProbes.first.speedBytesPerSecond;
         final activeUrls = <String>[];
         for (final probe in rangeProbes) {
-          if (activeUrls.length >= 3) break;
-          if (probe.speedBytesPerSecond >= fastest * 0.45) {
+          if (activeUrls.length >= 4) break;
+          if (probe.speedBytesPerSecond >= fastest * 0.25) {
             activeUrls.add(probe.url);
           }
         }
         if (activeUrls.isEmpty) activeUrls.add(rangeProbes.first.url);
         final retryUrls = rangeProbes.map((probe) => probe.url).toList();
+        final probeSpeeds = <String, int>{
+          for (final probe in rangeProbes) probe.url: probe.speedBytesPerSecond,
+        };
         try {
           cancelToken?.throwIfCancelled();
           report(
@@ -250,6 +289,7 @@ class OfflineModelManager {
           await _downloadSegmented(
             activeUrls: activeUrls,
             retryUrls: retryUrls,
+            probeSpeeds: probeSpeeds,
             partFile: partFile,
             sidecarFile: sidecarFile,
             total: totalBytes,
@@ -318,11 +358,7 @@ class OfflineModelManager {
       }
 
       cancelToken?.throwIfCancelled();
-      report(
-        OfflineModelState.verifying,
-        progress: 1,
-        message: '正在校验模型完整性',
-      );
+      report(OfflineModelState.verifying, progress: 1, message: '正在校验模型完整性');
       final digest = await _sha256OfFile(partFile);
       if (spec.sha256.isNotEmpty && digest != spec.sha256.toLowerCase()) {
         await _deleteIfExists(partFile);
@@ -333,10 +369,7 @@ class OfflineModelManager {
       await partFile.rename(zipFile.path);
       final isArchive = spec.fileName.toLowerCase().endsWith('.zip');
       if (isArchive) {
-        report(
-          OfflineModelState.extracting,
-          message: '正在解压离线模型',
-        );
+        report(OfflineModelState.extracting, message: '正在解压离线模型');
         await _extract(zipFile, dir);
         await _deleteIfExists(zipFile);
       }
@@ -370,10 +403,7 @@ class OfflineModelManager {
       await _removeOtherModelDirectories(dir);
       report(OfflineModelState.ready, progress: 1, message: '离线模型已就绪');
     } on OfflineModelCancelledException {
-      report(
-        OfflineModelState.paused,
-        message: '已取消下载离线模型，进度已保存，可继续下载',
-      );
+      report(OfflineModelState.paused, message: '已取消下载离线模型，进度已保存，可继续下载');
       throw const TranslationException('已取消下载离线模型');
     } on TranslationException catch (error) {
       if (error.message.contains('SHA-256')) {
@@ -502,6 +532,7 @@ class OfflineModelManager {
   Future<void> _downloadSegmented({
     required List<String> activeUrls,
     required List<String> retryUrls,
+    required Map<String, int> probeSpeeds,
     required File partFile,
     required File sidecarFile,
     required int total,
@@ -512,20 +543,27 @@ class OfflineModelManager {
       ...activeUrls,
       ...retryUrls.where((url) => !activeUrls.contains(url)),
     ];
+    // 512KiB 以内的分片：单次流中断最多重传 256–512KiB，而不是 2MiB；
+    // 尾段每条连接分到的最后一块也更小，不再由一条慢流决定整场收尾。
     final chunkSize = math
-        .min(2 * 1024 * 1024, math.max(512 * 1024, (total / 12).ceil()))
+        .min(
+          512 * 1024,
+          math.max(256 * 1024, (total / (_kModelMaxWorkers * 16)).ceil()),
+        )
         .toInt();
     final chunkCount = (total / chunkSize).ceil();
-    final workerCount = math.min(6, chunkCount);
+    final maxWorkers = math.min(_kModelMaxWorkers, chunkCount);
+    var targetWorkers = math.min(_kModelInitialWorkers, maxWorkers);
 
     int chunkLength(int index) {
       final start = index * chunkSize;
       return math.min(total, start + chunkSize) - start;
     }
 
-    // 读取上次未完成的分片记录；只有 total/chunkSize 完全一致才复用，
-    // 避免模型包版本变化后把旧分片拼进新文件。
+    // 读取上次记录：除完成分片外，还记录未完成分片已经写到的字节数，
+    // 重试时从该偏移继续发 Range，不再把整片从头传一遍。
     final completed = <int>{};
+    final chunkWritten = <int, int>{};
     var resume = false;
     if (await partFile.exists() && await sidecarFile.exists()) {
       try {
@@ -540,6 +578,25 @@ class OfflineModelManager {
               if (index >= 0 && index < chunkCount) completed.add(index);
             }
           }
+          final progress = raw['progress'] ?? raw['written'];
+          if (progress is Map) {
+            for (final entry in progress.entries) {
+              final index = int.tryParse(entry.key.toString());
+              final value = entry.value;
+              if (index == null ||
+                  index < 0 ||
+                  index >= chunkCount ||
+                  value is! num) {
+                continue;
+              }
+              final written = value.toInt().clamp(0, chunkLength(index));
+              if (written >= chunkLength(index)) {
+                completed.add(index);
+              } else if (written > 0) {
+                chunkWritten[index] = written;
+              }
+            }
+          }
           resume = true;
         }
       } catch (_) {
@@ -548,12 +605,16 @@ class OfflineModelManager {
     }
     if (!resume) {
       completed.clear();
+      chunkWritten.clear();
       await _deleteIfExists(partFile);
       await _deleteIfExists(sidecarFile);
     } else if (completed.length == chunkCount) {
       cancelToken?.throwIfCancelled();
       onProgress(total);
       return;
+    }
+    for (final index in completed) {
+      chunkWritten[index] = chunkLength(index);
     }
     final raf = await partFile.open(
       mode: resume ? FileMode.append : FileMode.write,
@@ -577,11 +638,6 @@ class OfflineModelManager {
       return next;
     }
 
-    // 记录每个分片「写到过的最远偏移」。重试同一条分片时从 0 重新接收，
-    // 已写过的字节不会重复累计，保证 received 单调、不超过 total。
-    final chunkWritten = <int, int>{
-      for (final index in completed) index: chunkLength(index),
-    };
     int receivedNow() {
       var totalWritten = 0;
       for (final value in chunkWritten.values) {
@@ -592,13 +648,20 @@ class OfflineModelManager {
 
     void persistSidecar() {
       final snapshot = completed.toList()..sort();
+      final progress = <String, int>{
+        for (final entry in chunkWritten.entries)
+          if (entry.value > 0 && !completed.contains(entry.key))
+            '${entry.key}': entry.value,
+      };
       sidecarQueue = sidecarQueue
           .then((_) async {
             await sidecarFile.writeAsString(
               jsonEncode({
+                'version': 2,
                 'total': total,
                 'chunkSize': chunkSize,
                 'completed': snapshot,
+                'progress': progress,
               }),
               flush: true,
             );
@@ -608,27 +671,77 @@ class OfflineModelManager {
 
     final progressWatch = Stopwatch()..start();
     var lastReportMs = 0;
-    void reportReceived() {
+    var lastPersistMs = 0;
+    void reportReceived({bool forcePersist = false}) {
       final received = receivedNow();
       final now = progressWatch.elapsedMilliseconds;
+      if (now - lastPersistMs >= 800 || forcePersist) {
+        lastPersistMs = now;
+        persistSidecar();
+      }
       if (received >= total || now - lastReportMs >= 150) {
         lastReportMs = now;
         onProgress(received);
       }
     }
 
+    final stats = <String, _ModelSourceStat>{
+      for (final url in sources)
+        url: _ModelSourceStat(url, math.max(1, probeSpeeds[url] ?? 512 * 1024)),
+    };
+    final smoothWeights = <String, double>{
+      for (final url in activeUrls) url: 0,
+    };
+    String pickPrimary() {
+      if (activeUrls.length <= 1) {
+        return activeUrls.isEmpty ? sources.first : activeUrls.first;
+      }
+      var totalWeight = 0.0;
+      String? best;
+      var bestWeight = double.negativeInfinity;
+      for (final url in activeUrls) {
+        final weight = math.max(1, stats[url]!.bps).toDouble();
+        totalWeight += weight;
+        final value = (smoothWeights[url] ?? 0) + weight;
+        smoothWeights[url] = value;
+        if (value > bestWeight) {
+          bestWeight = value;
+          best = url;
+        }
+      }
+      smoothWeights[best!] = bestWeight - totalWeight;
+      return best;
+    }
+
+    List<String> orderedSources(String primary) {
+      final rest = sources.where((url) => url != primary).toList()
+        ..sort((a, b) {
+          final bySpeed = stats[b]!.bps.compareTo(stats[a]!.bps);
+          if (bySpeed != 0) return bySpeed;
+          return sources.indexOf(a).compareTo(sources.indexOf(b));
+        });
+      return <String>[primary, ...rest];
+    }
+
     Future<void> fetchRange(
       int index,
-      String url,
-      int start,
-      int end,
-    ) async {
+      String url, {
+      bool helper = false,
+    }) async {
       cancelToken?.throwIfCancelled();
+      final chunkStart = index * chunkSize;
+      final length = chunkLength(index);
+      final chunkEnd = chunkStart + length - 1;
+      final int from =
+          chunkStart + math.min<int>(length, chunkWritten[index] ?? 0);
+      if (from > chunkEnd) return;
+      final stat = stats[url]!;
+      final watch = Stopwatch()..start();
       try {
         final request = http.Request('GET', Uri.parse(url));
         request.headers['User-Agent'] = 'InkFetch';
         request.headers['Accept-Encoding'] = 'identity';
-        request.headers['Range'] = 'bytes=$start-$end';
+        request.headers['Range'] = 'bytes=$from-$chunkEnd';
         // 复用长连接 client：同一 host 的多个分片不必反复 TCP/TLS 建连。
         final response = await _client
             .send(request)
@@ -637,87 +750,206 @@ class OfflineModelManager {
           try {
             await response.stream.listen((_) {}).cancel();
           } catch (_) {}
-          throw TranslationException(
-            '下载源不支持分片（HTTP ${response.statusCode}）',
-          );
+          throw TranslationException('下载源不支持分片（HTTP ${response.statusCode}）');
         }
-        var offset = start;
+        var offset = from;
         await for (final chunk in response.stream.timeout(
           const Duration(seconds: 15),
         )) {
           cancelToken?.throwIfCancelled();
-          if (offset + chunk.length > end + 1) {
+          if (completed.contains(index)) {
+            throw const _ModelChunkObsolete();
+          }
+          if (offset + chunk.length > chunkEnd + 1) {
             throw const TranslationException('下载源返回的数据超出分片范围');
           }
           await writeAt(offset, chunk);
           offset += chunk.length;
-          final written = offset - start;
-          final previous = chunkWritten[index] ?? 0;
-          if (written > previous) {
+          final int written = math.min<int>(length, offset - chunkStart);
+          if (written > (chunkWritten[index] ?? 0)) {
             chunkWritten[index] = written;
-            reportReceived();
           }
+          reportReceived();
+          if ((chunkWritten[index] ?? 0) >= length) break;
         }
-        if (offset != end + 1) {
+        if ((chunkWritten[index] ?? 0) < length && offset != chunkEnd + 1) {
           throw TranslationException(
-            '分片下载不完整（${offset - start}/${end - start + 1}）',
+            '分片下载不完整（${(chunkWritten[index] ?? 0)}/$length）',
           );
         }
+        stat.recordSuccess(offset - from, watch.elapsedMilliseconds);
+      } on _ModelChunkObsolete {
+        rethrow;
       } on OfflineModelCancelledException {
         rethrow;
       } on TranslationException {
+        stat.recordFailure();
+        if (helper && completed.contains(index)) return;
         rethrow;
       } catch (error) {
+        stat.recordFailure();
+        if (helper && completed.contains(index)) return;
         throw TranslationException('分片下载中断：$error');
       }
     }
 
     var nextChunk = 0;
-    Future<void> worker(int workerId) async {
-      final preferred = activeUrls[workerId % activeUrls.length];
-      final tryUrls = <String>[
-        preferred,
-        ...sources.where((url) => url != preferred),
-      ];
-      while (true) {
-        cancelToken?.throwIfCancelled();
-        final index = nextChunk++;
-        if (index >= chunkCount) break;
-        if (completed.contains(index)) continue;
-        final start = index * chunkSize;
-        final end = math.min(total, start + chunkSize) - 1;
-        Object? lastError;
-        for (var round = 0; round < 2; round++) {
-          for (final url in tryUrls) {
-            try {
-              await fetchRange(index, url, start, end);
-              lastError = null;
-              break;
-            } on OfflineModelCancelledException {
-              rethrow;
-            } catch (error) {
-              lastError = error;
-            }
+    var completedCount = 0;
+    final assignedChunks = <int>{};
+    final helperCounts = <int, int>{};
+    var aborted = false;
+
+    void markCompleted(int index) {
+      if (!completed.add(index)) return;
+      chunkWritten[index] = chunkLength(index);
+      completedCount++;
+      reportReceived(forcePersist: true);
+    }
+
+    Future<bool> downloadChunk(int index, {bool helper = false}) async {
+      final length = chunkLength(index);
+      Object? lastError;
+      for (var round = 0; round < 2; round++) {
+        final primary = pickPrimary();
+        for (final url in orderedSources(primary)) {
+          cancelToken?.throwIfCancelled();
+          if (completed.contains(index)) return true;
+          try {
+            await fetchRange(index, url, helper: helper);
+            lastError = null;
+            break;
+          } on _ModelChunkObsolete {
+            return true;
+          } on OfflineModelCancelledException {
+            rethrow;
+          } catch (error) {
+            lastError = error;
           }
-          if (lastError == null) break;
         }
-        if (lastError != null) {
-          throw TranslationException('模型分片下载失败：$lastError');
+        if (lastError == null ||
+            (chunkWritten[index] ?? 0) >= length ||
+            completed.contains(index)) {
+          lastError = null;
+          break;
         }
-        completed.add(index);
-        persistSidecar();
+      }
+      if (lastError == null || (chunkWritten[index] ?? 0) >= length) {
+        markCompleted(index);
+        return true;
+      }
+      if (helper) return false;
+      aborted = true;
+      throw TranslationException('模型分片下载失败：$lastError');
+    }
+
+    Future<bool> tryHelp() async {
+      int? candidate;
+      for (final index in assignedChunks) {
+        if (completed.contains(index)) continue;
+        if ((helperCounts[index] ?? 0) > 0) continue;
+        candidate = index;
+        break;
+      }
+      if (candidate == null) return false;
+      helperCounts[candidate] = (helperCounts[candidate] ?? 0) + 1;
+      try {
+        return await downloadChunk(candidate, helper: true);
+      } finally {
+        helperCounts[candidate] = math.max(
+          0,
+          (helperCounts[candidate] ?? 1) - 1,
+        );
       }
     }
 
+    Future<void> worker(int workerId) async {
+      while (true) {
+        cancelToken?.throwIfCancelled();
+        if (aborted || completedCount >= chunkCount) return;
+        if (workerId >= targetWorkers) {
+          // 配额回落后多出来的连接挂起，不参与抢片；配额再涨时无需重建。
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          continue;
+        }
+        if (nextChunk < chunkCount) {
+          final index = nextChunk++;
+          if (completed.contains(index)) continue;
+          assignedChunks.add(index);
+          await downloadChunk(index);
+          continue;
+        }
+        // 分片已经全部派出：空闲连接从尾部帮助仍在慢流上的分片，
+        // 从它已写到的偏移开始并行下完（两边写的是同一段确定性数据）。
+        final helped = await tryHelp();
+        if (!helped) {
+          if (completedCount >= chunkCount || aborted) return;
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+    }
+
+    var lastAdaptBytes = receivedNow();
+    var lastAdaptBps = 0;
+    var peakAdaptBps = 0;
+    var adaptCycle = 0;
+    var plateauUntilCycle = 0;
+    var lastIncreaseCycle = -10;
+    var lastIncreaseTarget = targetWorkers;
+    final adaptTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+      if (aborted || completedCount >= chunkCount) return;
+      // 尾段不再加连接：剩余分片少于连接数时窗口吞吐下降是正常的。
+      if (nextChunk >= chunkCount) return;
+      final bytes = receivedNow();
+      final delta = math.max(0, bytes - lastAdaptBytes);
+      lastAdaptBytes = bytes;
+      if (delta <= 0) return;
+      final bps = (delta * 1000 / 1200).round();
+      adaptCycle++;
+      final justIncreased = lastIncreaseCycle == adaptCycle - 1;
+      if (justIncreased && lastAdaptBps > 0 && bps < lastAdaptBps * 0.88) {
+        // 刚加的连接让总吞吐下降：回退到增加前的值，冷却几个窗口再试。
+        targetWorkers = lastIncreaseTarget;
+        plateauUntilCycle = adaptCycle + 4;
+        lastAdaptBps = bps;
+        return;
+      }
+      if (bps > peakAdaptBps) peakAdaptBps = bps;
+      if (peakAdaptBps > 0 &&
+          bps * 10 < peakAdaptBps * 4 &&
+          targetWorkers > math.min(_kModelInitialWorkers, maxWorkers)) {
+        targetWorkers = math.max(
+          math.min(_kModelInitialWorkers, maxWorkers),
+          targetWorkers ~/ 2,
+        );
+        plateauUntilCycle = adaptCycle + 2;
+      } else if (adaptCycle >= plateauUntilCycle &&
+          targetWorkers < maxWorkers) {
+        lastIncreaseTarget = targetWorkers;
+        lastIncreaseCycle = adaptCycle;
+        targetWorkers = math.min(
+          maxWorkers,
+          targetWorkers + math.max(2, targetWorkers ~/ 3),
+        );
+      }
+      lastAdaptBps = bps;
+    });
+
     try {
-      await Future.wait([
-        for (var i = 0; i < workerCount; i++) worker(i),
-      ]);
+      await Future.wait([for (var i = 0; i < maxWorkers; i++) worker(i)]);
       await writeQueue;
-      await sidecarQueue;
       cancelToken?.throwIfCancelled();
+      if (completedCount < chunkCount) {
+        throw TranslationException(
+          '模型分片未全部完成（${completedCount.toString()}/$chunkCount）',
+        );
+      }
+      persistSidecar();
+      await sidecarQueue;
       onProgress(total);
     } finally {
+      adaptTimer.cancel();
+      // 取消/失败时也要把已写到一半的分片偏移落盘，供下次断点续传。
+      persistSidecar();
       try {
         await writeQueue;
       } catch (_) {}
@@ -765,7 +997,9 @@ class OfflineModelManager {
     final total = contentLength != null
         ? (append ? existing + contentLength : contentLength)
         : spec.sizeBytes;
-    final sink = partFile.openWrite(mode: append ? FileMode.append : FileMode.write);
+    final sink = partFile.openWrite(
+      mode: append ? FileMode.append : FileMode.write,
+    );
     var received = existing;
     try {
       await for (final chunk in response.stream.timeout(
@@ -800,7 +1034,9 @@ class OfflineModelManager {
     // 在解压 80MB 模型时卡住界面动画/输入。extractFileToDisk 会拒绝路径穿越。
     final zipPath = zipFile.path;
     final targetPath = target.path;
-    await Isolate.run(() => extractFileToDisk(zipPath, targetPath, verify: true));
+    await Isolate.run(
+      () => extractFileToDisk(zipPath, targetPath, verify: true),
+    );
   }
 
   Future<void> delete() async {

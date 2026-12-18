@@ -125,15 +125,36 @@ class HyMtEngine implements TranslationEngine {
     List<String> texts, {
     String sourceLang = 'auto',
     String targetLang = 'zh',
+  }) => translateWithProgress(texts, targetLang: targetLang);
+
+  /// 批量翻译并在单个段落完成时回调，用于 12 段大批次下的流式交付。
+  Future<List<String>> translateWithProgress(
+    List<String> texts, {
+    String sourceLang = 'auto',
+    String targetLang = 'zh',
+    TranslationCancelToken? cancelToken,
+    void Function(int index, String translated)? onSegment,
   }) async {
     if (texts.isEmpty) return const [];
+    cancelToken?.throwIfCancelled();
     await _ensureReady();
+    cancelToken?.throwIfCancelled();
     return _serialize(() async {
+      cancelToken?.throwIfCancelled();
       final engine = _engine;
       if (engine == null) {
         throw const TranslationException('离线翻译引擎已释放');
       }
       final parts = List<List<String>?>.filled(texts.length, null);
+      final emitted = <int>{};
+      void emitIfComplete(int textIndex) {
+        final segments = parts[textIndex];
+        if (segments == null || segments.any((s) => s.isEmpty)) return;
+        if (!emitted.add(textIndex)) return;
+        final value = joinHyMtTranslated(segments);
+        if (value.isNotEmpty) onSegment?.call(textIndex, value);
+      }
+
       final tasks = <_SegmentTask>[];
       for (var i = 0; i < texts.length; i++) {
         final source = texts[i].trim();
@@ -147,15 +168,13 @@ class HyMtEngine implements TranslationEngine {
               textIndex: i,
               segmentIndex: j,
               text: segment,
-              // 含换行的片段可能自带段落结构，单独翻译避免空行分隔错位。
+              // 含换行的片段可能自带段落结构，单独翻译避免编号分隔错位。
               batchable: !segment.contains('\n'),
             ),
           );
         }
       }
 
-      // 批量上限按 4096 上下文预留足够输入+输出 token 后统一，移动端不再
-      // 额外缩到 6 段/900 字，减少模型调用次数与固定提示词开销。
       const maxBatchItems = 12;
       const maxBatchChars = 1800;
       var cursor = 0;
@@ -163,14 +182,17 @@ class HyMtEngine implements TranslationEngine {
         if (_disposed) {
           throw const TranslationException('离线翻译引擎已释放');
         }
+        cancelToken?.throwIfCancelled();
         final first = tasks[cursor];
         if (!first.batchable) {
           final one = await _translateSegment(
             engine,
             first.text,
             targetLang: targetLang,
+            cancelToken: cancelToken,
           );
           parts[first.textIndex]![first.segmentIndex] = one;
+          emitIfComplete(first.textIndex);
           cursor++;
           continue;
         }
@@ -189,11 +211,20 @@ class HyMtEngine implements TranslationEngine {
           chars += length;
           cursor++;
         }
-        final translated = await _translateBatch(engine, [
-          for (final task in batch) task.text,
-        ], targetLang: targetLang);
+        final translated = await _translateBatch(
+          engine,
+          [for (final task in batch) task.text],
+          targetLang: targetLang,
+          cancelToken: cancelToken,
+          onSegment: (i, value) {
+            final task = batch[i];
+            parts[task.textIndex]![task.segmentIndex] = value;
+            emitIfComplete(task.textIndex);
+          },
+        );
         for (var i = 0; i < batch.length; i++) {
           parts[batch[i].textIndex]![batch[i].segmentIndex] = translated[i];
+          emitIfComplete(batch[i].textIndex);
         }
       }
 
@@ -215,18 +246,43 @@ class HyMtEngine implements TranslationEngine {
     LlamaEngine engine,
     List<String> texts, {
     required String targetLang,
+    TranslationCancelToken? cancelToken,
+    void Function(int index, String translated)? onSegment,
   }) async {
+    cancelToken?.throwIfCancelled();
     if (texts.length == 1) {
-      return [
-        await _translateSegment(engine, texts.first, targetLang: targetLang),
-      ];
+      final one = await _translateSegment(
+        engine,
+        texts.first,
+        targetLang: targetLang,
+        cancelToken: cancelToken,
+      );
+      onSegment?.call(0, one);
+      return [one];
     }
-    try {
+    final results = List<String?>.filled(texts.length, null);
+    final emitted = <int>{};
+    void emitMissingFrom(Map<int, String> marked) {
+      for (var i = 0; i < texts.length; i++) {
+        final value = marked[i];
+        if (value == null || value.isEmpty || results[i] != null) continue;
+        results[i] = value;
+        if (emitted.add(i)) onSegment?.call(i, value);
+      }
+    }
+
+    Future<void> attempt(
+      List<int> indices, {
+      required bool lowTemp,
+      required bool allowPartialEmit,
+    }) async {
+      final input = [for (final i in indices) texts[i]];
+      cancelToken?.throwIfCancelled();
       final promptText = buildHyMtBatchPromptText(
-        texts,
+        input,
         targetLang: targetLang,
       );
-      final totalChars = texts.fold<int>(0, (sum, text) => sum + text.length);
+      final totalChars = input.fold<int>(0, (sum, t) => sum + t.length);
       final maxTokens = math.min(
         2048,
         math.max(160, (totalChars * 1.45).ceil() + 96),
@@ -236,54 +292,119 @@ class HyMtEngine implements TranslationEngine {
         promptText,
         maxTokens: maxTokens,
         stopSequences: hyMtStopSequences,
+        temp: lowTemp ? 0.15 : 0.25,
+        cancelToken: cancelToken,
+        onToken: allowPartialEmit
+            ? (partial) {
+                if (_disposed) return;
+                final marked = parseHyMtBatchOutputMap(
+                  partial,
+                  completeLast: false,
+                );
+                for (final entry in marked.entries) {
+                  final local = entry.key;
+                  if (local < 0 || local >= indices.length) continue;
+                  final global = indices[local];
+                  if (results[global] != null) continue;
+                  results[global] = entry.value;
+                  if (emitted.add(global)) onSegment?.call(global, entry.value);
+                }
+              }
+            : null,
       );
-      final parsed = parseHyMtBatchOutput(raw, texts.length);
-      if (parsed != null) return parsed;
+      final marked = parseHyMtBatchOutputMap(raw);
+      final mapped = <int, String>{};
+      for (final entry in marked.entries) {
+        if (entry.key >= 0 && entry.key < indices.length) {
+          mapped[indices[entry.key]] = entry.value;
+        }
+      }
+      emitMissingFrom(mapped);
+    }
+
+    // 第一次批量：结构化编号输出 + 较低温度，解析失败时保留已完整回调的段。
+    final all = [for (var i = 0; i < texts.length; i++) i];
+    var firstFailed = false;
+    try {
+      await attempt(all, lowTemp: false, allowPartialEmit: true);
+    } on TranslationException {
+      if (_disposed || (cancelToken?.isCancelled ?? false)) rethrow;
+      firstFailed = true;
     } catch (_) {
       if (_disposed) {
         throw const TranslationException('离线翻译引擎已释放');
       }
-      // 批量生成异常或解析失败时按批折半重试，保住上下文与速度；
-      // 只有单段才回退逐段翻译。
-    }
-    if (texts.length == 2) {
-      final first = await _translateSegment(
-        engine,
-        texts[0],
-        targetLang: targetLang,
-      );
-      if (_disposed) {
-        throw const TranslationException('离线翻译引擎已释放');
+      if (cancelToken?.isCancelled ?? false) {
+        throw const TranslationException('已取消翻译');
       }
-      final second = await _translateSegment(
+      firstFailed = true;
+    }
+    var missing = [
+      for (var i = 0; i < texts.length; i++)
+        if (results[i] == null) i,
+    ];
+    if (missing.isEmpty) return results.cast<String>();
+
+    if (firstFailed && missing.length == texts.length) {
+      throw const TranslationException('离线翻译失败：批量生成异常');
+    }
+
+    // 只补缺失项：一个缺失时单段短调用；多个缺失时再做一次低温批量，
+    // 最坏仍缺则逐段补齐。已成功段绝不再让模型生成。
+    if (missing.length == 1) {
+      final index = missing.first;
+      final value = await _translateSegment(
         engine,
-        texts[1],
+        texts[index],
         targetLang: targetLang,
+        temp: 0.15,
+        cancelToken: cancelToken,
       );
-      return [first, second];
+      results[index] = value;
+      if (emitted.add(index)) onSegment?.call(index, value);
+    } else {
+      try {
+        await attempt(missing, lowTemp: true, allowPartialEmit: false);
+      } on TranslationException {
+        if (_disposed || (cancelToken?.isCancelled ?? false)) rethrow;
+      } catch (_) {
+        if (_disposed) {
+          throw const TranslationException('离线翻译引擎已释放');
+        }
+        if (cancelToken?.isCancelled ?? false) {
+          throw const TranslationException('已取消翻译');
+        }
+      }
+      missing = [
+        for (var i = 0; i < texts.length; i++)
+          if (results[i] == null) i,
+      ];
+      for (final index in missing) {
+        if (_disposed) {
+          throw const TranslationException('离线翻译引擎已释放');
+        }
+        final value = await _translateSegment(
+          engine,
+          texts[index],
+          targetLang: targetLang,
+          temp: 0.15,
+          cancelToken: cancelToken,
+        );
+        results[index] = value;
+        if (emitted.add(index)) onSegment?.call(index, value);
+      }
     }
-    final middle = texts.length ~/ 2;
-    final left = await _translateBatch(
-      engine,
-      texts.sublist(0, middle),
-      targetLang: targetLang,
-    );
-    if (_disposed) {
-      throw const TranslationException('离线翻译引擎已释放');
-    }
-    final right = await _translateBatch(
-      engine,
-      texts.sublist(middle),
-      targetLang: targetLang,
-    );
-    return [...left, ...right];
+    return results.cast<String>();
   }
 
   Future<String> _translateSegment(
     LlamaEngine engine,
     String text, {
     required String targetLang,
+    double temp = 0.7,
+    TranslationCancelToken? cancelToken,
   }) async {
+    cancelToken?.throwIfCancelled();
     try {
       final promptText = buildHyMtPromptText(text, targetLang: targetLang);
       final maxTokens = math.min(
@@ -295,6 +416,8 @@ class HyMtEngine implements TranslationEngine {
         promptText,
         maxTokens: maxTokens,
         stopSequences: hyMtStopSequences,
+        temp: temp,
+        cancelToken: cancelToken,
       );
       return cleanHyMtOutput(raw);
     } on TranslationException {
@@ -309,18 +432,23 @@ class HyMtEngine implements TranslationEngine {
     String promptText, {
     required int maxTokens,
     required List<String> stopSequences,
+    double temp = 0.7,
+    TranslationCancelToken? cancelToken,
+    void Function(String partial)? onToken,
   }) async {
+    cancelToken?.throwIfCancelled();
     final rendered = await engine.chatTemplate(
       [LlamaChatMessage.fromText(role: LlamaChatRole.user, text: promptText)],
       addAssistant: true,
       includeTokenCount: false,
     );
+    cancelToken?.throwIfCancelled();
     final output = StringBuffer();
     final stream = engine.generate(
       rendered.prompt,
       params: GenerationParams(
         maxTokens: maxTokens,
-        temp: 0.7,
+        temp: temp,
         topK: 20,
         topP: 0.6,
         penalty: 1.05,
@@ -328,19 +456,28 @@ class HyMtEngine implements TranslationEngine {
       ),
     );
     await for (final chunk in stream) {
+      cancelToken?.throwIfCancelled();
       output.write(chunk);
+      onToken?.call(output.toString());
     }
     return output.toString();
   }
 
   /// 同一个模型上下文一次只能执行一次生成，用串行队列保护并发调用。
+  ///
+  /// 排队期间已经取消的任务不会再启动推理，直接跳过并让后面的新任务执行。
   Future<T> _serialize<T>(Future<T> Function() action) {
     final completer = Completer<T>();
     _queue = _queue.then((_) async {
       try {
+        if (_disposed) {
+          throw const TranslationException('离线翻译引擎已释放');
+        }
         completer.complete(await action());
       } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
       }
     });
     return completer.future;

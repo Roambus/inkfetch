@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'ai_search/ai_intent_planner.dart';
 import 'github_api.dart';
 import 'github_release.dart';
 import 'kv_store.dart';
@@ -179,6 +180,126 @@ List<GitHubRepository> rankRepositoriesByRelevance(
           if (byScore != 0) return byScore;
           final byStars = b.repo.stars.compareTo(a.repo.stars);
           if (byStars != 0) return byStars;
+          return a.repo.fullName.compareTo(b.repo.fullName);
+        });
+  return [for (final item in scored) item.repo];
+}
+
+/// 按模型拆出的能力 facet 与约束重排候选。
+///
+/// 目标不是简单数关键词，而是判断仓库是否覆盖了用户需求的核心能力：
+/// * 每个 facet 至少命中一次记 [covered] 权重，覆盖 facet 越多越靠前；
+/// * 同一 facet 在仓库名/别名里的命中权重高于 topics、描述、README；
+/// * must_have / nice_to_have 只加分、不硬过滤，避免“本地/离线”这类约束
+///   把 README 没写对应中文词的仓库直接排除；
+/// * star、更新时间、archived 只在最终得分相同时用于打破平局。
+List<GitHubRepository> rankRepositoriesByPlan(
+  Iterable<GitHubRepository> repositories,
+  AiSearchPlan plan, {
+  Map<String, String> readmeTextByRepo = const {},
+}) {
+  final facets = plan.facets;
+  if (facets.isEmpty) {
+    return rankRepositoriesByRelevance(
+      repositories,
+      terms: [...plan.terms, ...plan.mustHave, ...plan.niceToHave],
+      intent: plan.intent,
+    );
+  }
+  final constraints = _relevanceKeywords([
+    ...plan.mustHave,
+    ...plan.niceToHave,
+  ]);
+
+  int score(GitHubRepository repo) {
+    final name = '${repo.name} ${repo.owner}'.toLowerCase();
+    final fullName = repo.fullName.toLowerCase();
+    final topics = repo.topics.join(' ').toLowerCase();
+    final description = repo.description.toLowerCase();
+    final language = (repo.language ?? '').toLowerCase();
+    final readme =
+        readmeTextByRepo[fullName]?.toLowerCase() ??
+        readmeTextByRepo[repo.fullName]?.toLowerCase() ??
+        '';
+    var total = 0;
+    var covered = 0;
+    for (final facet in facets) {
+      final alternatives = <String>{
+        facet.facet,
+        ...facet.zh,
+        ...facet.en,
+      }.map((e) => e.toLowerCase().trim()).where((e) => e.length >= 2);
+      final aliases = facet.aliases
+          .map((e) => e.toLowerCase().trim())
+          .where((e) => e.length >= 2);
+      var facetHit = false;
+      for (final keyword in alternatives) {
+        if (name.contains(keyword)) {
+          total += 16;
+          facetHit = true;
+        }
+        if (topics.contains(keyword)) {
+          total += 10;
+          facetHit = true;
+        }
+        if (description.contains(keyword)) {
+          total += 7;
+          facetHit = true;
+        }
+        if (readme.contains(keyword)) {
+          total += 4;
+          facetHit = true;
+        }
+        if (language.isNotEmpty && language == keyword) {
+          total += 8;
+          facetHit = true;
+        }
+      }
+      for (final alias in aliases) {
+        if (fullName.contains(alias) || name.contains(alias)) {
+          total += 38;
+          facetHit = true;
+        } else if (description.contains(alias)) {
+          total += 18;
+          facetHit = true;
+        } else if (topics.contains(alias) || readme.contains(alias)) {
+          total += 8;
+          facetHit = true;
+        }
+      }
+      if (facetHit) covered++;
+    }
+    total += covered * 100;
+    if (covered == facets.length) total += 25;
+    for (final constraint in constraints) {
+      if (fullName.contains(constraint) ||
+          name.contains(constraint) ||
+          topics.contains(constraint) ||
+          description.contains(constraint) ||
+          readme.contains(constraint)) {
+        total += 6;
+      }
+    }
+    // 名称完全等于模型给出的别名时额外抬高，避免被同名片段干扰。
+    return total;
+  }
+
+  final scored =
+      [for (final repo in repositories) (repo: repo, score: score(repo))]
+        ..sort((a, b) {
+          final byScore = b.score.compareTo(a.score);
+          if (byScore != 0) return byScore;
+          if (a.repo.archived != b.repo.archived) {
+            return a.repo.archived ? 1 : -1;
+          }
+          final byStars = b.repo.stars.compareTo(a.repo.stars);
+          if (byStars != 0) return byStars;
+          final aUpdated = a.repo.updatedAt;
+          final bUpdated = b.repo.updatedAt;
+          if (aUpdated != null && bUpdated != null) {
+            final byUpdated = bUpdated.compareTo(aUpdated);
+            if (byUpdated != 0) return byUpdated;
+          }
           return a.repo.fullName.compareTo(b.repo.fullName);
         });
   return [for (final item in scored) item.repo];
@@ -934,10 +1055,15 @@ class GitHubDiscovery {
     String term,
     String original, {
     int page = 1,
+    int perPage = 30,
+    bool bestMatch = false,
   }) async {
+    // 普通搜索保持 star 排序；AI 多查询走 GitHub 默认 best match，
+    // 避免把“相关但 star 不高”的项目（如专业工具）压在热门无关项目后面。
+    final order = bestMatch ? '' : '&sort=stars&order=desc';
     final path =
         '/search/repositories?q=${Uri.encodeQueryComponent(term)}'
-        '&sort=stars&order=desc&per_page=30&page=$page';
+        '&per_page=$perPage&page=$page$order';
     final data = await _getJson(path, ttl: const Duration(hours: 1));
     final decoded = data.value;
     if (decoded is! Map || decoded['items'] is! List) {
@@ -946,7 +1072,10 @@ class GitHubDiscovery {
     final repos = [
       for (final item in decoded['items'] as List)
         if (item is Map<String, dynamic>) GitHubRepository.fromJson(item),
-    ]..sort((a, b) => b.stars.compareTo(a.stars));
+    ];
+    if (!bestMatch) {
+      repos.sort((a, b) => b.stars.compareTo(a.stars));
+    }
     return DiscoveryResult(
       kind: DiscoveryKind.repositories,
       query: original,
@@ -956,16 +1085,71 @@ class GitHubDiscovery {
           : null,
       fromCache: data.fromCache,
       page: page,
-      hasMore: repos.length >= 30,
+      hasMore: repos.length >= perPage,
       searchTerm: term,
     );
   }
 
-  /// AI 搜索：并行执行多组 GitHub 查询表达式，合并去重后按本地匹配度重排。
+  /// 把一条过窄或零命中的查询放宽：去引号、去掉最细的 field 限制或截断为前几个词。
+  String? _relaxQuery(String term) {
+    var relaxed = term
+        .replaceAll('"', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (relaxed.isEmpty) return null;
+    // 去掉 `in:` 限定符只保留关键词，让 GitHub 在全字段（含 README）搜索。
+    relaxed = relaxed
+        .replaceAll(RegExp(r'\s+in:[A-Za-z,]+', caseSensitive: false), '')
+        .trim();
+    final tokens = relaxed.split(' ').where((e) => e.isNotEmpty).toList();
+    if (tokens.length > 4) relaxed = tokens.take(4).join(' ');
+    if (relaxed.trim().isEmpty) return null;
+    return relaxed.trim();
+  }
+
+  /// 读取 README 摘要（仅给模型重排的少量头部候选补拉，24 小时缓存）。
+  Future<Map<String, String>> _readmeSummaries(
+    List<GitHubRepository> repositories,
+  ) async {
+    final result = <String, String>{};
+    await Future.wait([
+      for (final repo in repositories)
+        () async {
+          if (repo.fullName.isEmpty) return;
+          try {
+            final data = await _getJson(
+              '/repos/${repo.fullName}/readme',
+              ttl: const Duration(hours: 24),
+            );
+            final decoded = data.value;
+            if (decoded is! Map || decoded['content'] is! String) return;
+            final encoded = (decoded['content'] as String).replaceAll(
+              RegExp(r'\s+'),
+              '',
+            );
+            if (encoded.isEmpty) return;
+            final text = utf8.decode(
+              base64Decode(encoded),
+              allowMalformed: true,
+            );
+            if (text.trim().isNotEmpty) {
+              result[repo.fullName] = text.length > 5000
+                  ? text.substring(0, 5000)
+                  : text;
+            }
+          } catch (_) {
+            // README 拉取失败不影响搜索，只少一点重排信号。
+          }
+        }(),
+    ]);
+    return result;
+  }
+
+  /// AI 搜索：并行执行多组互补 GitHub 查询，合并去重后按模型理解结果重排。
   ///
-  /// 任一查询失败不影响其它查询的结果；全部失败才抛出明确错误。
-  /// 结构化查询零命中时自动用 [fallbackQueries]（宽松关键词）补一轮，
-  /// 兼顾精确度和召回；每组只取第一页前 20 条，合并结果封顶 40 条。
+  /// 每个查询只承担一个召回目标；某条查询零命中时只放宽该条（去引号、
+  /// 取消字段限制），不会等到全部为空才整体兜底。全部失败才抛出明确错误。
+  /// 传入 [aiPlan] 时按能力 facet 覆盖度重排，并对头部候选补拉 README 摘要。
   Future<DiscoveryResult> searchRepositoriesMerged(
     List<String> terms,
     String originalQuery, {
@@ -974,6 +1158,7 @@ class GitHubDiscovery {
     List<String> fallbackQueries = const [],
     List<String> displayQueries = const [],
     List<String> relevanceTerms = const [],
+    AiSearchPlan? aiPlan,
   }) async {
     final cleaned = [
       for (final term in terms)
@@ -983,44 +1168,77 @@ class GitHubDiscovery {
       throw const DiscoveryException('没有可用的搜索关键词');
     }
     final unique = <String>{...cleaned}.toList();
+    final seenQueries = <String>{...unique.map((e) => e.toLowerCase())};
     final seen = <String>{};
     final merged = <GitHubRepository>[];
     var fromCache = false;
     var succeeded = 0;
 
-    Future<void> runQueries(List<String> queries) async {
+    void absorb(Iterable<GitHubRepository> repositories) {
+      for (final repo in repositories.take(40)) {
+        final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
+        if (key.isEmpty || !seen.add(key)) continue;
+        merged.add(repo);
+      }
+    }
+
+    Future<List<String>> runQueries(
+      List<String> queries, {
+      bool allowRelax = true,
+    }) async {
       final outcomes = await Future.wait([
         for (final term in queries)
           () async {
             try {
-              return await _searchRepositories(term, originalQuery);
-            } catch (error) {
-              return error; // 失败标记，与空结果区分开。
+              return (
+                term: term,
+                result: await _searchRepositories(
+                  term,
+                  originalQuery,
+                  perPage: 40,
+                  bestMatch: true,
+                ),
+              );
+            } catch (_) {
+              return (term: term, result: null); // 失败标记，与空结果区分开。
             }
           }(),
       ]);
+      final emptyTerms = <String>[];
       for (final outcome in outcomes) {
-        if (outcome is! DiscoveryResult) continue; // 该查询搜索失败
+        final result = outcome.result;
+        if (result == null) continue; // 该查询搜索失败
         succeeded++;
-        fromCache |= outcome.fromCache;
-        for (final repo in outcome.repositories.take(20)) {
-          final key = repo.fullName.isEmpty ? repo.htmlUrl : repo.fullName;
-          if (key.isEmpty || !seen.add(key)) continue;
-          merged.add(repo);
-        }
+        fromCache |= result.fromCache;
+        absorb(result.repositories);
+        if (result.repositories.isEmpty) emptyTerms.add(outcome.term);
       }
+      if (!allowRelax || emptyTerms.isEmpty) return const [];
+      final relaxed = <String>[];
+      for (final term in emptyTerms) {
+        final candidate = _relaxQuery(term);
+        if (candidate == null) continue;
+        if (!seenQueries.add(candidate.toLowerCase())) continue;
+        relaxed.add(candidate);
+      }
+      return relaxed;
     }
 
-    await runQueries(unique);
+    final relaxedFirst = await runQueries(unique);
+    if (relaxedFirst.isNotEmpty) {
+      // 零命中的精确查询单独放宽后再查一轮，其它已命中查询的结果保留。
+      await runQueries(relaxedFirst, allowRelax: false);
+    }
     if (merged.isEmpty && fallbackQueries.isNotEmpty) {
       final loose = <String>[];
-      final seenQueries = unique.toSet();
       for (final raw in fallbackQueries) {
         final query = raw.trim();
-        if (query.isEmpty || !seenQueries.add(query)) continue;
+        if (query.isEmpty || !seenQueries.add(query.toLowerCase())) continue;
         loose.add(query);
       }
-      if (loose.isNotEmpty) await runQueries(loose);
+      if (loose.isNotEmpty) {
+        await runQueries(loose, allowRelax: false);
+      }
     }
     if (succeeded == 0) {
       throw const DiscoveryException('搜索暂时不可用，请稍后重试');
@@ -1031,12 +1249,28 @@ class GitHubDiscovery {
             for (final raw in displayQueries)
               if (raw.trim().isNotEmpty) raw.trim(),
           ];
-    final ranked = rankRepositoriesByRelevance(
-      merged,
-      terms: relevanceTerms.isEmpty ? wanted : relevanceTerms,
-      intent: aiIntent,
-    );
-    final capped = ranked.take(40).toList();
+    List<GitHubRepository> ranked;
+    if (aiPlan != null) {
+      if (aiPlan.hasStructuredUnderstanding && merged.isNotEmpty) {
+        // 先用轻量文本预估一轮，再只给头部候选补拉 README 摘要做二次重排。
+        final preliminary = rankRepositoriesByPlan(merged, aiPlan);
+        final readmes = await _readmeSummaries(preliminary.take(8).toList());
+        ranked = rankRepositoriesByPlan(
+          merged,
+          aiPlan,
+          readmeTextByRepo: readmes,
+        );
+      } else {
+        ranked = rankRepositoriesByPlan(merged, aiPlan);
+      }
+    } else {
+      ranked = rankRepositoriesByRelevance(
+        merged,
+        terms: relevanceTerms.isEmpty ? wanted : relevanceTerms,
+        intent: aiIntent,
+      );
+    }
+    final capped = ranked.take(60).toList();
     return DiscoveryResult(
       kind: DiscoveryKind.repositories,
       query: originalQuery,

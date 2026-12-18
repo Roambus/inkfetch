@@ -64,6 +64,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   String? _translated;
   String? _error;
   String _progress = '正在翻译…';
+  TranslationProgress? _structuredProgress;
   TranslationCancelToken? _cancelToken;
   int _translationSeq = 0;
 
@@ -88,6 +89,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translated = null;
       _error = null;
       _progress = '正在翻译…';
+      _structuredProgress = null;
       _cancelToken?.cancel();
       _cancelToken = null;
       _translationSeq++;
@@ -150,6 +152,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translating = true;
       _error = null;
       _progress = '正在翻译…';
+      _structuredProgress = null;
     });
     try {
       final result = await widget.translation.translateMarkdown(
@@ -157,6 +160,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         discriminator: widget.discriminator,
         cancelToken: token,
         onProgress: _updateProgress,
+        onStructuredProgress: _updateStructuredProgress,
         onPartial: (partial) {
           if (!mounted || token.isCancelled || seq != _translationSeq) return;
           setState(() {
@@ -193,6 +197,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translating = true;
       _error = null;
       _progress = '正在翻译…';
+      _structuredProgress = null;
     });
     try {
       final result = await widget.translation.translateMarkdown(
@@ -200,6 +205,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
         discriminator: widget.discriminator,
         cancelToken: token,
         onProgress: _updateProgress,
+        onStructuredProgress: _updateStructuredProgress,
         onPartial: (partial) {
           if (!mounted || token.isCancelled || seq != _translationSeq) return;
           setState(() {
@@ -235,6 +241,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
     setState(() {
       _translating = false;
       _progress = '正在翻译…';
+      _structuredProgress = null;
       _error = null;
     });
   }
@@ -242,6 +249,11 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   void _updateProgress(String message) {
     if (!mounted || !_translating || message == _progress) return;
     setState(() => _progress = message);
+  }
+
+  void _updateStructuredProgress(TranslationProgress progress) {
+    if (!mounted || !_translating) return;
+    setState(() => _structuredProgress = progress);
   }
 
   void _handleTranslationError(Object error) {
@@ -416,7 +428,10 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(2),
-                      child: const LinearProgressIndicator(minHeight: 2),
+                      child: LinearProgressIndicator(
+                        minHeight: 3,
+                        value: _structuredProgress?.fraction,
+                      ),
                     ),
                     const SizedBox(height: 7),
                     Row(
@@ -429,7 +444,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            _progress,
+                            _structuredProgress?.label ?? _progress,
                             style: TextStyle(
                               fontSize: 11.5,
                               color: palette.muted,
@@ -489,7 +504,10 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                           minimumSize: const Size(48, 32),
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
-                        child: const Text('重试', style: TextStyle(fontSize: 11.5)),
+                        child: const Text(
+                          '重试',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
                       ),
                     ],
                   ),
@@ -691,17 +709,11 @@ class _ReadmeImageState extends State<_ReadmeImage> {
     }
   }
 
-  static Future<Uint8List?> _fetch(
-    String url, {
-    required int timeout,
-  }) async {
+  static Future<Uint8List?> _fetch(String url, {required int timeout}) async {
     final client = http.Client();
     try {
       final response = await client
-          .get(
-            Uri.parse(url),
-            headers: const {'User-Agent': 'InkFetch'},
-          )
+          .get(Uri.parse(url), headers: const {'User-Agent': 'InkFetch'})
           .timeout(Duration(seconds: timeout));
       if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
         return response.bodyBytes;

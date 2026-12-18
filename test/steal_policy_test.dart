@@ -14,12 +14,16 @@ void main() {
     Duration idleFor = Duration.zero,
     int steals = 0,
     bool inFlight = true,
+    int holderBps = 0,
+    int helperBps = 0,
   }) => StealCandidate(
     chunk: chunk,
     remaining: remaining,
     idleFor: idleFor,
     steals: steals,
     inFlight: inFlight,
+    holderBps: holderBps,
+    helperBps: helperBps,
   );
 
   group('闲置抢占', () {
@@ -215,6 +219,123 @@ void main() {
 
     test('空列表返回 0', () {
       expect(medianSpeed([]), 0);
+    });
+  });
+
+  group('按预计节省时间挑选目标', () {
+    test('剩余 4MB 但持有者慢 40 倍时允许抢，并给出收益分', () {
+      final d = planSteals(
+        candidates: [
+          cand(
+            1,
+            remaining: 4 * 1024 * 1024,
+            holderBps: 100 * 1024,
+            helperBps: 4 * 1024 * 1024,
+          ),
+        ],
+        idleWorkers: 2,
+        activeSteals: 0,
+      );
+      expect(d.targets, [1]);
+      expect(d.reasons[1], StealReason.slowHolder);
+    });
+
+    test('速度差不足 3 倍的大尾片不抢', () {
+      final d = planSteals(
+        candidates: [
+          cand(
+            1,
+            remaining: 4 * 1024 * 1024,
+            holderBps: 2 * 1024 * 1024,
+            helperBps: 4 * 1024 * 1024,
+          ),
+        ],
+        idleWorkers: 2,
+        activeSteals: 0,
+      );
+      expect(d.isEmpty, isTrue);
+    });
+
+    test('两个候选按省下的秒数排序，而非剩余字节大小', () {
+      final d = planSteals(
+        candidates: [
+          // 剩余更大，但只省约 1.4 秒
+          cand(
+            1,
+            remaining: 2 * 1024 * 1024,
+            holderBps: 1024 * 1024,
+            helperBps: 3 * 1024 * 1024,
+          ),
+          // 剩余更小，但持有者极慢，能省约 39 秒
+          cand(
+            2,
+            remaining: 4 * 1024 * 1024,
+            holderBps: 100 * 1024,
+            helperBps: 4 * 1024 * 1024,
+          ),
+        ],
+        idleWorkers: 1,
+        activeSteals: 0,
+      );
+      expect(d.targets, [2]);
+      expect(d.reasons[2], StealReason.slowHolder);
+    });
+
+    test('已知辅助连接更慢时，小尾片也不重复下载', () {
+      final d = planSteals(
+        candidates: [
+          cand(
+            1,
+            remaining: 300 * 1024,
+            holderBps: 2 * 1024 * 1024,
+            helperBps: 512 * 1024,
+          ),
+        ],
+        idleWorkers: 2,
+        activeSteals: 0,
+      );
+      expect(d.isEmpty, isTrue);
+    });
+
+    test('停滞片（即使持有者速度未知）仍排在慢持有者之前', () {
+      final d = planSteals(
+        candidates: [
+          cand(
+            1,
+            remaining: 4 * 1024 * 1024,
+            holderBps: 100 * 1024,
+            helperBps: 4 * 1024 * 1024,
+          ),
+          cand(
+            2,
+            remaining: 4 * 1024 * 1024,
+            idleFor: const Duration(seconds: 12),
+            holderBps: 0,
+            helperBps: 4 * 1024 * 1024,
+          ),
+        ],
+        idleWorkers: 1,
+        activeSteals: 0,
+      );
+      expect(d.targets, [2]);
+      expect(d.reasons[2], StealReason.stalled);
+    });
+
+    test('预计节省秒数按剩余/持有速度减剩余/辅助速度计算', () {
+      final save = estimatedStealSaveSeconds(
+        remainingBytes: 4 * 1024 * 1024,
+        holderBps: 100 * 1024,
+        helperBps: 4 * 1024 * 1024,
+      );
+      expect(save, closeTo(39.96, 0.1));
+      expect(
+        estimatedStealSaveSeconds(
+          remainingBytes: 4 * 1024 * 1024,
+          holderBps: 0,
+          helperBps: 4 * 1024 * 1024,
+        ),
+        isNull,
+      );
     });
   });
 }

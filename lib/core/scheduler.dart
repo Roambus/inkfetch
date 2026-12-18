@@ -324,6 +324,86 @@ ThreadPlan planThreads(
   );
 }
 
+/// 按单任务连接配额缩减/重分配探测计划。
+///
+/// 关键约束：任何源都不能因为“只剩它一个”而超过自己的 `maxConns`。
+/// 超出各源上限的配额不会被硬塞出去，而是留在预算里，等候选源晋升后
+/// 由下载器继续使用。
+ProbeReport resizeProbeReportForQuota(ProbeReport report, int quota) {
+  final plan = report.plan;
+  final budget = math.max(0, quota);
+  if (plan.sites.isEmpty || budget == 0 || plan.singleStream) return report;
+  final selected = plan.sites
+      .where((site) => site.connections > 0)
+      .take(budget)
+      .toList();
+  if (selected.isEmpty) return report;
+
+  final caps = [for (final site in selected) math.max(1, site.maxConns)];
+  final weights = [
+    for (final site in selected) math.max(1, site.connections).toDouble(),
+  ];
+  final capSum = caps.fold<int>(0, (sum, cap) => sum + cap);
+  final target = math.max(selected.length, math.min(budget, capSum));
+  final quotas = List<int>.filled(selected.length, 1);
+  final sumWeights = weights.fold<double>(0, (sum, w) => sum + w);
+  var assigned = selected.length;
+  while (assigned < target) {
+    int? best;
+    double bestDeficit = double.negativeInfinity;
+    for (var i = 0; i < selected.length; i++) {
+      if (quotas[i] >= caps[i]) continue;
+      final ideal = target * weights[i] / math.max(sumWeights, 1e-9);
+      final deficit = ideal - quotas[i];
+      if (deficit > bestDeficit) {
+        bestDeficit = deficit;
+        best = i;
+      }
+    }
+    if (best == null) break;
+    quotas[best] += 1;
+    assigned += 1;
+  }
+
+  final sites = <SiteAllocation>[];
+  for (var i = 0; i < selected.length; i++) {
+    final site = selected[i];
+    sites.add(
+      SiteAllocation(
+        id: site.id,
+        name: site.name,
+        url: site.url,
+        lane: site.lane,
+        connections: quotas[i],
+        score: site.score,
+        speedBps: site.speedBps,
+        maxConns: site.maxConns,
+        latencyMs: site.latencyMs,
+      ),
+    );
+  }
+  return ProbeReport(
+    parsed: report.parsed,
+    sources: report.sources,
+    testedCount: report.testedCount,
+    usableCount: report.usableCount,
+    rangeCount: report.rangeCount,
+    totalSize: report.totalSize,
+    baselineHash: report.baselineHash,
+    plan: ThreadPlan(
+      totalConnections: sites.fold(0, (sum, site) => sum + site.connections),
+      chunkSize: plan.chunkSize,
+      chunkCount: plan.chunkCount,
+      sites: sites,
+      singleStream: plan.singleStream,
+      reason: plan.reason,
+    ),
+    expectedSha256: report.expectedSha256,
+    probedMs: report.probedMs,
+    pool: report.pool,
+  );
+}
+
 String humanChunk(int value) {
   if (value >= 1024 * 1024) {
     return '${(value / 1024 / 1024).toStringAsFixed(1)} MB';
