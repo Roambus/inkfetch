@@ -58,10 +58,10 @@ Future<Directory> _readyModelRoot(Directory temp) async {
   final dir = Directory(
     '${temp.path}${Platform.pathSeparator}models'
     '${Platform.pathSeparator}translate'
-    '${Platform.pathSeparator}${hyMt15Model.id}',
+    '${Platform.pathSeparator}${hyMt3Model.id}',
   );
   await dir.create(recursive: true);
-  for (final name in hyMt15Model.requiredFiles) {
+  for (final name in hyMt3Model.requiredFiles) {
     await File('${dir.path}${Platform.pathSeparator}$name').writeAsString('x');
   }
   await File('${dir.path}${Platform.pathSeparator}.ready').writeAsString('{}');
@@ -195,6 +195,34 @@ void main() {
       // 上面用的独立 cache 不影响 service；service 仍保留自己的结果。
       expect(await service.cacheCount(), 1);
       expect(calls, greaterThan(0));
+    });
+
+    test('默认离线模型为 Hy-MT3-1.8B 1.25-bit，启动时清理旧 Hy-MT1.5 模型目录', () async {
+      expect(hyMt3Model.id, 'hy-mt3-1.8b-1.25bit');
+      expect(hyMt3Model.fileName, 'Hy-MT3-1.8B-1.25bit.gguf');
+      expect(hyMt3Model.sha256.length, 64);
+      expect(hyMt3Model.requiredFiles, contains('Hy-MT3-1.8B-1.25bit.gguf'));
+
+      final legacyDir = Directory(
+        '${temp.path}${Platform.pathSeparator}models'
+        '${Platform.pathSeparator}translate'
+        '${Platform.pathSeparator}hy-mt15-1.8b-iq2-m',
+      );
+      await legacyDir.create(recursive: true);
+      await File(
+        '${legacyDir.path}${Platform.pathSeparator}'
+        'HY-MT1.5-1.8B.i1-IQ2_M.gguf',
+      ).writeAsString('legacy');
+
+      final manager = OfflineModelManager(supportDirectory: () async => temp);
+      final controller = TranslationController(
+        store: _MemoryStore(),
+        modelManager: manager,
+      );
+      addTearDown(controller.dispose);
+      await controller.ensureLoaded();
+      expect(await legacyDir.exists(), isFalse);
+      expect(controller.modelStatus.state, OfflineModelState.ready);
     });
   });
 }

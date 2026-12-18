@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 3.4.0-beta.9+35
+version: 3.4.0-beta.10+36
 
 environment:
   sdk: ^3.13.0
@@ -84,6 +84,9 @@ hooks:
     llamadart:
       # 只打包 llama.cpp 的 CPU + GPU（Vulkan/OpenCL）后端，不打包 LiteRT-LM 等未用运行库。
       llamadart_native_runtimes: [llama_cpp]
+      # 带 STQ1_0（Hy-MT3-1.8B 1.25-bit）量化内核的本地原生运行时；
+      # 其余库与 llamadart-native v1.1.1-6 同源，仅补入 STQ1_0 支持。
+      llamadart_native_path: native/llamadart-stq
       llamadart_native_backends:
         platforms:
           windows-x64: [cpu, vulkan]

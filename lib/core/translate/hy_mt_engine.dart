@@ -8,12 +8,11 @@ import '../llm/local_llama.dart';
 import 'hy_mt_prompt.dart';
 import 'translation_engine.dart';
 
-/// 离线 Hy-MT1.5-1.8B（2-bit IQ2_M GGUF）翻译引擎。
+/// 离线 Hy-MT3-1.8B（1.25-bit STQ1_0 GGUF）翻译引擎。
 ///
-/// 通过 llamadart 调用 llama.cpp 在本机推理；自动优先使用 GPU（Windows Vulkan、
-/// Android OpenCL/Vulkan），不可用时回退 CPU。提示词、采样参数与停止标记按
-/// 腾讯混元官方说明配置，逐段翻译为简体中文；多条短文本合并成一次生成以
-/// 大幅缩短长文档翻译时间。
+/// 通过带 STQ1_0 内核的 llamadart/llama.cpp 在本机推理；当前 STQ1_0 仅有 CPU
+/// 内核，固定使用 CPU 后端。提示词、采样参数与停止标记按腾讯混元官方说明配置，
+/// 逐段翻译；多条短文本合并成一次生成以大幅缩短长文档翻译时间。
 class HyMtEngine implements TranslationEngine {
   final String modelDir;
 
@@ -26,16 +25,33 @@ class HyMtEngine implements TranslationEngine {
   HyMtEngine({required this.modelDir});
 
   @override
-  String get displayName => '离线翻译（Hy-MT1.5-1.8B 2-bit）';
+  String get displayName => '离线翻译（Hy-MT3-1.8B 1.25-bit）';
 
   /// 实际使用的推理设备描述，例如 `Vulkan · NVIDIA GeForce RTX 4070 SUPER`。
   String? get deviceLabel => _load?.deviceLabel;
 
   bool get usingGpu => _load?.usingGpu ?? false;
 
-  /// 预加载模型，减少首次翻译等待。
+  /// 预加载模型并完成一次极短的推理，减少首次点击翻译时的冷启动等待。
   Future<void> warmUp() async {
-    await _ensureReady();
+    final load = await _ensureReady();
+    if (_disposed) return;
+    try {
+      await _serialize(() async {
+        if (_disposed || _engine == null) return;
+        await _generate(
+          load.engine,
+          buildHyMtPromptText(
+            'The quick brown fox jumps over the lazy dog.',
+            targetLang: 'zh',
+          ),
+          maxTokens: 32,
+          stopSequences: hyMtStopSequences,
+        );
+      });
+    } catch (_) {
+      // 预热失败不阻止后续翻译；真正翻译时仍会返回明确错误。
+    }
   }
 
   Future<LocalLlamaLoad> _ensureReady() async {
@@ -61,6 +77,9 @@ class HyMtEngine implements TranslationEngine {
         contextSize: 4096,
         batchSize: 512,
         microBatchSize: 256,
+        // Hy-MT3 1.25-bit 使用 STQ1_0 三值量化，当前只有 CPU 后端带对应内核，
+        // 直接走 CPU 可避免 GPU 后端不支持该类型导致的加载/回退开销。
+        preferGpu: false,
       );
       if (_disposed) {
         await load.engine.dispose();
@@ -287,7 +306,7 @@ class HyMtEngine implements TranslationEngine {
   }) async {
     final rendered = await engine.chatTemplate(
       [LlamaChatMessage.fromText(role: LlamaChatRole.user, text: promptText)],
-      addAssistant: false,
+      addAssistant: true,
       includeTokenCount: false,
     );
     final output = StringBuffer();

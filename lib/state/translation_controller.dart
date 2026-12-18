@@ -65,6 +65,8 @@ class TranslationController extends ChangeNotifier {
   Future<void> _load() async {
     try {
       settings = await _settingsStore.load();
+      // 模型已整体切换为 Hy-MT3 1.25-bit，顺带删除旧 Hy-MT1.5 模型释放空间。
+      await _modelManager.purgeLegacyModels();
       await refreshModelStatus(notify: false);
       _warmOfflineIfReady();
     } finally {

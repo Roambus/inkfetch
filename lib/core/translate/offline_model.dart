@@ -39,20 +39,20 @@ class OfflineModelSpec {
   }
 }
 
-/// 腾讯混元 Hy-MT1.5-1.8B 2-bit（imatrix IQ2_M）GGUF 离线翻译模型。
+/// 腾讯混元 Hy-MT3-1.8B 1.25-bit（STQ1_0 三值量化）GGUF 离线翻译模型。
 ///
-/// 模型包直接以单个 `.gguf` 文件发布，下载校验后无需解压；由 llama.cpp
-/// （llamadart）在本机推理，支持中文与 30 余种语言互译。
-const OfflineModelSpec hyMt15Model = OfflineModelSpec(
-  id: 'hy-mt15-1.8b-iq2-m',
-  displayName: 'Hy-MT1.5-1.8B 离线翻译模型（2-bit）',
-  fileName: 'HY-MT1.5-1.8B.i1-IQ2_M.gguf',
+/// 模型包直接以单个 `.gguf` 文件发布，下载校验后无需解压；由带 STQ1_0
+/// 内核的 llama.cpp（llamadart）在本机推理，支持 100 余种语言互译。
+const OfflineModelSpec hyMt3Model = OfflineModelSpec(
+  id: 'hy-mt3-1.8b-1.25bit',
+  displayName: 'Hy-MT3-1.8B 离线翻译模型（1.25-bit）',
+  fileName: 'Hy-MT3-1.8B-1.25bit.gguf',
   downloadUrl:
-      'https://github.com/Roambus/inkfetch/releases/download/'
-      'translation-model-hy-mt15-v1/HY-MT1.5-1.8B.i1-IQ2_M.gguf',
-  sha256: '49506eb0c6591afaaaa885f664e216c3c582016a3f692e02e7ce2c8bc17d0311',
-  sizeBytes: 698483424,
-  requiredFiles: ['HY-MT1.5-1.8B.i1-IQ2_M.gguf'],
+      'https://www.modelscope.cn/models/AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF/'
+      'resolve/master/Hy-MT3-1.8B-1.25bit.gguf',
+  sha256: 'ee49647762285b7febad4cfa91b00ad0dcce08de7adc4e4645acb2740cf326cf',
+  sizeBytes: 461860960,
+  requiredFiles: ['Hy-MT3-1.8B-1.25bit.gguf'],
 );
 
 enum OfflineModelState {
@@ -115,7 +115,7 @@ class OfflineModelManager {
   http.Client? _ownedClient;
 
   OfflineModelManager({
-    this.spec = hyMt15Model,
+    this.spec = hyMt3Model,
     this.category = 'translate',
     http.Client? client,
     Future<Directory> Function()? supportDirectory,
@@ -787,6 +787,16 @@ class OfflineModelManager {
       await Directory(target).delete(recursive: true);
     }
     await _removeOtherModelDirectories(dir);
+  }
+
+  /// 清理当前模型目录以外的旧版离线模型文件，例如已下线的 Hy-MT1.5。
+  Future<void> purgeLegacyModels() async {
+    try {
+      final dir = await _baseDir();
+      await _removeOtherModelDirectories(dir);
+    } catch (_) {
+      // 目录不可用或清理失败时保持静默，不阻塞应用启动与翻译。
+    }
   }
 
   /// 删除 `models/translate` 下除当前模型目录外的旧模型版本目录。

@@ -31,7 +31,7 @@
 - **Markdown 阅读**：README 按标题、列表、代码、表格、引用和图片排版；常见 HTML 标签、详情折叠、图片与表格会转换为可渲染 Markdown；相对链接可直接打开，图片在 raw 地址不可达时自动回退到代理/CDN
 - **版本选择器与版本说明**：仓库页用版本选择器切换 Release（默认最新含预发布，支持加载更多），项目说明与版本说明默认折叠并可展开收起
 - **AI 搜索**：在搜索框用中文自然语言描述需求（如「找一个能屏蔽广告的安卓浏览器」），点击立即用内置关键词规则出结果；可选下载 Qwen3.5-0.8B 4-bit 意图分析模型，在本地理解模糊意图后自动生成中英两组关键词补充检索，结果合并去重并按 star 排序，推理优先 GPU、自动回退 CPU
-- **离线 / 在线翻译**：说明卡片支持腾讯混元 Hy-MT1.5-1.8B 2-bit 离线翻译模型（首次点击自动下载，支持中英日韩法德西俄阿等 30 余种语言互译）及 DeepL、Google、Azure、百度、腾讯、阿里、有道、OpenAI 兼容、LibreTranslate 等在线 API；翻译边生成边展示（首批译文秒级可见），短段落自动合并成单次推理加速长文档；推理优先 GPU（Windows Vulkan / Android OpenCL/Vulkan），自动回退 CPU；翻译时保护代码块与专有名词，仅翻译代码块注释
+- **离线 / 在线翻译**：说明卡片支持腾讯混元 Hy-MT3-1.8B 1.25-bit 离线翻译模型（首次点击自动下载，约 440 MB，支持 100 余种语言互译；使用 `native/llamadart-stq` 内置的 STQ1_0 CPU 内核推理）及 DeepL、Google、Azure、百度、腾讯、阿里、有道、OpenAI 兼容、LibreTranslate 等在线 API；翻译边生成边展示（首批译文秒级可见），短段落自动合并成单次推理加速长文档；启动时后台预热模型，首次翻译无需等待模型装载；翻译时保护代码块与专有名词，仅翻译代码块注释
 - **即时下载反馈**：点击下载立即进入准备任务，显示解析、探测和连接阶段，可取消或重试
 - **应用内更新**：只与本仓库 GitHub 最新 Release 比较，更新包在应用内加速下载，完成后调起安装
 
@@ -87,12 +87,12 @@ $p.ExitCode
 
 | 产物 | 说明 |
 | --- | --- |
-| `InkFetch-3.4.0-beta.9-android-universal.apk` | 通用 APK，不确定机型时选这个 |
-| `InkFetch-3.4.0-beta.9-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
-| `InkFetch-3.4.0-beta.9-android-armeabi-v7a.apk` | 较老的 32 位设备 |
-| `InkFetch-3.4.0-beta.9-android-x86_64.apk` | 模拟器 / x86 设备 |
-| `InkFetch-3.4.0-beta.9-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
-| `InkFetch-3.4.0-beta.9-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
+| `InkFetch-3.4.0-beta.10-android-universal.apk` | 通用 APK，不确定机型时选这个 |
+| `InkFetch-3.4.0-beta.10-android-arm64-v8a.apk` | 现代 Android 设备（体积更小） |
+| `InkFetch-3.4.0-beta.10-android-armeabi-v7a.apk` | 较老的 32 位设备 |
+| `InkFetch-3.4.0-beta.10-android-x86_64.apk` | 模拟器 / x86 设备 |
+| `InkFetch-3.4.0-beta.10-windows-x64-setup.exe` | Windows 安装版，含开始菜单与卸载入口 |
+| `InkFetch-3.4.0-beta.10-windows-x64.exe` | Windows 单文件便携版，复制后直接运行，无需旁边的 DLL 或 data 目录 |
 
 每个 Release 附带 `SHA256SUMS.txt`，可用 `sha256sum -c SHA256SUMS.txt` 校验下载结果。
 

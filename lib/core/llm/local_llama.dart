@@ -34,6 +34,7 @@ Future<LocalLlamaLoad> loadLocalLlama({
   required int contextSize,
   int batchSize = 512,
   int microBatchSize = 256,
+  bool preferGpu = true,
 }) async {
   final cores = Platform.numberOfProcessors;
   // 安卓/iOS 的八核多为大小核；线程数超过性能核（通常 4 个）时每个 token
@@ -41,7 +42,9 @@ Future<LocalLlamaLoad> loadLocalLlama({
   final maxThreads = Platform.isAndroid || Platform.isIOS ? 4 : 12;
   final threads = math.max(1, math.min(maxThreads, cores));
 
-  final plans = await _discoverGpuPlans();
+  final plans = preferGpu
+      ? await _discoverGpuPlans()
+      : const <_GpuPlan>[];
   for (final plan in plans) {
     try {
       final engine = await _loadWithParams(

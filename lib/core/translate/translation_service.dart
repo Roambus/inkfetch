@@ -223,7 +223,7 @@ class TranslationService {
       final error = settings.validationError();
       if (error != null) throw TranslationException(error);
     } else {
-      // Hy-MT1.5-1.8B 支持多语言互译；块级语言检测由 MarkdownTranslator 完成，
+      // Hy-MT3-1.8B 支持 100 余种语言互译；块级语言检测由 MarkdownTranslator 完成，
       // 已是中文的文档在入口处就会直接返回。
       // 已预热/加载过引擎时不必每次再探测模型文件。
       if (_offlineEngine == null && !await modelManager.isReady()) {
