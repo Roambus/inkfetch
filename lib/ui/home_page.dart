@@ -6,6 +6,7 @@ import '../core/discovery.dart';
 import '../core/github_release.dart';
 import '../core/models.dart';
 import '../core/site_parser.dart';
+import '../core/translate/offline_model.dart';
 import '../state/app_controller.dart';
 import '../state/translation_controller.dart';
 import 'document_card.dart';
@@ -581,6 +582,7 @@ class _HomePageState extends State<HomePage> {
                   if (result.aiQueries.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     _AiPlanChips(
+                      controller: c,
                       intent: result.aiIntent ?? '',
                       queries: result.aiQueries,
                       source: result.aiSource ?? '',
@@ -793,28 +795,54 @@ class _QuickChip extends StatelessWidget {
   }
 }
 
-/// AI 搜索的计划条：意图摘要 + 实际使用的中英关键词徽章。
+/// AI 搜索的计划条：意图摘要 + 实际使用的中英关键词徽章 + 启用 AI 的
+/// 行内入口（未启用语义理解且未下载模型时显示，下载完成后自动重搜）。
 class _AiPlanChips extends StatelessWidget {
+  final AppController controller;
   final String intent;
   final List<String> queries;
   final String source;
   final bool refining;
 
   const _AiPlanChips({
+    required this.controller,
     required this.intent,
     required this.queries,
     required this.source,
     required this.refining,
   });
 
+  Future<void> _enableAi() async {
+    final c = controller;
+    if (c.aiSearch.isDownloading) return;
+    try {
+      await c.aiSearch.downloadModel();
+      final query = c.searchQuery.trim();
+      if (query.isNotEmpty) await c.searchAi(query);
+    } catch (error) {
+      c.notify('AI 搜索模型下载失败：$error');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final label = switch (source) {
       'model' => 'AI 理解',
+      'translation' => '翻译扩写',
       _ => '关键词匹配（未启用语义理解）',
     };
     final busy = refining ? ' · 正在优化搜索词…' : '';
+    final ai = controller.aiSearch;
+    final status = ai.modelStatus;
+    final downloading =
+        ai.isDownloading ||
+        status.state == OfflineModelState.downloading ||
+        status.state == OfflineModelState.verifying ||
+        status.state == OfflineModelState.extracting;
+    final showEnableCta =
+        source != 'model' && status.state != OfflineModelState.ready;
+    final progress = status.progress;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -842,6 +870,30 @@ class _AiPlanChips extends StatelessWidget {
             child: Text(
               query,
               style: TextStyle(fontSize: 11, color: palette.muted),
+            ),
+          ),
+        if (showEnableCta)
+          TextButton.icon(
+            key: const ValueKey('ai-plan-enable-cta'),
+            onPressed: downloading ? null : _enableAi,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 11.5),
+            ),
+            icon: downloading
+                ? const SizedBox(
+                    width: 11,
+                    height: 11,
+                    child: CircularProgressIndicator(strokeWidth: 1.6),
+                  )
+                : const Icon(Icons.auto_awesome_rounded, size: 13),
+            label: Text(
+              downloading
+                  ? '正在下载 AI 模型${progress != null ? ' ${(progress * 100).round()}%' : '…'}'
+                  : '启用 AI 理解（下载 533MB 模型）',
             ),
           ),
       ],

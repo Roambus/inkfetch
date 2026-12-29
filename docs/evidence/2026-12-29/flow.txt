@@ -1,0 +1,16 @@
+[12:30:51.051] start user=Shadow session=28
+[12:30:51.088] launched pid=25528
+[12:31:01.243] shot 10-home.png bytes=263554
+[12:31:01.385] uia flow-home count=35
+[12:31:02.365] uia flow-home count=35
+[12:31:02.465] edits=2
+[12:31:02.511] ValuePattern failed: Exception calling "SetValue" with "1" argument(s): "无法执行操作。"
+[12:31:03.838] SendKeys typed
+[12:31:04.581] shot 11-typed.png bytes=272487
+[12:31:04.686] uia flow-typed count=36
+[12:31:06.770] shot 12-searching.png bytes=246739
+[12:31:06.822] uia flow-searching count=22
+[12:31:18.862] shot 13-results.png bytes=259691
+[12:31:19.019] uia flow-results count=45
+[12:31:19.020] closing pid=25528
+[12:31:21.033] done

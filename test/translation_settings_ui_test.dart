@@ -57,7 +57,11 @@ void main() {
       cache: TranslationCache(store: store),
       apiEngineFactory: (_) => _FakeEngine(),
     );
-    final controller = TranslationController(store: store, service: service)
+    final controller = TranslationController(
+      store: store,
+      service: service,
+      mobileOverride: false,
+    )
       ..loaded = true
       ..settings = TranslationSettings();
     addTearDown(controller.dispose);
@@ -76,8 +80,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('翻译'), findsOneWidget);
-    expect(find.text('下载离线模型'), findsOneWidget);
+    // 默认是免密钥的内置公共翻译，不再展示离线模型下载；桌面端切到离线
+    // 翻译时才显示模型下载入口。
+    expect(find.text('内置公共翻译（免密钥）'), findsWidgets);
+    expect(find.text('下载离线模型'), findsNothing);
     expect(find.byKey(const ValueKey('translation-save-test')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('translation-provider')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('离线翻译（Hy-MT3-1.8B）').last);
+    await tester.pumpAndSettle();
+    expect(find.text('下载离线模型'), findsOneWidget);
 
     // 切到 OpenAI 兼容接口。
     await tester.tap(find.byKey(const ValueKey('translation-provider')));
@@ -112,7 +125,11 @@ void main() {
       cache: TranslationCache(store: store),
       apiEngineFactory: (_) => _FakeEngine(),
     );
-    final controller = TranslationController(store: store, service: service)
+    final controller = TranslationController(
+      store: store,
+      service: service,
+      mobileOverride: false,
+    )
       ..loaded = true
       ..settings = TranslationSettings();
     addTearDown(controller.dispose);
@@ -164,7 +181,11 @@ void main() {
       cache: TranslationCache(store: store),
       apiEngineFactory: (_) => _FakeEngine(),
     );
-    final controller = TranslationController(store: store, service: service)
+    final controller = TranslationController(
+      store: store,
+      service: service,
+      mobileOverride: false,
+    )
       ..loaded = true
       ..settings = TranslationSettings();
     addTearDown(controller.dispose);
@@ -187,8 +208,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('translation-save-test')));
     await tester.pumpAndSettle();
-    expect(find.text('请填写 DeepL Auth Key'), findsOneWidget);
-    expect(controller.settings.provider, TranslationProvider.offline);
+    expect(find.text('请填写 DeepL Auth Key'), findsWidgets);
+    expect(controller.settings.provider, TranslationProvider.publicWeb);
     expect(await store.read(TranslationSettingsStore.storageKey), isNull);
   });
 }

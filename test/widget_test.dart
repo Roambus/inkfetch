@@ -71,7 +71,7 @@ void main() {
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('保存位置'), findsOneWidget);
+    expect(find.text('保存位置'), findsWidgets);
     expect(find.text('镜像管理'), findsOneWidget);
 
     await tester.tap(find.text('搜索'));

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
@@ -23,12 +24,17 @@ class TranslationCache {
   /// 进程内保留的段落译文条数；足够覆盖常见 README 的重复段落。
   static const int maxParagraphMemoryEntries = 2000;
 
+  /// 段落翻译记忆磁盘上限；超出后淘汰最久未使用的条目。
+  static const int maxParagraphDiskEntries = 4000;
+
   final KeyValueStore _store;
   final int maxEntries;
 
   List<String>? _docIndex;
   final LinkedHashMap<String, String> _docMemory = LinkedHashMap();
   final LinkedHashMap<String, String> _paragraphMemory = LinkedHashMap();
+  bool _paragraphsLoaded = false;
+  Future<void>? _loadingParagraphs;
 
   TranslationCache({KeyValueStore? store, this.maxEntries = 30})
     : _store = store ?? defaultKeyValueStore();
@@ -119,50 +125,112 @@ class TranslationCache {
     return 0;
   }
 
+  String _paragraphKey(String signature, String text) {
+    final hash = sha256.convert(utf8.encode('$signature\n$text')).toString();
+    return '$_tmPrefix$hash';
+  }
+
+  /// 首次访问段落记忆时一次性读入所有 TM 条目，之后全部命中走内存，
+  /// 不再每段文本都发起一次平台存储读。
+  Future<void> _ensureParagraphsLoaded() async {
+    if (_paragraphsLoaded) return;
+    final loading = _loadingParagraphs ??= _loadParagraphs();
+    await loading;
+  }
+
+  Future<void> _loadParagraphs() async {
+    try {
+      final all = await _store.readAll(prefix: _tmPrefix);
+      for (final entry in all.entries) {
+        try {
+          final decoded = jsonDecode(entry.value);
+          if (decoded is Map && decoded['t'] is String) {
+            _paragraphMemory[entry.key] = decoded['t'] as String;
+          }
+        } catch (_) {}
+      }
+      _trimParagraphMemory();
+    } catch (_) {
+    } finally {
+      _paragraphsLoaded = true;
+    }
+  }
+
+  void _trimParagraphMemory() {
+    while (_paragraphMemory.length > maxParagraphDiskEntries) {
+      final oldest = _paragraphMemory.keys.first;
+      _paragraphMemory.remove(oldest);
+      unawaited(_removeQuietly(oldest));
+    }
+  }
+
+  Future<void> _removeQuietly(String key) async {
+    try {
+      await _store.remove(key);
+    } catch (_) {}
+  }
+
   /// 段落级翻译记忆命中。
   Future<String?> getParagraph(String signature, String text) async {
-    final key = sha256.convert(utf8.encode('$signature\n$text')).toString();
+    await _ensureParagraphsLoaded();
+    final key = _paragraphKey(signature, text);
     final cached = _paragraphMemory.remove(key);
-    if (cached != null) {
-      _paragraphMemory[key] = cached;
-      return cached;
-    }
-    try {
-      final raw = await _store.read('$_tmPrefix$key');
-      if (raw == null || raw.isEmpty) return null;
-      final decoded = jsonDecode(raw);
-      if (decoded is Map && decoded['t'] is String) {
-        _rememberParagraph(key, decoded['t'] as String);
-        return decoded['t'] as String;
+    if (cached == null) return null;
+    _paragraphMemory[key] = cached;
+    return cached;
+  }
+
+  /// 批量读取段落译文：顺序与 [texts] 一致，未命中为 null。
+  Future<List<String?>> getParagraphs(
+    String signature,
+    List<String> texts,
+  ) async {
+    if (texts.isEmpty) return const [];
+    await _ensureParagraphsLoaded();
+    final result = List<String?>.filled(texts.length, null);
+    for (var i = 0; i < texts.length; i++) {
+      final key = _paragraphKey(signature, texts[i]);
+      final cached = _paragraphMemory.remove(key);
+      if (cached != null) {
+        _paragraphMemory[key] = cached;
+        result[i] = cached;
       }
-    } catch (_) {}
-    return null;
+    }
+    return result;
   }
 
   Future<void> putParagraph(
     String signature,
     String text,
     String translation,
-  ) async {
-    try {
-      if (translation.length > 20000) return;
-      final key = sha256.convert(utf8.encode('$signature\n$text')).toString();
-      _rememberParagraph(key, translation);
-      await _store.write(
-        '$_tmPrefix$key',
-        jsonEncode({
-          't': translation,
-          'savedAt': DateTime.now().toIso8601String(),
-        }),
-      );
-    } catch (_) {}
-  }
+  ) => putParagraphs(signature, {text: translation});
 
-  void _rememberParagraph(String key, String translation) {
-    _paragraphMemory.remove(key);
-    _paragraphMemory[key] = translation;
-    while (_paragraphMemory.length > maxParagraphMemoryEntries) {
-      _paragraphMemory.remove(_paragraphMemory.keys.first);
+  /// 批量写入段落译文；同一 chunk 的译文集中落盘，避免重复写与逐条 IO。
+  Future<void> putParagraphs(
+    String signature,
+    Map<String, String> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    await _ensureParagraphsLoaded();
+    for (final entry in entries.entries) {
+      final translation = entry.value;
+      if (translation.length > 20000 || entry.key.isEmpty) continue;
+      final key = _paragraphKey(signature, entry.key);
+      final isNew = !_paragraphMemory.containsKey(key);
+      _paragraphMemory.remove(key);
+      _paragraphMemory[key] = translation;
+      if (isNew && _paragraphMemory.length > maxParagraphDiskEntries) {
+        _trimParagraphMemory();
+      }
+      try {
+        await _store.write(
+          key,
+          jsonEncode({
+            't': translation,
+            'savedAt': DateTime.now().toIso8601String(),
+          }),
+        );
+      } catch (_) {}
     }
   }
 
@@ -176,6 +244,8 @@ class TranslationCache {
       index.clear();
       _docMemory.clear();
       _paragraphMemory.clear();
+      _paragraphsLoaded = false;
+      _loadingParagraphs = null;
       // 一并清掉段落翻译记忆。
       final all = await _store.readAll(prefix: _tmPrefix);
       for (final key in all.keys) {

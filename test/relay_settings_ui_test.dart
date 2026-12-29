@@ -49,7 +49,11 @@ void main() {
     expect(find.text('未配置'), findsOneWidget);
 
     // 输入框初始为空——没有任何预置地址。
-    final field = tester.widget<TextField>(find.byType(TextField));
+    final relayField = find.descendant(
+      of: find.byKey(const ValueKey('relay-url-field')),
+      matching: find.byType(TextField),
+    );
+    final field = tester.widget<TextField>(relayField);
     expect(field.controller?.text ?? '', isEmpty);
 
     // 两个动作都在。
@@ -62,7 +66,10 @@ void main() {
     await pumpSettings(tester, controller);
 
     await tester.enterText(
-      find.byType(TextField),
+      find.descendant(
+        of: find.byKey(const ValueKey('relay-url-field')),
+        matching: find.byType(TextField),
+      ),
       'https://relay.example.com/',
     );
     await tester.pumpAndSettle();
@@ -81,7 +88,13 @@ void main() {
     final controller = AppController();
     await pumpSettings(tester, controller);
 
-    await tester.enterText(find.byType(TextField), 'relay.example.com');
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('relay-url-field')),
+        matching: find.byType(TextField),
+      ),
+      'relay.example.com',
+    );
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存'));
     await tester.pumpAndSettle();
@@ -108,6 +121,19 @@ void main() {
     expect(controller.relayTestResult!.error, contains('未配置'));
     // 没有卡在「测试中」。
     expect(controller.testingRelay, isFalse);
+  });
+
+  testWidgets('设置页「翻译」分区确实挂载翻译源设置卡片', (tester) async {
+    final controller = AppController();
+    await pumpSettings(tester, controller);
+
+    final nav = find.byKey(const ValueKey('settings-nav-2'));
+    await tester.tap(nav.evaluate().isNotEmpty ? nav : find.byKey(const ValueKey('settings-chip-2')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('翻译源'), findsOneWidget);
+    expect(find.text('内置公共翻译（免密钥）'), findsOneWidget);
+    expect(find.text('保存并测试'), findsOneWidget);
   });
 
   testWidgets('加速页未配置中转时给出明确状态，不显示不可达', (tester) async {

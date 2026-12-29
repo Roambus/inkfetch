@@ -12,6 +12,11 @@ abstract class TranslationEngine {
   Future<void> dispose() async {}
 }
 
+/// 支持外部中止在途请求的引擎（在线 API 用）。取消翻译时由流水线调用。
+abstract class AbortableTranslationEngine {
+  void abort();
+}
+
 /// 翻译取消令牌：用于卡片上的「取消」按钮尽早停止后续批次与在途推理。
 class TranslationCancelToken {
   bool _cancelled = false;

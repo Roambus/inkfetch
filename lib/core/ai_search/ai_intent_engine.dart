@@ -117,7 +117,7 @@ class AiIntentEngine {
           await for (final chunk in engine.generate(
             rendered.prompt,
             params: const GenerationParams(
-              maxTokens: 320,
+              maxTokens: 512,
               temp: 0.15,
               topK: 20,
               topP: 0.8,

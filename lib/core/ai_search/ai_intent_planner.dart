@@ -55,8 +55,8 @@ class AiSearchPlan {
   /// 英文关键词。
   final String en;
 
-  /// 计划来源：`model`（本地模型）、`heuristic`（规则兜底）或
-  /// `heuristic-fallback`（模型失败后的字面兜底）。
+  /// 计划来源：`model`（本地模型）、`translation`（模型未就绪时用在线
+  /// 翻译扩写关键词）、`heuristic`（规则兜底）或 `heuristic-fallback`。
   final String source;
 
   /// 模型对用户真实需求的完整复述。
@@ -178,7 +178,55 @@ bool isNaturalLanguageQuery(String input) {
       han++;
     }
   }
-  return han >= 2;
+  if (han >= 2) return true;
+  // 英文自然语言：不是两三个关键词，而是带请求/描述结构的完整短语。
+  // 例：`best open source local image generation ui with comfyui support`
+  // 或 `how to download videos on android`。这类输入如果只做字面 AND
+  // 搜索几乎必然零命中，需要进入意图分析/关键词扩写路径。
+  final words = lower
+      .split(RegExp(r'[^a-z0-9+#._-]+'))
+      .where((w) => w.isNotEmpty)
+      .toList();
+  if (words.length < 4) return false;
+  const cues = {
+    'best',
+    'how',
+    'to',
+    'for',
+    'with',
+    'that',
+    'which',
+    'can',
+    'i',
+    'my',
+    'need',
+    'want',
+    'good',
+    'looking',
+    'find',
+    'recommend',
+    'recommendation',
+    'local',
+    'offline',
+    'free',
+    'support',
+    'supports',
+    'using',
+    'without',
+    'open',
+    'source',
+    'tool',
+    'app',
+    'software',
+    'library',
+    'framework',
+    'ui',
+    'android',
+    'windows',
+    'linux',
+  };
+  final cueHits = words.where(cues.contains).length;
+  return cueHits >= 2 || words.length >= 7;
 }
 
 /// 引导词：出现在句首时对理解意图没有帮助，直接去掉。
@@ -210,7 +258,37 @@ const Map<String, String> _zhEnTerms = {
   '截图': 'screenshot',
   '壁纸': 'wallpaper',
   '绘画': 'painting',
-  '画画': 'painting',
+  '生图': 'image generation',
+  '图片生成': 'image generation',
+  '图像生成': 'image generation',
+  '文生图': 'text to image',
+  '图生图': 'image to image',
+  '生视频': 'video generation',
+  '视频生成': 'video generation',
+  '文生视频': 'text to video',
+  '模型': 'model',
+  '大语言模型': 'llm',
+  '推理框架': 'inference framework',
+  '部署': 'deployment',
+  '本地部署': 'local deployment',
+  '本地': 'local',
+  '离线': 'offline',
+  '离线翻译': 'offline translation',
+  '生成': 'generation',
+  '界面': 'ui',
+  '前端': 'frontend',
+  '后端': 'backend',
+  '客户端': 'client',
+  '移动端': 'mobile',
+  '手机端': 'mobile',
+  '量化': 'quantization',
+  '种子': 'torrent',
+  '磁力': 'magnet',
+  '便携': 'portable',
+  '配置': 'config',
+  '语音转文字': 'speech to text',
+  '文字转语音': 'text to speech',
+  '安卓应用': 'android app',
   '绘图': 'drawing',
   '作图': 'drawing',
   '动画': 'animation',
@@ -376,11 +454,66 @@ const Map<String, String> _categoryFallbacks = {
   '平台': 'platform',
 };
 
+/// 英文停用词/请求词：提取搜索关键词时直接丢弃。
+const Set<String> _enStopWords = {
+  'a', 'an', 'the', 'and', 'or', 'but', 'if', 'then', 'so', 'of', 'in', 'on',
+  'at', 'to', 'for', 'with', 'without', 'from', 'by', 'as', 'is', 'are', 'was',
+  'were', 'be', 'been', 'being', 'am', 'do', 'does', 'did', 'doing', 'have',
+  'has', 'had', 'having', 'i', 'me', 'my', 'we', 'our', 'you', 'your', 'it',
+  'its', 'they', 'them', 'their', 'this', 'that', 'these', 'those', 'there',
+  'here', 'what', 'which', 'who', 'whom', 'whose', 'when', 'where', 'why',
+  'how', 'can', 'could', 'should', 'would', 'will', 'shall', 'may', 'might',
+  'must', 'need', 'want', 'wanted', 'looking', 'find', 'search', 'searching',
+  'recommend', 'recommendation', 'recommendations', 'suggest', 'suggestion',
+  'best', 'good', 'great', 'top', 'nice', 'simple', 'easy', 'easiest', 'fast',
+  'fastest', 'open', 'source', 'free', 'tool', 'tools', 'app', 'apps',
+  'application', 'applications', 'software', 'program', 'programs', 'project',
+  'projects', 'library', 'libraries', 'framework', 'frameworks', 'system',
+  'platform', 'please', 'help', 'show', 'give', 'github', 'use', 'using',
+  'used', 'supports', 'support', 'supported', 'supporting', 'something',
+};
+
+List<String> _extractEnglishKeywords(String text, {int limit = 8}) {
+  final lower = text.toLowerCase().replaceAll(RegExp(r"['’]s\b"), '');
+  final tokens = lower
+      .split(RegExp(r'[^a-z0-9+#.]+'))
+      .map((token) => token.replaceAll(RegExp(r'^[.\-]+|[.\-]+$'), ''))
+      .where((token) => token.isNotEmpty && token.length > 1)
+      .where((token) => !_enStopWords.contains(token))
+      .toList();
+  final seen = <String>{};
+  final out = <String>[];
+  for (final token in tokens) {
+    if (!seen.add(token)) continue;
+    out.add(token);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 /// 启发式规划：去掉引导词、按标点与停用词切分，再查中英对照表。
 ///
 /// 模型未下载或加载失败时仍然给出一组可用的中英关键词，保证点击即搜。
+/// 纯英文自然语言输入会提取停用词之外的关键词，而不是整体直搜。
 AiSearchPlan heuristicPlan(String query) {
   final raw = query.trim();
+  final hasHan = RegExp(r'[\u3400-\u4DBF\u4E00-\u9FFF]').hasMatch(raw);
+  if (!hasHan) {
+    final keywords = _extractEnglishKeywords(raw);
+    final fallback = raw
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .take(4)
+        .join(' ');
+    final en = keywords.isEmpty ? fallback : keywords.join(' ');
+    return AiSearchPlan(
+      intent: raw,
+      zh: '',
+      en: en.isEmpty ? 'github' : en,
+      source: 'heuristic',
+    );
+  }
   var zh = raw
       .replaceAll(_leadingFillers, '')
       .replaceAll(_trailingFillers, '')
@@ -446,6 +579,38 @@ AiSearchPlan heuristicPlan(String query) {
     source: 'heuristic',
   );
 }
+
+/// 模型未就绪时的语义增强规划：用在线翻译把整句需求翻成英文，再提取
+/// 英文技术关键词与词典命中的词合并，替代“只靠词典/字面”的启发式结果。
+AiSearchPlan heuristicPlanWithTranslation(
+  String query,
+  String englishTranslation,
+) {
+  final base = heuristicPlan(query);
+  final translated = _extractEnglishKeywords(englishTranslation);
+  if (translated.isEmpty) return base;
+  final existing = base.en
+      .split(' ')
+      .where((word) => word.isNotEmpty && word != 'github')
+      .toList();
+  final seen = {...existing.map((word) => word.toLowerCase())};
+  final merged = [...existing];
+  for (final word in translated) {
+    if (seen.add(word.toLowerCase())) merged.add(word);
+    if (merged.length >= 10) break;
+  }
+  if (merged.isEmpty) return base;
+  return AiSearchPlan(
+    intent: base.intent,
+    zh: base.zh,
+    en: merged.join(' '),
+    source: 'translation',
+  );
+}
+
+/// 供 AI 搜索在模型未就绪时做翻译扩写：返回可读的英文短语。
+String englishKeywordsForTranslation(String text) =>
+    _extractEnglishKeywords(text, limit: 10).join(' ');
 
 /// GitHub 仓库搜索里纯属“类别词”的英文词：单独出现会让查询过宽或过窄，
 /// 组装查询时在没有更具体词的前提下剔除。

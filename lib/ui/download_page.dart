@@ -191,10 +191,14 @@ class TransfersPage extends StatefulWidget {
 
 class _TransfersPageState extends State<TransfersPage> {
   final ScrollController _taskChips = ScrollController();
+  final Map<String, GlobalKey> _chipKeys = {};
   String? _lastSelectedId;
   int _lastTaskCount = 0;
 
   AppController get c => widget.controller;
+
+  GlobalKey _chipKeyFor(String taskId) =>
+      _chipKeys.putIfAbsent(taskId, () => GlobalKey());
 
   @override
   void dispose() {
@@ -208,16 +212,18 @@ class _TransfersPageState extends State<TransfersPage> {
     if (selectedId == _lastSelectedId && count == _lastTaskCount) return;
     _lastSelectedId = selectedId;
     _lastTaskCount = count;
+    // 清理已删除任务的定位 key，避免长时间使用后无限增长。
+    final aliveIds = c.tasks.map((task) => task.taskId).toSet();
+    _chipKeys.removeWhere((id, _) => !aliveIds.contains(id));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_taskChips.hasClients) return;
-      final index = c.tasks.indexWhere((task) => task.taskId == selectedId);
-      if (index < 0) return;
-      final target = (index * 128.0).clamp(
-        0.0,
-        _taskChips.position.maxScrollExtent,
-      );
-      _taskChips.animateTo(
-        target,
+      final key = _chipKeys[selectedId];
+      final chipContext = key?.currentContext;
+      if (chipContext == null) return;
+      // 按 chip 的实际布局宽度居中滚入视口，不再用固定 128px 估算位置。
+      Scrollable.ensureVisible(
+        chipContext,
+        alignment: 0.5,
         duration: Motion.durationOf(context, Motion.base),
         curve: Motion.out,
       );
@@ -226,16 +232,46 @@ class _TransfersPageState extends State<TransfersPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 进度 heartbeat 走独立 notifier；控制器只在低频结构变化时通知外壳。
+    // 只有控制器低频结构通知（任务增删、阶段变化、设置变更）重建整页；
+    // 300ms 一次的进度心跳由下方各叶子 ValueListenableBuilder 局部消费。
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => _buildTransfersPage(context),
+    );
+  }
+
+  Widget _buildProgressArea(BuildContext context) {
     return ValueListenableBuilder<DownloadSnapshot?>(
       valueListenable: c.downloadProgress,
-      builder: (context, _, __) => _buildTransfersPage(context),
+      builder: (context, snapshot, _) {
+        final current = snapshot ?? c.snapshot;
+        if (current == null) return _buildEmpty(context);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildProgress(context, current),
+            if (c.copyingToFolder) ...[
+              const SizedBox(height: 12),
+              _buildCopy(context),
+            ],
+            if (current.notice != null) ...[
+              const SizedBox(height: 12),
+              _buildNotice(context, current.notice!),
+            ],
+            if (current.error != null) ...[
+              const SizedBox(height: 12),
+              _buildTaskError(context, current),
+            ],
+            const SizedBox(height: 12),
+            _buildSites(context, current),
+          ],
+        );
+      },
     );
   }
 
   Widget _buildTransfersPage(BuildContext context) {
     _scheduleSelectedChipScroll();
-    final snapshot = c.snapshot;
     return LayoutBuilder(
       builder: (context, constraints) {
         final pad = constraints.maxWidth < 600 ? 18.0 : 32.0;
@@ -247,43 +283,34 @@ class _TransfersPageState extends State<TransfersPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  PageHead(
-                    title: '传输',
-                    subtitle: snapshot == null
-                        ? '当前没有下载。回到搜索粘贴一个链接即可开始。'
-                        : '进度、来源分配与分片状态。',
-                    trailing: snapshot == null
-                        ? null
-                        : StatusChip(phase: snapshot.phase),
+                  ValueListenableBuilder<DownloadSnapshot?>(
+                    valueListenable: c.downloadProgress,
+                    builder: (context, snapshot, _) {
+                      final headSnapshot = snapshot ?? c.snapshot;
+                      return PageHead(
+                        title: '传输',
+                        subtitle: headSnapshot == null
+                            ? '当前没有下载。回到搜索粘贴一个链接即可开始。'
+                            : '进度、来源分配与分片状态。',
+                        trailing: headSnapshot == null
+                            ? null
+                            : StatusChip(phase: headSnapshot.phase),
+                      );
+                    },
                   ),
                   const SizedBox(height: 20),
                   if (c.tasks.isNotEmpty) ...[
-                    _buildTaskSwitcher(context),
+                    ValueListenableBuilder<DownloadSnapshot?>(
+                      valueListenable: c.downloadProgress,
+                      builder: (context, _, _) => _buildTaskSwitcher(context),
+                    ),
                     const SizedBox(height: 12),
                   ],
                   if (c.pendingNetworkConfirmation != null) ...[
                     _buildNetworkGate(context),
                     const SizedBox(height: 12),
                   ],
-                  if (snapshot == null)
-                    _buildEmpty(context)
-                  else ...[
-                    _buildProgress(context, snapshot),
-                    if (c.copyingToFolder) ...[
-                      const SizedBox(height: 12),
-                      _buildCopy(context),
-                    ],
-                    if (snapshot.notice != null) ...[
-                      const SizedBox(height: 12),
-                      _buildNotice(context, snapshot.notice!),
-                    ],
-                    if (snapshot.error != null) ...[
-                      const SizedBox(height: 12),
-                      _buildTaskError(context, snapshot),
-                    ],
-                    const SizedBox(height: 12),
-                    _buildSites(context, snapshot),
-                  ],
+                  _buildProgressArea(context),
                   if (c.queuedUrls.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     _buildQueue(context),
@@ -346,7 +373,7 @@ class _TransfersPageState extends State<TransfersPage> {
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: _TaskChip(
-                      key: ValueKey('task-${task.taskId}'),
+                      key: _chipKeyFor(task.taskId),
                       task: task,
                       selected: task.taskId == c.selectedTaskId,
                       onSelected: () {

@@ -27,6 +27,15 @@ class TranslationController extends ChangeNotifier {
   OfflineDownloadCancelToken? _modelCancelToken;
   bool _downloading = false;
 
+  /// 测试可强制模拟移动端；默认按真实运行平台判断。
+  final bool? mobileOverride;
+
+  /// 移动端（Android/iOS）不再提供本地离线模型翻译。
+  bool get isMobile =>
+      mobileOverride ??
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
   TranslationController({
     KeyValueStore? store,
     TranslationSettingsStore? settingsStore,
@@ -36,6 +45,7 @@ class TranslationController extends ChangeNotifier {
     ApiEngineFactory? apiEngineFactory,
     OfflineEngineFactory? offlineEngineFactory,
     TranslationService? service,
+    this.mobileOverride,
   }) : _settingsStore =
            settingsStore ?? TranslationSettingsStore(store: store) {
     _modelManager = modelManager ?? OfflineModelManager();
@@ -65,10 +75,20 @@ class TranslationController extends ChangeNotifier {
   Future<void> _load() async {
     try {
       settings = await _settingsStore.load();
-      // 模型已整体切换为 Hy-MT3 1.25-bit，顺带删除旧 Hy-MT1.5 模型释放空间。
-      await _modelManager.purgeLegacyModels();
-      await refreshModelStatus(notify: false);
-      _warmOfflineIfReady();
+      if (isMobile) {
+        // 移动端彻底移除离线翻译：旧版本保存的 offline 设置自动迁移到
+        // 内置免密钥公共翻译，本地不保留 440MB 模型与推理运行时。
+        if (settings.provider == TranslationProvider.offline) {
+          settings.provider = TranslationProvider.publicWeb;
+          await _settingsStore.save(settings);
+        }
+        modelStatus = const OfflineModelStatus(OfflineModelState.missing);
+      } else {
+        // 模型已整体切换为 Hy-MT3 1.25-bit，顺带删除旧 Hy-MT1.5 模型释放空间。
+        await _modelManager.purgeLegacyModels();
+        await refreshModelStatus(notify: false);
+        _warmOfflineIfReady();
+      }
     } finally {
       loaded = true;
       _loadFuture = null;
@@ -76,9 +96,10 @@ class TranslationController extends ChangeNotifier {
     }
   }
 
-  /// 用户默认走离线翻译且模型已下载时，启动即后台加载模型。
+  /// 用户主动选择离线翻译且模型已下载时，启动即后台加载模型。
   /// 这样首次点击「翻译」时直接推理，不再现场等待几百 MB 的模型装载。
   void _warmOfflineIfReady() {
+    if (isMobile) return;
     if (settings.provider == TranslationProvider.offline &&
         modelStatus.state == OfflineModelState.ready) {
       unawaited(service.warmUpOffline());
@@ -101,14 +122,20 @@ class TranslationController extends ChangeNotifier {
     void Function(String translated)? onPartial,
   }) async {
     await ensureLoaded();
-    if (settings.provider == TranslationProvider.offline &&
-        !await _modelManager.isReady()) {
-      // 模型按需下载：首次点击离线翻译时自动下载，完成后立即继续翻译。
-      onProgress?.call('首次使用离线翻译，正在准备模型…');
-      onStructuredProgress?.call(
-        const TranslationProgress(phase: TranslationPhase.preparing),
-      );
-      await _downloadModelOnce(onProgress: onProgress);
+    if (settings.provider == TranslationProvider.offline) {
+      if (isMobile) {
+        throw const TranslationException(
+          '移动端已移除本地离线翻译，请改用内置公共翻译',
+        );
+      }
+      if (!await _modelManager.isReady()) {
+        // 不再在点「翻译」时静默下载 1.3GB 模型；必须由用户在设置页
+        // 明确点击下载并二次确认。
+        throw const TranslationException(
+          '离线翻译模型尚未下载，请在「设置 → 翻译」手动下载（约 1.3GB），'
+          '或切换到内置公共翻译（免密钥）',
+        );
+      }
     }
     return service.translateMarkdown(
       markdown: markdown,
@@ -119,6 +146,28 @@ class TranslationController extends ChangeNotifier {
       onStructuredProgress: onStructuredProgress,
       onPartial: onPartial,
     );
+  }
+
+  /// 模型不可用时，用内置在线翻译把用户需求翻成英文短语，供 AI 搜索扩写
+  /// 关键词；仅内置免密钥渠道支持，失败或超时返回 null（不阻塞搜索）。
+  Future<String?> translateQueryToEnglish(String query) async {
+    try {
+      await ensureLoaded();
+      if (settings.provider != TranslationProvider.publicWeb) return null;
+      if (settings.validationError() != null) return null;
+      final translated = await service
+          .translatePlainText(
+            text: query,
+            settings: settings,
+            sourceLang: 'auto',
+            targetLang: 'en',
+          )
+          .timeout(const Duration(seconds: 4));
+      final trimmed = translated.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<String> testConnection([TranslationSettings? candidate]) async {

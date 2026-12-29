@@ -1,0 +1,16 @@
+[12:37:03.671] start user=Shadow session=28
+[12:37:03.705] launched pid=18292
+[12:37:15.161] typed Chinese query chars=13 sendInputEvents=26
+[12:37:15.711] shot 40-ai-typed.png bytes=188501
+[12:37:15.877] uia ai-typed count=42
+[12:37:17.988] shot 41-ai-early.png bytes=172566
+[12:37:18.045] uia ai-early count=22
+[12:37:20.579] shot 42-ai-mid.png bytes=186378
+[12:37:20.695] uia ai-mid count=41
+[12:37:28.735] shot 43-ai-late.png bytes=185256
+[12:37:28.847] uia ai-late count=40
+[12:37:40.890] shot 44-ai-final.png bytes=185256
+[12:37:41.011] uia ai-final count=40
+[12:37:41.012] ai flow elapsed ms=24560
+[12:37:41.016] closing pid=18292
+[12:37:43.032] done

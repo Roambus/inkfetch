@@ -2,12 +2,14 @@ import 'dart:convert';
 
 import 'kv_store.dart';
 import 'models.dart';
+import 'secret_codec.dart';
 
 class AppStore {
   static const _settingsKey = 'inkfetch.settings.v1';
   static const _historyKey = 'inkfetch.history.v1';
   static const _queueKey = 'inkfetch.queue.v1';
   static const _recentReposKey = 'inkfetch.recentRepos.v1';
+  static const _githubTokenKey = 'inkfetch.github.token.v1';
   static const int historyLimit = 80;
 
   final KeyValueStore _kv;
@@ -30,6 +32,18 @@ class AppStore {
         } catch (_) {
           await _kv.preserveCorruptValue(_settingsKey);
         }
+      }
+      // GitHub Token 单独加密保存，不随设置 JSON 明文落盘。
+      final tokenRaw = await _kv.read(_githubTokenKey);
+      if (tokenRaw != null && tokenRaw.isNotEmpty) {
+        var decoded = tokenRaw;
+        if (tokenRaw.startsWith(SecretCodec.prefix)) {
+          final plain = await SecretCodec.unprotect(
+            tokenRaw.substring(SecretCodec.prefix.length),
+          );
+          decoded = plain ?? '';
+        }
+        if (decoded.isNotEmpty) settings.githubToken = decoded;
       }
       final historyRaw = await _kv.read(_historyKey);
       if (historyRaw != null) {
@@ -59,7 +73,23 @@ class AppStore {
   }
 
   Future<void> saveSettings(AppSettings settings) async {
-    await _write(_settingsKey, jsonEncode(settings.toJson()));
+    final json = settings.toJson();
+    // 设置主 JSON 中不留明文 Token；单独加密存储（平台不支持加密时退化为本机 KV）。
+    json.remove('githubToken');
+    await _write(_settingsKey, jsonEncode(json));
+    final token = settings.githubToken.trim();
+    if (token.isEmpty) {
+      try {
+        await _kv.remove(_githubTokenKey);
+      } catch (_) {}
+    } else {
+      var raw = token;
+      try {
+        final encrypted = await SecretCodec.protect(token);
+        if (encrypted != null) raw = '${SecretCodec.prefix}$encrypted';
+      } catch (_) {}
+      await _write(_githubTokenKey, raw);
+    }
   }
 
   Future<void> saveHistory(List<HistoryEntry> history) async {

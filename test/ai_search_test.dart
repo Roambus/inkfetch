@@ -8,6 +8,7 @@ import 'package:inkfetch/core/github_api.dart';
 import 'package:inkfetch/core/kv_store.dart';
 import 'package:inkfetch/core/storage.dart';
 import 'package:inkfetch/core/translate/offline_model.dart';
+import 'package:inkfetch/core/translate/translation_settings.dart';
 import 'package:inkfetch/state/ai_search_controller.dart';
 import 'package:inkfetch/state/app_controller.dart';
 
@@ -500,7 +501,7 @@ void main() {
       expect(plan.en, isNotEmpty);
     });
 
-    test('searchAi 等模型理解完成后再发 GitHub 请求，不再先展示字面结果', () async {
+    test('searchAi 先展示初步结果，再在模型理解完成后用语义查询重搜替换', () async {
       const modelPlan = AiSearchPlan(
         intent: '开源本地笔记软件',
         need: '找一个开源、本地优先的笔记软件',
@@ -554,12 +555,14 @@ void main() {
       );
 
       final pending = controller.search('找一个开源的本地笔记软件');
-      await Future<void>.delayed(Duration.zero);
-      // 模型还没完成理解：界面停在“正在理解需求”，不能先向 GitHub 发请求。
-      expect(controller.searching, isTrue);
-      expect(controller.discoveryResult, isNull);
-      expect(controller.searchPhaseMessage, contains('正在理解需求'));
-      expect(requested, isEmpty);
+      // 模型还没完成理解时：启发式初版已发出并展示，但整体仍处于 AI 搜索中。
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(controller.aiSearching, isTrue);
+      expect(controller.discoveryResult, isNotNull);
+      expect(controller.searching, isFalse);
+      expect(controller.searchPhaseMessage, contains('进一步理解需求'));
+      expect(requested, isNotEmpty);
+      expect(requested, isNot(contains('Obsidian in:name,description')));
 
       ai.planCompleter.complete(modelPlan);
       await pending;
@@ -568,7 +571,6 @@ void main() {
       expect(result.aiSource, 'model');
       expect(result.aiIntent, '开源本地笔记软件');
       expect(result.aiQueries, ['笔记', '同步']);
-      expect(requested.first, 'Obsidian in:name,description');
       expect(requested, isNot(contains('笔记 同步 in:name,description')));
       expect(requested, contains('Obsidian in:name,description'));
       expect(requested, contains('"notes app" in:name,description,readme'));
@@ -591,6 +593,10 @@ void main() {
         aiSearch: ai,
       );
       addTearDown(controller.dispose);
+      // 固定为不触发在线翻译扩写的翻译源，避免测试依赖真实网络。
+      controller.translation.loaded = true;
+      controller.translation.settings = controller.translation.settings.clone()
+        ..provider = TranslationProvider.openai;
       controller.discoveryOverride = GitHubDiscovery(
         cache: DiscoveryCache(store: store),
         apiGet: (url, options) async => GitHubApiResponse(

@@ -11,6 +11,7 @@ import '../core/desktop_window.dart';
 import '../core/discovery.dart';
 import '../core/downloader.dart';
 import '../core/format.dart';
+import '../core/github_api.dart';
 import '../core/ip_pool.dart';
 import '../core/ip_source_bridge.dart';
 import '../core/kv_store.dart';
@@ -20,6 +21,7 @@ import '../core/network_policy.dart';
 import '../core/network_status.dart';
 import '../core/platform.dart';
 import '../core/probe.dart';
+import '../core/source_health.dart';
 import '../core/relay.dart';
 import '../core/resume_store.dart';
 import '../core/scheduler.dart';
@@ -184,6 +186,13 @@ class TaskDeleteResult {
   });
 }
 
+class _ProbeCacheEntry {
+  final ProbeReport report;
+  final DateTime at;
+
+  const _ProbeCacheEntry(this.report, this.at);
+}
+
 class AppController extends ChangeNotifier {
   final AppStore _store;
   final Set<String> _deletingHistoryTaskIds = <String>{};
@@ -205,7 +214,21 @@ class AppController extends ChangeNotifier {
        _networkStatusOverride = networkStatus,
        _networkPolicy = networkPolicy ?? const NetworkPolicy(),
        translation = translation ?? TranslationController(),
-       aiSearch = aiSearch ?? AiSearchController();
+       aiSearch = aiSearch ?? AiSearchController() {
+    // 下载源健康快照跨进程持久化：重启 App 后仍能优先探测上次快线路。
+    SourceHealthRegistry.instance.attachStore(defaultKeyValueStore());
+  }
+
+  /// 30 分钟内的探测结果缓存（按链接 + 探测设置），避免同一链接重复下载
+  /// 时重新等待整套多源探测。
+  static const Duration _probeCacheTtl = Duration(minutes: 30);
+  final Map<String, _ProbeCacheEntry> _probeCache = {};
+
+  String _probeCacheKey(ParsedUrl parsed) {
+    final disabled = settings.disabledMirrors.toList()..sort();
+    return '${parsed.normalized}|c${settings.maxConnections}'
+        '|d${settings.deepProbeAll ? 1 : 0}|m${disabled.join(',')}';
+  }
 
   /// 翻译设置、离线模型状态与说明卡片翻译入口。
   final TranslationController translation;
@@ -706,6 +729,7 @@ class AppController extends ChangeNotifier {
     try {
       final (loadedSettings, loadedHistory, loadedQueue) = await _store.load();
       settings = loadedSettings;
+      setGitHubApiToken(settings.githubToken);
       history = _uniqueHistory(loadedHistory);
       legacyQueue = loadedQueue;
       if (NativeBridge.isDesktop &&
@@ -1511,11 +1535,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// AI 搜索：中文自然语言查询。
+  /// AI 搜索：自然语言查询（中英文均可）。
   ///
-  /// 先让本地模型理解用户真正想完成的任务、拆出能力组并扩写中英文技术表达，
-  /// 再把编译后的互补查询发往 GitHub；期间界面依次展示“正在理解需求”与
-  /// “已拆出 X/Y · 正在检索”。模型未下载/分析失败时才用字面兜底并标注。
+  /// 三级渐进式流程，尽量缩短“点击到看到结果”的等待：
+  ///   1. 点击瞬间立刻用启发式关键词发一版 GitHub 搜索（零延迟）；
+  ///   2. 并行让本地模型理解需求；模型未就绪时用内置在线翻译把整句需求
+  ///      翻成英文关键词做扩写兜底；
+  ///   3. 初版结果先到先展示（保持 aiSearching=true，界面标注“正在优化
+  ///      搜索词”），模型就绪后用结构化查询重搜并替换；RAG 重排的 README
+  ///      摘要到达时再渐进刷新一次。
   Future<void> searchAi(String query) async {
     final seq = ++_searchSeq;
     _repositorySeq++;
@@ -1531,30 +1559,111 @@ class AppController extends ChangeNotifier {
     downloadSection = 0;
     _safeNotify();
 
-    AiSearchPlan plan;
-    try {
-      plan = await aiSearch.analyze(query);
-    } catch (_) {
-      plan = heuristicPlan(query);
-    }
-    if (_disposed || seq != _searchSeq) return;
+    bool active() => !_disposed && seq == _searchSeq;
+    final initialPlan = heuristicPlan(query);
+    var finalApplied = false;
+    var provisionalShown = false;
+    var phaseText = '正在理解需求…';
 
-    final usedModel = plan.source == 'model';
-    final facetLabels = plan.displayQueries;
-    if (usedModel) {
-      final understood = plan.summary.replaceAll(RegExp(r'\s+'), ' ');
-      final shortIntent = understood.length > 42
-          ? '${understood.substring(0, 42)}…'
-          : understood;
-      searchPhaseMessage = facetLabels.isNotEmpty
-          ? '已理解：$shortIntent · 已拆出 ${facetLabels.take(3).join(' / ')} · 正在检索…'
-          : '已理解：$shortIntent · 正在检索…';
-    } else {
-      searchPhaseMessage = '未启用语义理解（模型未就绪或分析失败），按字面关键词检索…';
-    }
-    _safeNotify();
+    // 1) 立即发一版启发式搜索，结果先到先展示。
+    Future<DiscoveryResult?> provisionalFuture = discovery
+        .searchRepositoriesMerged(
+          initialPlan.githubQueries,
+          query,
+          aiIntent: initialPlan.intent,
+          aiSource: initialPlan.source,
+          fallbackQueries: initialPlan.fallbackQueries,
+          displayQueries: initialPlan.displayQueries,
+          relevanceTerms: initialPlan.terms,
+          aiPlan: initialPlan,
+        )
+        .then<DiscoveryResult?>((result) {
+          if (!active() || finalApplied) return result;
+          provisionalShown = true;
+          discoveryResult = result.withAiPlan(
+            intent: initialPlan.intent,
+            queries: initialPlan.displayQueries,
+            source: initialPlan.source,
+          );
+          discoveryError = null;
+          searching = false;
+          if (searchPhaseMessage == '正在理解需求…' ||
+              searchPhaseMessage.startsWith('正在理解需求')) {
+            searchPhaseMessage = '已先显示初步结果，正在进一步理解需求…';
+          }
+          _safeNotify();
+          return result;
+        })
+        .catchError((Object _) => null);
 
     try {
+      // 2) 本地模型理解意图（模型未就绪时几乎立刻返回启发式计划）。
+      AiSearchPlan? analyzed;
+      try {
+        analyzed = await aiSearch.analyze(query);
+      } catch (_) {
+        analyzed = null;
+      }
+      if (!active()) return;
+      var plan = analyzed ?? initialPlan;
+
+      // 3) 模型未就绪/失败时，用内置在线翻译扩写英文关键词。
+      final hasHan = RegExp(r'[\u3400-\u4DBF\u4E00-\u9FFF]').hasMatch(query);
+      if (plan.source != 'model' && hasHan) {
+        final translated = await translation.translateQueryToEnglish(query);
+        if (!active()) return;
+        if (translated != null && translated.trim().isNotEmpty) {
+          final augmented = heuristicPlanWithTranslation(query, translated);
+          // 翻译扩写只补充英文关键词；保留模型/启发式的中文关键词。
+          if (augmented.en.trim().isNotEmpty &&
+              augmented.en != initialPlan.en) {
+            plan = augmented;
+          }
+        }
+      }
+
+      final usedModel = plan.source == 'model';
+      final facetLabels = plan.displayQueries;
+      if (usedModel) {
+        final understood = plan.summary.replaceAll(RegExp(r'\s+'), ' ');
+        final shortIntent = understood.length > 42
+            ? '${understood.substring(0, 42)}…'
+            : understood;
+        phaseText = facetLabels.isNotEmpty
+            ? '已理解：$shortIntent · 已拆出 ${facetLabels.take(3).join(' / ')} · 正在检索…'
+            : '已理解：$shortIntent · 正在检索…';
+      } else if (plan.source == 'translation') {
+        phaseText = '未启用本地模型，已用在线翻译扩写关键词 · 正在检索…';
+      } else {
+        phaseText = '未启用语义理解（模型未就绪或分析失败），按字面关键词检索…';
+      }
+      searchPhaseMessage = phaseText;
+      _safeNotify();
+
+      final sameQueries = _sameStringList(
+        plan.githubQueries,
+        initialPlan.githubQueries,
+      );
+      if (sameQueries) {
+        // 检索词没有变化：直接复用初版结果，只把意图标签/来源更新为模型
+        // 或翻译扩写版本，不重复发一轮相同的 GitHub 请求。
+        final result = await provisionalFuture;
+        if (!active()) return;
+        if (result != null) {
+          finalApplied = true;
+          discoveryResult = result.withAiPlan(
+            intent: plan.intent,
+            queries: plan.displayQueries,
+            source: plan.source,
+          );
+          discoveryError = null;
+        } else if (!provisionalShown) {
+          discoveryError = '搜索暂时不可用，请稍后重试';
+        }
+        return;
+      }
+
+      // 4) 用最终计划重搜；RAG 阶段先回传轻量排序，再渐进刷新重排结果。
       final result = await discovery.searchRepositoriesMerged(
         plan.githubQueries,
         query,
@@ -1564,22 +1673,63 @@ class AppController extends ChangeNotifier {
         displayQueries: plan.displayQueries,
         relevanceTerms: plan.terms,
         aiPlan: plan,
+        onPartialResult: (partial) {
+          if (!active() || finalApplied) return;
+          discoveryResult = partial.withAiPlan(
+            intent: plan.intent,
+            queries: plan.displayQueries,
+            source: plan.source,
+          );
+          searching = false;
+          _safeNotify();
+        },
       );
-      if (_disposed || seq != _searchSeq) return;
-      discoveryResult = result;
+      if (!active()) return;
+      finalApplied = true;
+      discoveryResult = result.withAiPlan(
+        intent: plan.intent,
+        queries: plan.displayQueries,
+        source: plan.source,
+      );
+      discoveryError = null;
     } catch (error) {
-      if (_disposed || seq != _searchSeq) return;
-      discoveryError = error is DiscoveryException
-          ? error.message
-          : _friendly(error);
+      if (!active()) return;
+      // 深度搜索失败但初版已经展示时保留初版结果，只给一条提示。
+      if (provisionalShown) {
+        _emitNotice('深度搜索失败，已保留初步结果');
+      } else {
+        final fallback = await provisionalFuture;
+        if (!active()) return;
+        if (fallback != null) {
+          finalApplied = true;
+          discoveryResult = fallback.withAiPlan(
+            intent: initialPlan.intent,
+            queries: initialPlan.displayQueries,
+            source: initialPlan.source,
+          );
+        } else {
+          discoveryError = error is DiscoveryException
+              ? error.message
+              : _friendly(error);
+        }
+      }
     } finally {
-      if (!_disposed && seq == _searchSeq) {
+      if (active()) {
         searching = false;
         aiSearching = false;
         searchPhaseMessage = '';
         _safeNotify();
       }
     }
+  }
+
+  static bool _sameStringList(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   Future<void> loadMoreRepositories() async {
@@ -1752,6 +1902,35 @@ class AppController extends ChangeNotifier {
       _safeNotify();
       final override = probeSourcesOverride;
       final ipProbeOverride = ipSourceProbeOverrideForTest;
+      final cacheKey = _probeCacheKey(parsedUrl);
+      final usesTestOverrides =
+          override != null ||
+          cancelableProbeOverrideForTest != null ||
+          probeSourcesWithExtrasOverrideForTest != null ||
+          _probeByUrlForTest.containsKey(parsedUrl.normalized);
+      if (force && !usesTestOverrides) _probeCache.remove(cacheKey);
+      if (!force && !usesTestOverrides) {
+        final cached = _probeCache[cacheKey];
+        if (cached != null) {
+          final age = DateTime.now().difference(cached.at);
+          if (!age.isNegative && age < _probeCacheTtl) {
+            task.report = cached.report;
+            task.reportUrl = parsedUrl.normalized;
+            task.probedAt = cached.at;
+            task.probeMessage = '';
+            if (includeIpFallback) task.useIpCandidatesOnNextProbe = false;
+            if (!silent) {
+              _emitNotice(
+                age.inMinutes <= 0
+                    ? '已复用刚刚的探测结果'
+                    : '已复用 ${age.inMinutes} 分钟前的探测结果',
+              );
+            }
+            return cached.report;
+          }
+          _probeCache.remove(cacheKey);
+        }
+      }
       var ipSources = const <SourceProbe>[];
       if (includeIpFallback) {
         // 无论候选由普通失败重试还是用户显式“换源”准备，都记录本轮已尝试。
@@ -1818,6 +1997,9 @@ class AppController extends ChangeNotifier {
       task.reportUrl = parsedUrl.normalized;
       task.probedAt = DateTime.now();
       task.probeMessage = '';
+      if (!usesTestOverrides) {
+        _probeCache[cacheKey] = _ProbeCacheEntry(tested, task.probedAt!);
+      }
       if (includeIpFallback) {
         // 只有当前代次的统一探测真正完成后才消费候选意图。失败、取消和
         // 被新代次取代时保留原值，让后续有效重试仍能带入已准备的 IP。
@@ -4182,6 +4364,16 @@ class AppController extends ChangeNotifier {
   Future<void> setGitHubApiProxy(bool value) async {
     settings.allowGitHubApiProxy = value;
     _refreshDiscoveryOptions();
+    await _store.saveSettings(settings);
+    _safeNotify();
+  }
+
+  /// 保存可选的 GitHub Token（仅随直连 api.github.com 发送）。
+  Future<void> setGitHubToken(String value) async {
+    final token = value.trim();
+    if (settings.githubToken == token) return;
+    settings.githubToken = token;
+    setGitHubApiToken(token);
     await _store.saveSettings(settings);
     _safeNotify();
   }

@@ -672,7 +672,7 @@ Another paragraph.
       expect(result, startsWith('测试：'));
     });
 
-    test('首次点击离线翻译自动下载模型，完成后继续翻译', () async {
+    test('首次点击离线翻译不再静默下载模型，而是提示手动下载或切换内置公共翻译', () async {
       final store = _MemoryStore();
       final manager = OfflineModelManager(
         spec: spec,
@@ -694,6 +694,7 @@ Another paragraph.
               store: store,
               modelManager: manager,
               service: service,
+              mobileOverride: false,
             )
             ..loaded = true
             ..settings = TranslationSettings(
@@ -701,20 +702,46 @@ Another paragraph.
             );
       addTearDown(controller.dispose);
       expect(await manager.isReady(), isFalse);
-      final messages = <String>[];
-      final result = await controller.translateMarkdown(
-        markdown: 'Hello world from InkFetch.',
-        discriminator: 'readme:o/auto-download',
-        onProgress: messages.add,
-      );
-      expect(result, startsWith('离线：'));
-      expect(await manager.isReady(), isTrue);
-      expect(factoryCalls, 1);
-      expect(
-        messages.any(
-          (message) => message.contains('下载') || message.contains('模型'),
+      await expectLater(
+        controller.translateMarkdown(
+          markdown: 'Hello world from InkFetch.',
+          discriminator: 'readme:o/no-auto-download',
         ),
-        isTrue,
+        throwsA(
+          isA<TranslationException>().having(
+            (e) => e.message,
+            'message',
+            contains('手动下载'),
+          ),
+        ),
+      );
+      // 用户不明确点击下载，就绝不在后台下载 1.3GB 模型，也不加载引擎。
+      expect(await manager.isReady(), isFalse);
+      expect(factoryCalls, 0);
+      // 移动端则明确拒绝离线模型，引导使用内置公共翻译。
+      final mobile = TranslationController(
+        store: store,
+        modelManager: manager,
+        service: service,
+        mobileOverride: true,
+      )
+        ..loaded = true
+        ..settings = TranslationSettings(
+          provider: TranslationProvider.offline,
+        );
+      addTearDown(mobile.dispose);
+      await expectLater(
+        mobile.translateMarkdown(
+          markdown: 'Hello world from InkFetch.',
+          discriminator: 'readme:o/mobile-offline',
+        ),
+        throwsA(
+          isA<TranslationException>().having(
+            (e) => e.message,
+            'message',
+            contains('移动端已移除本地离线翻译'),
+          ),
+        ),
       );
     });
 

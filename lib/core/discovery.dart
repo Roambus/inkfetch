@@ -1108,6 +1108,10 @@ class GitHubDiscovery {
   }
 
   /// 读取 README 摘要（仅给模型重排的少量头部候选补拉，24 小时缓存）。
+  ///
+  /// 优先用 `Accept: application/vnd.github.raw` 直接拿纯文本：省去 base64
+  /// 膨胀传输与本地解码，且不占用 JSON 响应体；不支持（如测试注入的
+  /// apiGet）时回退旧的 JSON+base64 通道。
   Future<Map<String, String>> _readmeSummaries(
     List<GitHubRepository> repositories,
   ) async {
@@ -1116,6 +1120,14 @@ class GitHubDiscovery {
       for (final repo in repositories)
         () async {
           if (repo.fullName.isEmpty) return;
+          final raw = await _readmeRaw(repo.fullName);
+          if (raw != null && raw.trim().isNotEmpty) {
+            result[repo.fullName] = raw.length > 5000
+                ? raw.substring(0, 5000)
+                : raw;
+            return;
+          }
+          if (apiGet == null) return;
           try {
             final data = await _getJson(
               '/repos/${repo.fullName}/readme',
@@ -1145,6 +1157,70 @@ class GitHubDiscovery {
     return result;
   }
 
+  Future<String?> _readmeRaw(String fullName) async {
+    if (apiGet != null) return null;
+    if (client != null) return null; // 注入自定义 client 时沿用 JSON 通道
+    final cacheKey = 'raw-readme|$fullName';
+    final cached = _memoryCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.cachedAt) <=
+            const Duration(hours: 24)) {
+      return cached.value as String?;
+    }
+    try {
+      final raw = await cache.readRaw(cacheKey);
+      if (raw != null) {
+        final envelope = jsonDecode(raw);
+        if (envelope is Map && envelope['text'] is String) {
+          final at = DateTime.tryParse(envelope['at'] as String? ?? '');
+          if (at != null &&
+              DateTime.now().difference(at) <= const Duration(hours: 24)) {
+            final text = envelope['text'] as String;
+            _memoryCache[cacheKey] = _MemoryJsonEntry(text, raw, at);
+            return text;
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      final response = await gitHubApiGet(
+        '/repos/$fullName/readme',
+        options: GitHubApiOptions(
+          timeout: timeout,
+          allowProxyFallback: allowProxyFallback,
+        ),
+        headers: const {'Accept': 'application/vnd.github.raw'},
+      );
+      if (!response.ok || response.body.trim().isEmpty) {
+        // 大仓库 README 超过 1MB 或 rate limit 时回退 JSON 通道。
+        if (response.statusCode == 404 || response.rateLimited) return null;
+        final data = await _getJson(
+          '/repos/$fullName/readme',
+          ttl: const Duration(hours: 24),
+        );
+        final decoded = data.value;
+        if (decoded is Map && decoded['content'] is String) {
+          final encoded = (decoded['content'] as String).replaceAll(
+            RegExp(r'\s+'),
+            '',
+          );
+          return utf8.decode(base64Decode(encoded), allowMalformed: true);
+        }
+        return null;
+      }
+      final text = response.body;
+      final at = DateTime.now();
+      final stored = jsonEncode({'at': at.toIso8601String(), 'text': text});
+      _memoryCache[cacheKey] = _MemoryJsonEntry(text, stored, at);
+      try {
+        await cache.writeRaw(cacheKey, stored);
+      } catch (_) {}
+      return text;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// AI 搜索：并行执行多组互补 GitHub 查询，合并去重后按模型理解结果重排。
   ///
   /// 每个查询只承担一个召回目标；某条查询零命中时只放宽该条（去引号、
@@ -1159,6 +1235,7 @@ class GitHubDiscovery {
     List<String> displayQueries = const [],
     List<String> relevanceTerms = const [],
     AiSearchPlan? aiPlan,
+    void Function(DiscoveryResult result)? onPartialResult,
   }) async {
     final cleaned = [
       for (final term in terms)
@@ -1249,12 +1326,27 @@ class GitHubDiscovery {
             for (final raw in displayQueries)
               if (raw.trim().isNotEmpty) raw.trim(),
           ];
+    final wantedQueries = wanted.isEmpty ? unique : wanted;
     List<GitHubRepository> ranked;
     if (aiPlan != null) {
       if (aiPlan.hasStructuredUnderstanding && merged.isNotEmpty) {
-        // 先用轻量文本预估一轮，再只给头部候选补拉 README 摘要做二次重排。
+        // 先用轻量文本预估一轮并立刻回调给界面渲染首屏，再只给头部候选
+        // 补拉 README 摘要做二次重排（候选由 8 个收到 5 个）。
         final preliminary = rankRepositoriesByPlan(merged, aiPlan);
-        final readmes = await _readmeSummaries(preliminary.take(8).toList());
+        onPartialResult?.call(
+          DiscoveryResult(
+            kind: DiscoveryKind.repositories,
+            query: originalQuery,
+            repositories: preliminary.take(60).toList(),
+            warning: fromCache ? '当前显示缓存的搜索结果' : null,
+            fromCache: fromCache,
+            hasMore: false,
+            aiIntent: aiIntent,
+            aiQueries: wantedQueries,
+            aiSource: aiSource,
+          ),
+        );
+        final readmes = await _readmeSummaries(preliminary.take(5).toList());
         ranked = rankRepositoriesByPlan(
           merged,
           aiPlan,
@@ -1279,7 +1371,7 @@ class GitHubDiscovery {
       fromCache: fromCache,
       hasMore: false,
       aiIntent: aiIntent,
-      aiQueries: wanted.isEmpty ? unique : wanted,
+      aiQueries: wantedQueries,
       aiSource: aiSource,
     );
   }

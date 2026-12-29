@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'kv_store.dart';
 
 /// 单个下载源（按 host:port 聚合）的近期健康记录。
 class _SourceHealthEntry {
@@ -17,15 +21,108 @@ class _SourceHealthEntry {
 ///   * 对刚被限流/失败的 host 降权（但不彻底禁用，冷却结束自动恢复）；
 ///   * 利用最近成功记录把探测样本从 512KB 缩到 128KB，缩短 2~4 倍等待。
 ///
-/// 纯内存单例，测试可以通过 [clear] 隔离状态。
+/// 通过 [attachStore] 挂接持久化存储后，健康记录会异步落盘并在下次启动时
+/// 恢复（24 小时内有效），不再每次重启 App 都从零探测。测试可以通过
+/// [clear] 隔离状态。
 class SourceHealthRegistry {
   SourceHealthRegistry._();
   static final SourceHealthRegistry instance = SourceHealthRegistry._();
 
   static const Duration successTtl = Duration(minutes: 12);
   static const Duration failureCooldown = Duration(seconds: 15);
+  static const Duration persistTtl = Duration(hours: 24);
+  static const String _storageKey = 'inkfetch.sourceHealth.v1';
 
   final Map<String, _SourceHealthEntry> _entries = {};
+  KeyValueStore? _store;
+  bool _loaded = false;
+  Future<void>? _persistFuture;
+
+  /// 挂接本地存储并异步恢复上次保存的健康记录（只恢复一次）。
+  void attachStore(KeyValueStore store) {
+    _store = store;
+    if (_loaded) return;
+    _loaded = true;
+    unawaited(_restore());
+  }
+
+  Future<void> _restore() async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final raw = await store.read(_storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      final now = DateTime.now();
+      decoded.forEach((key, value) {
+        if (key is! String || value is! Map) return;
+        final lastSuccess = DateTime.tryParse('${value['lastSuccess'] ?? ''}');
+        final lastFailure = DateTime.tryParse('${value['lastFailure'] ?? ''}');
+        final coolingUntil = DateTime.tryParse('${value['coolingUntil'] ?? ''}');
+        final freshSuccess =
+            lastSuccess != null &&
+            now.difference(lastSuccess).abs() <= persistTtl;
+        final cooling = coolingUntil != null && now.isBefore(coolingUntil);
+        final recentFailure =
+            lastFailure != null &&
+            now.difference(lastFailure).abs() <= persistTtl;
+        if (!freshSuccess && !cooling && !recentFailure) return;
+        final entry = _SourceHealthEntry()
+          ..ewmaSpeedBps = (value['speedBps'] as num?)?.round() ?? 0
+          ..lastSuccess = lastSuccess
+          ..lastFailure = lastFailure
+          ..coolingUntil = coolingUntil
+          ..consecutiveFailures =
+              (value['consecutiveFailures'] as num?)?.toInt() ?? 0
+          ..supportsRange = value['supportsRange'] != false;
+        _entries[key] = entry;
+      });
+    } catch (_) {
+      // 损坏的健康快照直接忽略，不影响探测。
+    }
+  }
+
+  Map<String, Object?> _toJsonEntry(_SourceHealthEntry entry) => {
+    'speedBps': entry.ewmaSpeedBps,
+    'lastSuccess': entry.lastSuccess?.toIso8601String(),
+    'lastFailure': entry.lastFailure?.toIso8601String(),
+    'coolingUntil': entry.coolingUntil?.toIso8601String(),
+    'consecutiveFailures': entry.consecutiveFailures,
+    'supportsRange': entry.supportsRange,
+  };
+
+  void _schedulePersist() {
+    if (_store == null) return;
+    // 合并短时间内的多次写入：上一次落盘还没结束时只记一个尾随写。
+    if (_persistFuture != null) {
+      _persistFuture = _persistFuture!.then((_) => _persistNow());
+      return;
+    }
+    _persistFuture = _persistNow().whenComplete(() => _persistFuture = null);
+  }
+
+  Future<void> _persistNow() async {
+    final store = _store;
+    if (store == null) return;
+    try {
+      final now = DateTime.now();
+      final payload = <String, Object?>{};
+      _entries.forEach((key, entry) {
+        final last = entry.lastSuccess ?? entry.lastFailure;
+        if (last == null || now.difference(last).abs() > persistTtl) return;
+        payload[key] = _toJsonEntry(entry);
+      });
+      await store.write(_storageKey, jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  /// 立即把当前健康快照写入存储（测试/退出前使用）。
+  Future<void> flushPersist() async {
+    final pending = _persistFuture;
+    if (pending != null) await pending;
+    await _persistNow();
+  }
 
   static String keyOf(String url) {
     final uri = Uri.tryParse(url);
@@ -79,6 +176,7 @@ class SourceHealthRegistry {
           ? speedBps
           : (entry.ewmaSpeedBps * 0.55 + speedBps * 0.45).round();
     }
+    _schedulePersist();
   }
 
   /// 记录一次失败；限流类错误冷却更久。明确 404/410 不算 host 健康问题。
@@ -102,6 +200,7 @@ class SourceHealthRegistry {
     if (entry.coolingUntil == null || entry.coolingUntil!.isBefore(until)) {
       entry.coolingUntil = until;
     }
+    _schedulePersist();
   }
 
   /// 探测排序权重：越靠前越应该先被测试。
@@ -122,5 +221,8 @@ class SourceHealthRegistry {
     return score;
   }
 
-  void clear() => _entries.clear();
+  void clear() {
+    _entries.clear();
+    _schedulePersist();
+  }
 }

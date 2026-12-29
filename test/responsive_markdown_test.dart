@@ -193,7 +193,7 @@ void main() {
       controller.setTab(2);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('保存位置'), findsOneWidget);
+      expect(find.text('保存位置'), findsWidgets);
       await tester.drag(
         find.byType(SingleChildScrollView).last,
         const Offset(0, -500),

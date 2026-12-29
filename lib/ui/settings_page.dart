@@ -14,77 +14,308 @@ import 'widgets.dart';
 
 /// 设置页：整页都是点缀，所以按「多久会动一次」排序——
 /// 保存位置和外观在最上面，镜像与关于放在最后并折叠。
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   final AppController controller;
   const SettingsPage({super.key, required this.controller});
 
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
   static final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
 
-  AppController get c => controller;
+  AppController get c => widget.controller;
+
+  final ScrollController _scroll = ScrollController();
+  final TextEditingController _search = TextEditingController();
+  final Map<int, GlobalKey> _sectionKeys = {
+    for (var i = 0; i < 7; i++) i: GlobalKey(),
+  };
+  int _activeSection = 0;
+  String _query = '';
+
+  /// 分类名与搜索关键词：宽屏左侧导航 / 窄屏顶部 chips / 设置内搜索共用一份。
+  static const List<(String, List<String>)> _categories = [
+    ('保存位置', ['保存', '文件夹', '目录', '位置', '路径', 'download']),
+    ('下载', ['下载', '连接', '线程', '并发', '校验', '哈希', '测速', '流量', '加速', '中转', '服务器', 'relay', 'api']),
+    ('翻译', ['翻译', '术语', '离线', '语言', 'api', 'key', 'deepl', 'google', '腾讯', '阿里', '有道']),
+    ('AI 搜索', ['ai', '搜索', '模型', 'github', 'token', '意图', '语义']),
+    ('外观', ['外观', '主题', '深色', '浅色', '颜色', '跟随系统']),
+    ('镜像', ['镜像', '源', 'cdn', '代理', 'domain', 'official']),
+    ('关于', ['关于', '版本', '更新', '开源', '许可', 'license']),
+  ];
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  bool _matches(int index) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final (title, keywords) = _categories[index];
+    if (title.toLowerCase().contains(q)) return true;
+    return keywords.any((k) => k.toLowerCase().contains(q));
+  }
+
+  void _jumpTo(int index) {
+    setState(() => _activeSection = index);
+    final context = _sectionKeys[index]?.currentContext;
+    if (context == null) return;
+    Scrollable.ensureVisible(
+      context,
+      alignment: 0.02,
+      duration: Motion.durationOf(this.context, Motion.base),
+      curve: Motion.out,
+    );
+  }
+
+  Widget _sectionBody(int index, BuildContext context) {
+    return switch (index) {
+      0 => _buildDestination(context),
+      1 => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildPerformance(context),
+          const SizedBox(height: 12),
+          _buildRelay(context),
+        ],
+      ),
+      2 => TranslationSettingsCard(controller: c.translation),
+      3 => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildDiscovery(context),
+          const SizedBox(height: 12),
+          AiSearchSettingsCard(controller: c),
+        ],
+      ),
+      4 => _buildAppearance(context),
+      5 => _buildMirrors(context),
+      _ => _buildAbout(context),
+    };
+  }
+
+  List<Widget> _buildSections(BuildContext context) {
+    final children = <Widget>[];
+    for (var i = 0; i < _categories.length; i++) {
+      if (!_matches(i)) continue;
+      if (children.isNotEmpty) children.add(const SizedBox(height: 12));
+      children.add(
+        KeyedSubtree(
+          key: _sectionKeys[i],
+          child: _sectionBody(i, context),
+        ),
+      );
+    }
+    if (children.isEmpty) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 36),
+          child: Text(
+            '没有匹配「$_query」的设置项',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: AppPalette.of(context).muted,
+            ),
+          ),
+        ),
+      );
+    }
+    return children;
+  }
+
+  Widget _buildSearchField(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return TextField(
+      key: const ValueKey('settings-search'),
+      controller: _search,
+      onChanged: (value) => setState(() {
+        _query = value;
+        _activeSection = 0;
+      }),
+      style: const TextStyle(fontSize: 13),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: '搜索设置项，例如：翻译、连接数、Token、主题、镜像',
+        prefixIcon: Icon(Icons.search_rounded, size: 18, color: palette.muted),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '清空搜索',
+                icon: const Icon(Icons.close_rounded, size: 17),
+                onPressed: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+              ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 11,
+        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+  }
+
+  Widget _buildCategoryChips(BuildContext context, {required bool vertical}) {
+    final palette = AppPalette.of(context);
+    if (vertical) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _categories.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Material(
+                color: _activeSection == i && _query.isEmpty
+                    ? palette.accent.withValues(alpha: 0.12)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('settings-nav-$i'),
+                  onTap: () => _jumpTo(i),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      child: Text(
+                        _categories[i].$1,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: _activeSection == i
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: _activeSection == i
+                              ? palette.ink
+                              : palette.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (var i = 0; i < _categories.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            ChoiceChip(
+              key: ValueKey('settings-chip-$i'),
+              label: Text(_categories[i].$1),
+              selected: _activeSection == i && _query.isEmpty,
+              onSelected: (_) => _jumpTo(i),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 900;
         final pad = constraints.maxWidth < 600 ? 18.0 : 32.0;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(pad, 22, pad, 36),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: kContentWidth),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  PageHead(
-                    title: '设置',
-                    subtitle: '保存、下载和网络选项都在这里，修改后立即生效。',
-                    trailing: TextButton.icon(
-                      onPressed: () async {
-                        final confirmed = await showDialog<bool>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text('恢复下载默认设置？'),
-                            content: const Text(
-                              '连接数、探测精度、完整性校验和 API 备用通道将恢复默认；保存目录、主题和中转地址不受影响。',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context, false),
-                                child: const Text('取消'),
+        final content = SingleChildScrollView(
+          controller: _scroll,
+          padding: EdgeInsets.fromLTRB(wide ? 10 : pad, 14, pad, 36),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _buildSections(context),
+          ),
+        );
+        return Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kContentWidth + 220),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(pad, 22, pad, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      PageHead(
+                        title: '设置',
+                        subtitle: '保存、下载、翻译与搜索选项都在这里，修改后立即生效。',
+                        trailing: TextButton.icon(
+                          key: const ValueKey('settings-reset-download'),
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (context) => AlertDialog(
+                                title: const Text('恢复下载默认设置？'),
+                                content: const Text(
+                                  '连接数、探测精度、完整性校验和 API 备用通道将恢复默认；保存目录、主题、翻译、AI 搜索和中转地址不受影响。',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, false),
+                                    child: const Text('取消'),
+                                  ),
+                                  FilledButton(
+                                    onPressed: () =>
+                                        Navigator.pop(context, true),
+                                    child: const Text('恢复'),
+                                  ),
+                                ],
                               ),
-                              FilledButton(
-                                onPressed: () => Navigator.pop(context, true),
-                                child: const Text('恢复'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirmed == true) await c.resetDownloadSettings();
-                      },
-                      icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                      label: const Text('恢复默认'),
-                    ),
+                            );
+                            if (confirmed == true) await c.resetDownloadSettings();
+                          },
+                          icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                          label: const Text('恢复下载默认'),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      _buildSearchField(context),
+                      if (!wide && _query.isEmpty) ...[
+                        const SizedBox(height: 10),
+                        _buildCategoryChips(context, vertical: false),
+                      ],
+                    ],
                   ),
-                  const SizedBox(height: 20),
-                  _buildDestination(context),
-                  const SizedBox(height: 12),
-                  _buildPerformance(context),
-                  const SizedBox(height: 12),
-                  _buildDiscovery(context),
-                  const SizedBox(height: 12),
-                  _buildRelay(context),
-                  const SizedBox(height: 12),
-                  TranslationSettingsCard(controller: c.translation),
-                  const SizedBox(height: 12),
-                  AiSearchSettingsCard(controller: c),
-                  const SizedBox(height: 12),
-                  _buildAppearance(context),
-                  const SizedBox(height: 12),
-                  _buildMirrors(context),
-                  const SizedBox(height: 12),
-                  _buildAbout(context),
-                ],
-              ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: wide && _query.isEmpty
+                      ? Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(pad, 14, 0, 0),
+                              child: SizedBox(
+                                width: 168,
+                                child: SingleChildScrollView(
+                                  child: _buildCategoryChips(
+                                    context,
+                                    vertical: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(child: content),
+                          ],
+                        )
+                      : content,
+                ),
+              ],
             ),
           ),
         );

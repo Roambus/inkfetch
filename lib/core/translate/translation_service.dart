@@ -251,7 +251,16 @@ class TranslationService {
     }
 
     TranslationEngine? onlineEngine;
+    void handleAbort() {
+      final engine = onlineEngine;
+      if (engine is AbortableTranslationEngine) {
+        (engine as AbortableTranslationEngine).abort();
+      }
+    }
+
+    cancelToken?.addListener(handleAbort);
     try {
+      cancelToken?.throwIfCancelled();
       final TranslationEngine engine;
       if (provider.isOnline) {
         onlineEngine = _buildOnlineEngine(settings, provider);
@@ -265,6 +274,10 @@ class TranslationService {
       }
       final sourceLang = isLikelyEnglish(markdown) ? 'en' : 'auto';
       onProgress?.call('正在翻译（${provider.shortLabel}）');
+      final online = provider.isOnline;
+      // 在线渠道：一批 24 段（= 3 个并发 worker × 每批 8 段），配合流式
+      // 部分回传，首屏 1 段出现后其余段落每完成一个 8 段小块就刷新一次。
+      final batchSize = online ? 24 : 12;
       Future<List<String>> batch(
         List<String> texts, {
         void Function(int index, String translated)? onTemplate,
@@ -273,12 +286,9 @@ class TranslationService {
         texts,
         sourceLang: sourceLang,
         signature: signature,
-        parallelism: provider.isOnline ? 3 : 1,
-        // 离线引擎一次最多合并 12 段/1800 字；外层与内层使用同一上限，
-        // 避免外层只给 3 段把引擎能力锁死。ComfyUI README 的调用次数从
-        // 30 次降到 8 次左右。
-        maxChunkItems: provider.isOnline ? 40 : 12,
-        maxChunkChars: provider.isOnline ? 3200 : 1800,
+        parallelism: online ? 3 : 1,
+        maxChunkItems: online ? 8 : 12,
+        maxChunkChars: online ? 1600 : 1800,
         cancelToken: cancelToken,
         onProgress: onProgress,
         onTemplate: onTemplate,
@@ -286,35 +296,48 @@ class TranslationService {
       final translated = await translateMarkdownDocument(
         markdown,
         (texts) => batch(texts),
-        translateBatchPartial: provider.isOnline
-            ? null
-            : (texts, onOne) => batch(texts, onTemplate: onOne),
+        // 在线渠道也启用部分回传：每个 chunk 完成即更新已译段落。
+        translateBatchPartial: (texts, onOne) =>
+            batch(texts, onTemplate: onOne),
         onPartial: onPartial,
         onProgress: onProgress,
         onStructuredProgress: onStructuredProgress,
         cancelToken: cancelToken,
-        // 首批 1 段让页面顶部内容最快出现，后续直接按引擎能力 12 段一批；
-        // 流式段落回传由引擎在生成过程中逐段触发，不必靠缩小批次换首屏。
         firstBatchItems: 1,
-        batchItems: 12,
+        batchItems: batchSize,
       );
+      cancelToken?.throwIfCancelled();
       final finalText = _applyGlossary(translated, settings.glossary);
       await cache.put(key, finalText);
       return finalText;
     } on TranslationException {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const TranslationException('已取消翻译');
+      }
       rethrow;
     } catch (error) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const TranslationException('已取消翻译');
+      }
       throw TranslationException('翻译失败：$error');
     } finally {
+      cancelToken?.removeListener(handleAbort);
       await onlineEngine?.dispose();
     }
   }
 
-  /// 术语表：每行 `原文=译文`；对译文里仍保留的原文词做替换（专有名词
-  /// 会被占位符原样保留，因此离线/在线都能可靠命中）。
+  static final RegExp _glossaryProtected = RegExp(
+    r'```[\s\S]*?```|`[^`\n]*`|https?://[^\s)>\]]+|<[^>\n]+|\]\([^)\n]*\)',
+  );
+
+  /// 术语表：每行 `原文=译文`。
+  ///
+  /// 只替换 Markdown 正文：代码块、行内代码、链接地址与 HTML 标签内原样保留；
+  /// 纯英文/数字术语按词边界匹配（避免 `Cat` 命中 `Category`），含大写字母的
+  /// 术语区分大小写；替换使用占位符一轮完成，避免译名被后续条目二次替换。
   String _applyGlossary(String text, String glossary) {
     if (glossary.trim().isEmpty) return text;
-    var result = text;
+    final terms = <(String, String, bool)>[];
     for (final rawLine in glossary.split(RegExp(r'\r?\n'))) {
       final line = rawLine.trim();
       if (line.isEmpty) continue;
@@ -323,12 +346,53 @@ class TranslationService {
       final source = line.substring(0, separator).trim();
       final target = line.substring(separator + 1).trim();
       if (source.isEmpty || target.isEmpty) continue;
-      result = result.replaceAll(
-        RegExp(RegExp.escape(source), caseSensitive: false),
-        target,
-      );
+      final hasUpper = source.contains(RegExp(r'[A-Z]'));
+      terms.add((source, target, hasUpper));
     }
-    return result;
+    if (terms.isEmpty) return text;
+    // 长词优先，避免短词先吞掉长术语的一部分。
+    terms.sort((a, b) => b.$1.length.compareTo(a.$1.length));
+
+    String replaceSegment(String segment) {
+      var result = segment;
+      final tokens = <String, String>{};
+      var tokenIndex = 0;
+      for (final (source, target, caseSensitive) in terms) {
+        final isWordLike = RegExp(
+          r'^[A-Za-z0-9_][A-Za-z0-9_ .+\-]*$',
+        ).hasMatch(source);
+        final pattern = isWordLike
+            ? RegExp(
+                '(?<![A-Za-z0-9_])${RegExp.escape(source)}(?![A-Za-z0-9_])',
+                caseSensitive: caseSensitive,
+              )
+            : RegExp(RegExp.escape(source), caseSensitive: caseSensitive);
+        result = result.replaceAllMapped(pattern, (_) {
+          final token = '\uE000G${tokenIndex++}\uE001';
+          tokens[token] = target;
+          return token;
+        });
+      }
+      if (tokens.isEmpty) return result;
+      tokens.forEach((token, target) {
+        result = result.replaceAll(token, target);
+      });
+      return result;
+    }
+
+    final buffer = StringBuffer();
+    var cursor = 0;
+    for (final match in _glossaryProtected.allMatches(text)) {
+      if (match.start > cursor) {
+        buffer.write(replaceSegment(text.substring(cursor, match.start)));
+      }
+      buffer.write(match.group(0));
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      buffer.write(replaceSegment(text.substring(cursor)));
+    }
+    return buffer.toString();
   }
 
   Future<int> cacheCount() => cache.count();
@@ -346,15 +410,18 @@ class TranslationService {
     void Function(int index, String translated)? onTemplate,
   }) async {
     if (texts.isEmpty) return const [];
+    cancelToken?.throwIfCancelled();
     final result = List<String>.filled(texts.length, '');
     final missing = <int>[];
-    // 段落级翻译记忆：相同段落直接复用，不再请求引擎。
+    // 段落级翻译记忆：一次批量读取（首次加载后全走内存），命中即跳过引擎。
+    final cachedParagraphs = signature == null
+        ? null
+        : await cache.getParagraphs(signature, texts);
     for (var i = 0; i < texts.length; i++) {
-      final cached = signature == null
-          ? null
-          : await cache.getParagraph(signature, texts[i]);
+      final cached = cachedParagraphs?[i];
       if (cached != null && cached.isNotEmpty) {
         result[i] = cached;
+        onTemplate?.call(i, cached);
       } else {
         missing.add(i);
       }
@@ -389,14 +456,13 @@ class TranslationService {
         if (index >= chunks.length) return;
         final indices = chunks[index];
         final input = [for (final i in indices) texts[i]];
+        final streamedIndices = <int>{};
         List<String> output;
-        Future<void> remember(int localIndex, String value) async {
+        void remember(int localIndex, String value) {
           final globalIndex = indices[localIndex];
           if (result[globalIndex].isNotEmpty) return;
           result[globalIndex] = value;
-          if (signature != null && value.trim().isNotEmpty) {
-            unawaited(cache.putParagraph(signature, input[localIndex], value));
-          }
+          streamedIndices.add(globalIndex);
           onTemplate?.call(globalIndex, value);
         }
 
@@ -409,7 +475,7 @@ class TranslationService {
               cancelToken: cancelToken,
               onSegment: (localIndex, value) {
                 if (localIndex >= 0 && localIndex < indices.length) {
-                  unawaited(remember(localIndex, value));
+                  remember(localIndex, value);
                 }
               },
             );
@@ -420,30 +486,38 @@ class TranslationService {
               targetLang: 'zh',
             );
           }
+          cancelToken?.throwIfCancelled();
         } on TranslationException {
           firstError = true;
           rethrow;
         } catch (error) {
           firstError = true;
+          if (cancelToken?.isCancelled ?? false) {
+            throw const TranslationException('已取消翻译');
+          }
           throw TranslationException('翻译失败：$error');
         }
         if (output.length != input.length) {
           firstError = true;
           throw const TranslationException('翻译服务返回的结果数量不一致');
         }
+        final toCache = <String, String>{};
         for (var j = 0; j < indices.length; j++) {
-          result[indices[j]] = output[j];
+          final globalIndex = indices[j];
+          result[globalIndex] = output[j];
           if (signature != null && output[j].trim().isNotEmpty) {
-            unawaited(cache.putParagraph(signature, input[j], output[j]));
+            toCache[input[j]] = output[j];
+          }
+          // 在线引擎没有流式回调，一个 chunk 返回后立即回传；离线已由
+          // onSegment 流式回传过的段不再重复回调。
+          if (onTemplate != null && !streamedIndices.contains(globalIndex)) {
+            onTemplate(globalIndex, output[j]);
           }
         }
-        if (signature != null) {
-          // 段落记忆异步落盘，不阻塞下一批推理与界面更新。
-          for (var j = 0; j < indices.length; j++) {
-            if (output[j].trim().isNotEmpty) {
-              unawaited(cache.putParagraph(signature, input[j], output[j]));
-            }
-          }
+        // 每个 chunk 只批量写一次段落记忆，去掉了此前“流式写一次 +
+        // 结尾重复写两次”的三份重复落盘。
+        if (signature != null && toCache.isNotEmpty) {
+          unawaited(cache.putParagraphs(signature, toCache));
         }
         completedChunks++;
         if (chunks.length > 1) {
@@ -475,6 +549,31 @@ class TranslationService {
       }
     }
     return result;
+  }
+
+  /// 短文本翻译（如把中文搜索需求翻成英文关键词扩写）。仅在线渠道可用。
+  Future<String> translatePlainText({
+    required String text,
+    required TranslationSettings settings,
+    String sourceLang = 'auto',
+    String targetLang = 'en',
+  }) async {
+    if (!settings.provider.isOnline) {
+      throw const TranslationException('离线翻译不支持短文本关键词扩写');
+    }
+    final error = settings.validationError();
+    if (error != null) throw TranslationException(error);
+    final engine = _buildOnlineEngine(settings, settings.provider);
+    try {
+      final output = await engine.translate(
+        [text],
+        sourceLang: sourceLang,
+        targetLang: targetLang,
+      );
+      return output.isEmpty ? '' : output.first;
+    } finally {
+      await engine.dispose();
+    }
   }
 
   /// 设置页「保存并测试」：用一句英文验证当前翻译源是否可用。

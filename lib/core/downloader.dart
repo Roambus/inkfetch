@@ -115,6 +115,10 @@ class _Part {
   int requestStartWritten = 0;
   int requestReceived = 0;
 
+  /// 当前这次请求是否已经收到响应头。用来区分「连响应头都没有的
+  /// 黑洞请求」和「响应头已到、首包体较慢但健康的请求」。
+  bool gotResponseHeaders = false;
+
   _Part(this.chunk, this.start, this.end);
 
   int get length => end - start + 1;
@@ -592,6 +596,14 @@ class DownloadJob {
   int _chunkSize = 0;
   int _chunkCount = 0;
   int _completedBytes = 0;
+
+  /// 已从网络收到、已进入写缓冲但还没落盘的字节数。
+  ///
+  /// 展示用的进度/速度 = [_completedBytes] + [_bufferedBytes]，与网络接收
+  /// 口径一致，不会因为 1MB 写缓冲而阶梯跳变；断点续传仍只认 [_completedBytes]。
+  int _bufferedBytes = 0;
+  int _instantSpeed = 0;
+  final List<int> _speedDeltas = [];
   int _initialCompletedBytes = 0;
   int _sessionBytes = 0;
   List<int> _chunkMap = [];
@@ -961,6 +973,9 @@ class DownloadJob {
     _timeoutsBySite.clear();
     _isolatedPath = null;
     _networkBytes = 0;
+    _bufferedBytes = 0;
+    _instantSpeed = 0;
+    _speedDeltas.clear();
     _duplicateBytes = 0;
     _writeWaitMs = 0;
     _retryCount = 0;
@@ -1901,6 +1916,10 @@ class DownloadJob {
     var complete = false;
     // 记一次「抢占出手」，让「抢占到底有没有生效」可观测。
     _stealRuns++;
+    final dupTimeout = _timeoutForSite(worker.siteIndex);
+    final dupHeaderTimeout = Duration(
+      milliseconds: (dupTimeout.rttEwmaMs * 2).clamp(1200, 3000).toInt(),
+    );
 
     try {
       final request = await _client!.getUrl(Uri.parse(worker.site.url));
@@ -1908,9 +1927,7 @@ class DownloadJob {
       request.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
-      final response = await request.close().timeout(
-        const Duration(seconds: 12),
-      );
+      final response = await request.close().timeout(dupHeaderTimeout);
       if (response.statusCode != HttpStatus.partialContent) {
         await response.drain<void>().catchError((_) {});
         return;
@@ -2059,25 +2076,34 @@ class DownloadJob {
     _Part? target;
     for (final part in _inFlight) {
       if (part.remaining <= 0) continue;
-      // 还没收到任何字节的分片不接管：服务端可能只是先缓冲再吐数据，
-      // 或者整个响应卡在建连/首字节阶段——后者由 6 秒流超时/换源处理。
-      // 旧逻辑在本地高速服务上会把「服务端生成响应花了 1.5 秒」的
-      // 健康分片反复接管，凭空放大数倍请求。
-      if (part.written <= 0 && part.requestReceived <= 0) continue;
       // 队列已经空了才进入尾部接管；这时不再固定等 8 秒，
       // 而是按该源的 RTT 给一个更紧的停滞阈值（1.2～4 秒）。
-      // 小尾巴（<=512KB）尤其等不起：空闲连接很多，早接管早结束。
       final siteIndex = part.ownerSite >= 0
           ? part.ownerSite
           : (_chunkMap[part.chunk] - 1);
       final rttMs = siteIndex >= 0 && siteIndex < _timeoutsBySite.length
           ? _timeoutForSite(siteIndex).rttEwmaMs
           : 60;
-      final thresholdMs = part.remaining <= 512 * 1024
-          ? math.max(1000, math.min(2500, rttMs * 2))
-          : math.max(1500, math.min(4000, rttMs * 3));
-      if (now.difference(part.lastProgressAt).inMilliseconds < thresholdMs) {
-        continue;
+      if (part.written <= 0 && part.requestReceived <= 0) {
+        // 已收到响应头说明连接是通的，首包体可能只是服务端缓冲/慢速生成；
+        // 贸然接管会把健康请求反复打断，交给流超时兜底。
+        if (part.gotResponseHeaders) continue;
+        // 连响应头都还没收到（建连/代理黑洞/服务端排队）的分片在尾部
+        // 也必须被接管：其余连接都闲着，干等 4–20 秒响应头超时就是
+        // 99.x% 卡住的根源。尾部给更紧的首字节阈值（1.2～2.5 秒）。
+        final zeroWaitMs = math.max(1200, math.min(2500, rttMs * 2));
+        if (now.difference(part.requestStartedAt).inMilliseconds <
+            zeroWaitMs) {
+          continue;
+        }
+      } else {
+        // 小尾巴（<=512KB）尤其等不起：空闲连接很多，早接管早结束。
+        final thresholdMs = part.remaining <= 512 * 1024
+            ? math.max(1000, math.min(2500, rttMs * 2))
+            : math.max(1500, math.min(4000, rttMs * 3));
+        if (now.difference(part.lastProgressAt).inMilliseconds < thresholdMs) {
+          continue;
+        }
       }
       if (target == null || part.remaining > target.remaining) target = part;
     }
@@ -2100,6 +2126,7 @@ class DownloadJob {
     part.requestStartedAt = DateTime.now();
     part.requestStartWritten = part.written;
     part.requestReceived = 0;
+    part.gotResponseHeaders = false;
     part.lastProgressAt = part.requestStartedAt;
     final host = _requestCoordinator.hostForUrl(worker.site.url);
     if (!await _requestCoordinator.waitForHost(
@@ -2119,7 +2146,15 @@ class DownloadJob {
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     request.headers.set(HttpHeaders.userAgentHeader, 'InkFetch/1.0');
     _rangeRequests++;
-    final response = await request.close().timeout(timeout.responseHeaders);
+    // 尾段（队列已空）里空闲槽位发起的补位请求，不再等 4–20 秒的常规
+    // 响应头超时：按该源 RTT 收紧到 1.5～2.5 秒，失手就让别的槽位接管。
+    final headerWait = _queue.isEmpty
+        ? Duration(
+            milliseconds: (timeout.rttEwmaMs * 2).clamp(1500, 2500).toInt(),
+          )
+        : timeout.responseHeaders;
+    final response = await request.close().timeout(headerWait);
+    part.gotResponseHeaders = true;
     headersWatch.stop();
     _recordResponseRtt(worker.siteIndex, headersWatch.elapsedMilliseconds);
     part.lastProgressAt = DateTime.now();
@@ -2167,11 +2202,16 @@ class DownloadJob {
     var written = 0;
     var writeOffset = requestStart;
     final pending = BytesBuilder(copy: false);
-    const flushThreshold = 1024 * 1024;
+    // 256KB 落盘一次：既让暂停/取消更快生效，也让写缓冲占用的内存更小。
+    const flushThreshold = 256 * 1024;
 
     Future<void> flushPending() async {
       if (pending.isEmpty) return;
+      final taken = pending.length;
       var bytes = pending.takeBytes();
+      // 先扣掉缓冲计数，避免 _writeAt 成功后 completed 与 buffered 双算；
+      // 即使下面因为抢尾/异常没写成，这些字节也不再属于“待落盘”。
+      _bufferedBytes = math.max(0, _bufferedBytes - taken);
       final allowedEnd = math.min(requestEnd, part.end);
       final allowed = allowedEnd - writeOffset + 1;
       if (allowed <= 0) return;
@@ -2203,6 +2243,7 @@ class DownloadJob {
         if (remain <= 0) break;
         final take = chunk.length <= remain ? chunk : chunk.sublist(0, remain);
         pending.add(take);
+        _bufferedBytes += take.length;
         received += take.length;
         part.requestReceived += take.length;
         _networkBytes += take.length;
@@ -3290,7 +3331,9 @@ class DownloadJob {
   }
 
   void _startSampling() {
-    _lastSampleBytes = _completedBytes;
+    _lastSampleBytes = _downloadedNow();
+    _speedDeltas.clear();
+    _instantSpeed = 0;
     _windowTicks = 0;
     _windowStartMs = DateTime.now().millisecondsSinceEpoch;
     _siteLastSample.clear();
@@ -3302,9 +3345,19 @@ class DownloadJob {
       final downloaded = _downloadedNow();
       final delta = downloaded - _lastSampleBytes;
       _lastSampleBytes = downloaded;
-      _currentSpeed = math
+      _instantSpeed = math
           .max(0, (delta / _sampleInterval.inMilliseconds) * 1000)
           .round();
+      // 最近 8 个样本（约 2.4 秒）滚动平均，速度数字不再每 300ms 抖动。
+      _speedDeltas.add(math.max(0, delta));
+      while (_speedDeltas.length > 8) {
+        _speedDeltas.removeAt(0);
+      }
+      final speedSum = _speedDeltas.fold<int>(0, (a, b) => a + b);
+      _currentSpeed =
+          (speedSum / (_speedDeltas.length * _sampleInterval.inMilliseconds) *
+                  1000)
+              .round();
       for (var i = 0; i < _siteProgress.length; i++) {
         final progress = _siteProgress[i];
         if (progress.disabled) continue;
@@ -3382,8 +3435,9 @@ class DownloadJob {
     }
     // 「这一窗有没有活干」是按窗口记的，结算完就清零。
     _siteAssigned.clear();
-    // 全局劣化判据用的是**总**吞吐的逐窗口序列，不是累计值。
-    _recentWindowTotals.add(_currentSpeed);
+    // 全局劣化判据用的是**总**吞吐的逐窗口序列，不是累计值；这里使用
+    // 未平滑的瞬时速度，避免滚动平均拖慢劣化判据的反应。
+    _recentWindowTotals.add(_instantSpeed);
     if (_recentWindowTotals.length > 6) {
       _recentWindowTotals.removeAt(0);
     }
@@ -3412,7 +3466,11 @@ class DownloadJob {
   }
 
   int _downloadedNow() {
-    return _completedBytes.clamp(0, _total > 0 ? _total : 1 << 62).toInt();
+    // 展示口径包含已收到但仍在写缓冲里的字节；持久化只使用 _completedBytes。
+    final received = _completedBytes + _bufferedBytes;
+    return math.max(_completedBytes, received)
+        .clamp(0, _total > 0 ? _total : 1 << 62)
+        .toInt();
   }
 
   /// 下载阶段展示用的进度。

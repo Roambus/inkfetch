@@ -139,7 +139,7 @@ void main() {
       await expectLater(
         service.translateMarkdown(
           markdown: 'Use InkFetch to download files.',
-          settings: TranslationSettings(),
+          settings: TranslationSettings(provider: TranslationProvider.offline),
           cancelToken: token,
         ),
         throwsA(
@@ -156,9 +156,13 @@ void main() {
 
     test('离线模型已就绪时启动即后台预热，首击不再等待模型装载', () async {
       var factoryCalls = 0;
+      final store = _MemoryStore();
+      await TranslationSettingsStore(store: store).save(
+        TranslationSettings(provider: TranslationProvider.offline),
+      );
       final manager = OfflineModelManager(supportDirectory: () async => temp);
       final localService = TranslationService(
-        store: _MemoryStore(),
+        store: store,
         modelManager: manager,
         offlineEngineFactory: (_) {
           factoryCalls++;
@@ -167,9 +171,10 @@ void main() {
       );
       addTearDown(localService.dispose);
       final controller = TranslationController(
-        store: _MemoryStore(),
+        store: store,
         modelManager: manager,
         service: localService,
+        mobileOverride: false,
       );
       addTearDown(controller.dispose);
       await controller.ensureLoaded();
@@ -180,7 +185,9 @@ void main() {
     });
 
     test('段落级翻译记忆命中时跳过引擎，清除缓存同时清空 TM', () async {
-      final settings = TranslationSettings();
+      final settings = TranslationSettings(
+        provider: TranslationProvider.offline,
+      );
       final first = await service.translateMarkdown(
         markdown: 'Use GitHub to download files.',
         settings: settings,
@@ -264,6 +271,7 @@ void main() {
         final controller = TranslationController(
           store: _MemoryStore(),
           modelManager: manager,
+          mobileOverride: false,
         );
         addTearDown(controller.dispose);
         await controller.ensureLoaded();

@@ -1,0 +1,41 @@
+[12:34:04.344] start user=Shadow session=28
+[12:34:04.358] downloads[before]: empty
+[12:34:04.387] launched pid=24188
+[12:34:27.784] detail load wait ms=11008
+[12:34:27.835] shot 20-detail.png bytes=260661
+[12:34:28.044] uia detail count=46
+[12:34:30.024] found asset after 2 wheel steps
+[12:34:30.047] shot 21-detail-scrolled.png bytes=267260
+[12:34:30.244] uia detail-scrolled count=51
+[12:34:30.247] click asset button '下载 InkFetch-3.4.0-beta.9-windows-x64.exe' at=542,520 rect=165,490,754,64
+[12:34:32.861] shot 22-download-started.png bytes=265814
+[12:34:33.046] uia download-started count=51
+[12:34:33.048] downloads[t+2s]: empty
+[12:34:35.078] downloads[t+4s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:37.080] downloads[t+6s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:39.095] downloads[t+8s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:39.143] shot 23-download-mid.png bytes=266322
+[12:34:39.359] uia download-mid count=51
+[12:34:41.374] downloads[t+10s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:43.388] downloads[t+12s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:45.398] downloads[t+14s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:47.414] downloads[t+16s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:49.426] downloads[t+18s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:51.428] downloads[t+20s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:53.442] downloads[t+22s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:53.488] shot 24-download-later.png bytes=266121
+[12:34:53.663] uia download-later count=51
+[12:34:55.676] downloads[t+24s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:57.692] downloads[t+26s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:34:59.709] downloads[t+28s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:01.726] downloads[t+30s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:03.732] downloads[t+32s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:05.742] downloads[t+34s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:07.757] downloads[t+36s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:09.771] downloads[t+38s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:11.787] downloads[t+40s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:13.790] downloads[t+42s]: FILE InkFetch-3.4.0-beta.9-windows-x64.exe size=27330116
+[12:35:13.830] shot 25-download-final.png bytes=265912
+[12:35:13.996] uia download-final count=51
+[12:35:13.996] closing pid=24188
+[12:35:16.005] done

@@ -1,0 +1,11 @@
+[12:24:10.915] start user=Shadow session=28
+[12:24:11.387] launched InkFetch pid=9896
+[12:24:19.404] alive after 8s hwnd=394068 title=墨取
+[12:24:20.233] window rect=,,,
+[12:24:20.257] shot 01-home.png 1x1 ok=
+[12:24:20.456] uia home count=35
+[12:24:24.867] publicWeb clients5 status=200 ms=4406 body=["InkFetch 是一个快速下载管理器。","支持多线程下载和AI搜索。"]
+[12:24:25.857] github search status=200 ms=988 remaining=9
+[12:24:28.880] shot 02-after.png 1x1 ok=
+[12:24:28.880] still alive after probes; closing
+[12:24:30.885] done

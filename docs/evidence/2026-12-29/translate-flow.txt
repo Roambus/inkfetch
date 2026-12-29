@@ -1,0 +1,14 @@
+[12:35:53.001] start user=Shadow session=28
+[12:35:53.035] launched pid=35576
+[12:36:16.430] shot 30-en-detail.png bytes=207397
+[12:36:16.677] uia en-detail count=49
+[12:36:18.890] found translate button after 3 steps at=843,566 rect=819,542,48,48
+[12:36:18.924] shot 31-before-translate.png bytes=210181
+[12:36:21.018] shot 32-translating.png bytes=205322
+[12:36:21.255] uia translating count=54
+[12:36:24.886] translation finished detected at 5960ms (k=3)
+[12:36:24.930] shot 33-translated.png bytes=209536
+[12:36:25.126] uia translated count=50
+[12:36:25.127] translate total wait ms=6201 done=True
+[12:36:25.131] closing pid=35576
+[12:36:27.136] done

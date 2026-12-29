@@ -1369,6 +1369,10 @@ class AppSettings {
   /// 应该有权关掉它，并自行改用 [relayBaseUrl]。
   bool allowGitHubApiProxy;
 
+  /// 可选的 GitHub Token（仅用于直连 api.github.com，提高限流额度并启用
+  /// 搜索接口）。留空时匿名访问；Token 不会经第三方代理发送。
+  String githubToken;
+
   AppSettings({
     this.maxConnections = 32,
     this.theme = 'system',
@@ -1390,6 +1394,7 @@ class AppSettings {
     this.lastUpdateCheck,
     this.relayBaseUrl,
     this.allowGitHubApiProxy = true,
+    this.githubToken = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -1413,6 +1418,7 @@ class AppSettings {
     'lastUpdateCheck': lastUpdateCheck,
     'relayBaseUrl': relayBaseUrl,
     'allowGitHubApiProxy': allowGitHubApiProxy,
+    'githubToken': githubToken,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -1444,5 +1450,6 @@ class AppSettings {
     relayBaseUrl: json['relayBaseUrl'] as String?,
     // 老配置没有这个键，默认开启（否则升级上来的用户会突然失去解析能力）。
     allowGitHubApiProxy: json['allowGitHubApiProxy'] as bool? ?? true,
+    githubToken: json['githubToken'] as String? ?? '',
   );
 }

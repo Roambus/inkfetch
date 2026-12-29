@@ -169,7 +169,13 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                     final nav = _nav;
                     final selected = c.selectedTask;
                     final selectedSnapshot = selected?.snapshot;
-                    return AppShortcuts(
+                    final backScope = PopScope(
+                      canPop: !_canGoBack,
+                      onPopInvokedWithResult: (didPop, result) {
+                        if (didPop) return;
+                        _handleBack();
+                      },
+                      child: AppShortcuts(
                       focusSearch: _focusSearch,
                       goTo: _go,
                       openSettings: () => _go(3),
@@ -259,7 +265,9 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
                                 transferCount: _transferCount,
                               ),
                       ),
+                      ),
                     );
+                    return backScope;
                   },
                 ),
         ),
@@ -268,6 +276,41 @@ class _AppShellState extends State<AppShell> with TickerProviderStateMixin {
   }
 
   int get _transferCount => c.incompleteTasks.length + c.queuedUrls.length;
+
+  bool get _hasSearchContext =>
+      c.discoveryResult != null ||
+      c.repositoryDetail != null ||
+      c.searchQuery.trim().isNotEmpty ||
+      c.urlInput.trim().isNotEmpty ||
+      c.searching ||
+      c.aiSearching;
+
+  /// 是否存在应用内可返回的层级（由系统返回键统一消费）。
+  bool get _canGoBack =>
+      c.repositoryDetail != null ||
+      (c.tabIndex == 0 && c.downloadSection == 0 && _hasSearchContext) ||
+      c.tabIndex != 0 ||
+      c.downloadSection != 0;
+
+  /// Android 系统返回键（以及预测性返回手势）的统一层级：
+  /// 仓库详情 → 清空搜索回到初始首页 → 回到搜索分段 → 回到首页页签 → 允许系统退出。
+  void _handleBack() {
+    if (c.repositoryDetail != null) {
+      c.closeRepository();
+      return;
+    }
+    if (c.tabIndex == 0 && c.downloadSection == 0 && _hasSearchContext) {
+      c.clearSearch();
+      return;
+    }
+    if (c.tabIndex != 0) {
+      c.setTab(0);
+      return;
+    }
+    if (c.downloadSection != 0) {
+      c.setDownloadSection(0);
+    }
+  }
 
   /// 只构建当前页。换页不做过渡：内容瞬间到位，比整页滑动更利落。
   Widget _pages(int nav) {
@@ -340,6 +383,12 @@ class _ShellSignals extends ChangeNotifier {
       selectedCanRetry: selected?.canRetry ?? false,
       selectedHasSnapshot: selected?.snapshot != null,
       hasRepositoryDetail: controller.repositoryDetail != null,
+      hasSearchContext:
+          controller.discoveryResult != null ||
+          controller.searchQuery.trim().isNotEmpty ||
+          controller.urlInput.trim().isNotEmpty ||
+          controller.searching ||
+          controller.aiSearching,
       pendingUpdate: identical(controller.pendingUpdate, null) ? 0 : 1,
     );
   }
@@ -370,6 +419,7 @@ class _ShellSnapshot {
   final bool selectedCanRetry;
   final bool selectedHasSnapshot;
   final bool hasRepositoryDetail;
+  final bool hasSearchContext;
   final int pendingUpdate;
 
   const _ShellSnapshot({
@@ -384,6 +434,7 @@ class _ShellSnapshot {
     required this.selectedCanRetry,
     required this.selectedHasSnapshot,
     required this.hasRepositoryDetail,
+    required this.hasSearchContext,
     required this.pendingUpdate,
   });
 
@@ -401,6 +452,7 @@ class _ShellSnapshot {
       other.selectedCanRetry == selectedCanRetry &&
       other.selectedHasSnapshot == selectedHasSnapshot &&
       other.hasRepositoryDetail == hasRepositoryDetail &&
+      other.hasSearchContext == hasSearchContext &&
       other.pendingUpdate == pendingUpdate;
 
   @override
@@ -416,6 +468,7 @@ class _ShellSnapshot {
     selectedCanRetry,
     selectedHasSnapshot,
     hasRepositoryDetail,
+    hasSearchContext,
     pendingUpdate,
   );
 }

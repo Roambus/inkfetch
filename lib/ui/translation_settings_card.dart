@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/translate/offline_model.dart';
@@ -29,8 +31,62 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
   bool _busyModel = false;
   int _cacheCount = 0;
   final Set<String> _visibleSecrets = {};
+  Timer? _autosaveTimer;
+  String? _autosaveNote;
+  bool _autosaveError = false;
 
   TranslationController get _t => widget.controller;
+
+  @override
+  void dispose() {
+    _autosaveTimer?.cancel();
+    _t.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  /// 任何字段变更后 500ms 自动保存（去抖），不再要求用户点保存按钮。
+  void _scheduleAutosave() {
+    _dirty = true;
+    _autosaveError = false;
+    _autosaveNote = '正在保存…';
+    _autosaveTimer?.cancel();
+    _autosaveTimer = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_autosave());
+    });
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _autosave() async {
+    if (!mounted || _saving || _testing) return;
+    final next = _draft.clone();
+    final validation = next.validationError();
+    if (validation != null) {
+      // 配置还不完整（例如刚切到某个需要 Key 的服务商）：保留草稿，
+      // 不覆盖当前可用的设置，并在卡片顶部直接说明还缺什么。
+      if (mounted) {
+        setState(() {
+          _autosaveError = true;
+          _autosaveNote = validation;
+        });
+      }
+      return;
+    }
+    try {
+      await _t.saveSettings(next);
+      if (!mounted) return;
+      setState(() {
+        _dirty = false;
+        _autosaveError = false;
+        _autosaveNote = '已自动保存';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _autosaveError = true;
+        _autosaveNote = '保存失败：$error';
+      });
+    }
+  }
 
   static int _glossaryLineCount(String glossary) {
     return glossary
@@ -80,8 +136,9 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
     if (result == null || !mounted) return;
     setState(() {
       _draft.glossary = result;
-      _dirty = true;
+      _resetCounter++;
     });
+    _scheduleAutosave();
   }
 
   Future<void> _refreshCacheCount() async {
@@ -102,12 +159,6 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
     }
   }
 
-  @override
-  void dispose() {
-    _t.removeListener(_onChanged);
-    super.dispose();
-  }
-
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
@@ -123,6 +174,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
   }
 
   Future<void> _save({bool test = false}) async {
+    _autosaveTimer?.cancel();
     if (_saving || _testing) return;
     final next = _draft.clone();
     final validation = next.validationError();
@@ -141,13 +193,10 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
     try {
       await _t.saveSettings(next);
       _dirty = false;
+      _autosaveError = false;
+      _autosaveNote = '已自动保存';
       if (!test) {
-        if (mounted) {
-          setState(() {
-            _testOk = true;
-            _testMessage = '翻译设置已保存';
-          });
-        }
+        if (mounted) setState(() {});
         return;
       }
       final translated = await _t.testConnection(next);
@@ -183,6 +232,30 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
 
   Future<void> _downloadModel() async {
     if (_busyModel || _t.isDownloading) return;
+    // 下载离线模型属于大流量/大体积操作：必须由用户明确点击并二次确认。
+    final spec = defaultOfflineModelSpec;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('下载离线翻译模型？'),
+        content: Text(
+          '将下载 ${spec.displayName}（约 ${spec.sizeLabel}），用于完全离线的'
+          '本地翻译。下载和使用不消耗翻译额度，但会占用磁盘空间与带宽。\n\n'
+          '如果只是偶尔翻译，推荐使用免密钥的内置公共翻译。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('确认下载'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _busyModel = true);
     try {
       await _t.downloadModel();
@@ -242,24 +315,47 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final provider = _draft.provider;
+    final isMobile = _t.isMobile;
+    final providers = [
+      for (final item in TranslationProvider.values)
+        if (!(isMobile && item.isDesktopOnly)) item,
+    ];
+    final provider = providers.contains(_draft.provider)
+        ? _draft.provider
+        : TranslationProvider.publicWeb;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SectionHeader(
             title: '翻译',
-            subtitle: '说明卡片右上角的「翻译」固定使用这里选择的翻译源',
-            trailing: Text(
-              provider.shortLabel,
-              style: TextStyle(fontSize: 11, color: palette.faint),
+            subtitle: isMobile
+                ? '说明卡片右上角的「翻译」使用这里选择的翻译源（移动端已移除本地离线模型）'
+                : '说明卡片右上角的「翻译」固定使用这里选择的翻译源',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ProviderStatusBadge(provider: provider, controller: _t),
+                if (_autosaveNote != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    _autosaveNote!,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: _autosaveError ? palette.danger : palette.faint,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           const SizedBox(height: 14),
-          DropdownButtonFormField<TranslationProvider>(
-            key: const ValueKey('translation-provider'),
-            initialValue: provider,
-            isExpanded: true,
+          KeyedSubtree(
+            key: ValueKey('translation-provider-${provider.name}-$_resetCounter'),
+            child: DropdownButtonFormField<TranslationProvider>(
+              key: const ValueKey('translation-provider'),
+              initialValue: provider,
+              isExpanded: true,
             decoration: InputDecoration(
               labelText: '翻译源',
               contentPadding: const EdgeInsets.symmetric(
@@ -271,17 +367,32 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
               ),
             ),
             items: [
-              for (final item in TranslationProvider.values)
-                DropdownMenuItem(value: item, child: Text(item.label)),
+              for (final item in providers)
+                DropdownMenuItem(
+                  value: item,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.label,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _ProviderStatusBadge(provider: item, controller: _t),
+                    ],
+                  ),
+                ),
             ],
             onChanged: (value) {
               if (value == null) return;
               setState(() {
                 _draft.provider = value;
-                _dirty = true;
                 _testMessage = null;
               });
+              _scheduleAutosave();
             },
+          ),
           ),
           const SizedBox(height: 14),
           if (provider == TranslationProvider.offline)
@@ -329,11 +440,12 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
             spacing: 9,
             runSpacing: 9,
             children: [
-              OutlinedButton(
-                key: const ValueKey('translation-save'),
-                onPressed: _saving || _testing ? null : () => _save(),
-                child: Text(_saving ? '保存中…' : '仅保存翻译设置'),
-              ),
+              if (_dirty)
+                TextButton(
+                  key: const ValueKey('translation-save'),
+                  onPressed: _saving || _testing ? null : () => _save(),
+                  child: Text(_saving ? '保存中…' : '立即保存'),
+                ),
               FilledButton(
                 key: const ValueKey('translation-save-test'),
                 onPressed: _saving || _testing ? null : () => _save(test: true),
@@ -403,7 +515,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
       OfflineModelState.extracting => status.message ?? '正在解压模型',
       OfflineModelState.failed => status.message ?? '离线模型状态异常',
       OfflineModelState.paused => status.message ?? '已取消下载，进度已保存，可继续下载',
-      OfflineModelState.missing => '尚未下载，首次使用前需要下载模型包',
+      OfflineModelState.missing => '尚未下载。先点击上方「保存并测试」即可直接使用内置公共翻译；确需离线翻译再下载模型',
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -510,6 +622,7 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
   }
 
   Widget _buildProviderFields(BuildContext context, TranslationProvider provider) {
+    final palette = AppPalette.of(context);
     final fields = <Widget>[];
     void text(
       String key,
@@ -555,8 +668,8 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
                   : null,
             ),
             onChanged: (value) {
-              _dirty = true;
               onChanged(value);
+              _scheduleAutosave();
             },
           ),
         ),
@@ -573,8 +686,8 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
             subtitle: Text(subtitle, style: const TextStyle(fontSize: 11)),
             value: value,
             onChanged: (next) {
-              _dirty = true;
               onChanged(next);
+              _scheduleAutosave();
             },
           ),
         ),
@@ -582,6 +695,41 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
     }
 
     switch (provider) {
+      case TranslationProvider.publicWeb:
+        fields.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: palette.positive.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.public_rounded,
+                    size: 16,
+                    color: palette.positive,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '无需 API Key，开箱即用。首选高速公共翻译接口，失败时自动'
+                      '降级到备用接口；网络异常时也会保留原文并给出提示。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: palette.ink,
+                        height: 1.55,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
       case TranslationProvider.deepl:
         text(
           'deeplKey',
@@ -742,6 +890,64 @@ class _TranslationSettingsCardState extends State<TranslationSettingsCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: fields,
+    );
+  }
+}
+
+/// 翻译源状态徽章：一眼看出哪个来源可用、待配置或模型未下载。
+class _ProviderStatusBadge extends StatelessWidget {
+  final TranslationProvider provider;
+  final TranslationController controller;
+
+  const _ProviderStatusBadge({
+    required this.provider,
+    required this.controller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    late final String label;
+    late final Color color;
+    if (provider == TranslationProvider.publicWeb) {
+      label = '免密钥';
+      color = palette.positive;
+    } else if (provider == TranslationProvider.offline) {
+      final status = controller.modelStatus;
+      if (status.state == OfflineModelState.ready) {
+        label = '已就绪';
+        color = palette.positive;
+      } else if (controller.isDownloading ||
+          status.state == OfflineModelState.downloading ||
+          status.state == OfflineModelState.verifying ||
+          status.state == OfflineModelState.extracting) {
+        label = '下载中';
+        color = palette.accent;
+      } else {
+        label = '需下载模型';
+        color = palette.muted;
+      }
+    } else if (controller.settings.validationError(provider) == null) {
+      label = '已配置';
+      color = palette.positive;
+    } else {
+      label = '待填密钥';
+      color = palette.muted;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
     );
   }
 }

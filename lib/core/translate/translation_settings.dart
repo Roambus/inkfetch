@@ -5,6 +5,7 @@ import '../secret_codec.dart';
 
 /// 翻译源。设置页固定选择其中一个，不做自动切换。
 enum TranslationProvider {
+  publicWeb,
   offline,
   deepl,
   google,
@@ -19,6 +20,7 @@ enum TranslationProvider {
 
 extension TranslationProviderLabel on TranslationProvider {
   String get label => switch (this) {
+    TranslationProvider.publicWeb => '内置公共翻译（免密钥）',
     TranslationProvider.offline => '离线翻译（Hy-MT3-1.8B）',
     TranslationProvider.deepl => 'DeepL',
     TranslationProvider.google => 'Google Cloud Translation',
@@ -32,6 +34,7 @@ extension TranslationProviderLabel on TranslationProvider {
   };
 
   String get shortLabel => switch (this) {
+    TranslationProvider.publicWeb => '内置公共',
     TranslationProvider.offline => '离线翻译',
     TranslationProvider.deepl => 'DeepL',
     TranslationProvider.google => 'Google 翻译',
@@ -45,6 +48,12 @@ extension TranslationProviderLabel on TranslationProvider {
   };
 
   bool get isOnline => this != TranslationProvider.offline;
+
+  /// 内置免密钥渠道，开箱即用。
+  bool get isBuiltIn => this == TranslationProvider.publicWeb;
+
+  /// 离线模型只保留在桌面端；移动端完全移除本地翻译入口。
+  bool get isDesktopOnly => this == TranslationProvider.offline;
 }
 
 /// 翻译配置。API Key/Secret 与现有下载设置一样保存在本机 KeyValueStore，
@@ -95,7 +104,7 @@ class TranslationSettings {
   String glossary;
 
   TranslationSettings({
-    this.provider = TranslationProvider.offline,
+    this.provider = TranslationProvider.publicWeb,
     this.deeplKey = '',
     this.deeplFree = false,
     this.googleKey = '',
@@ -127,6 +136,8 @@ class TranslationSettings {
   String? validationError([TranslationProvider? source]) {
     final target = source ?? provider;
     switch (target) {
+      case TranslationProvider.publicWeb:
+        return null;
       case TranslationProvider.offline:
         return null;
       case TranslationProvider.deepl:
@@ -201,7 +212,7 @@ class TranslationSettings {
         (p) => p.name == json['provider'],
       );
     } catch (_) {
-      provider = TranslationProvider.offline;
+      provider = TranslationProvider.publicWeb;
     }
     String text(String key, [String fallback = '']) {
       final value = json[key];

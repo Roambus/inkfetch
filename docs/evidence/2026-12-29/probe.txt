@@ -1,0 +1,15 @@
+[12:29:03.156] start user=Shadow session=28
+[12:29:03.254] launched pid=38512
+[12:29:11.262] alive=True hwnd=262840 rect=10,10,970,622 size=960x612
+[12:29:12.503] no OneDrive popup button found
+[12:29:12.505] after front rect=10,10,970,622 size=960x612
+[12:29:12.595] shot 01-home.png 1000x700 bytes=291441
+[12:29:12.739] uia home count=35
+[12:29:13.456] click '设置' type=ControlType.Button at=62,378
+[12:29:15.020] shot 02-settings.png 1000x700 bytes=284532
+[12:29:15.591] uia settings count=101
+[12:29:16.708] click '翻译' type=ControlType.Button at=358,226
+[12:29:17.958] shot 03-settings-translation.png 1000x700 bytes=292492
+[12:29:18.527] uia settings-translation count=101
+[12:29:18.528] closing pid=38512
+[12:29:20.548] done

@@ -22,12 +22,18 @@ class AiSearchSettingsCard extends StatefulWidget {
 class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
   bool _busy = false;
   String? _deviceLabel;
+  late final TextEditingController _tokenController;
+  bool _tokenVisible = false;
+  bool _savingToken = false;
 
   AiSearchController get _ai => widget.controller.aiSearch;
 
   @override
   void initState() {
     super.initState();
+    _tokenController = TextEditingController(
+      text: widget.controller.settings.githubToken,
+    );
     _ai.addListener(_onChanged);
     if (!_ai.loaded) {
       _ai.ensureLoaded();
@@ -41,8 +47,26 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
 
   @override
   void dispose() {
+    _tokenController.dispose();
     _ai.removeListener(_onChanged);
     super.dispose();
+  }
+
+  Future<void> _saveToken() async {
+    if (_savingToken) return;
+    setState(() => _savingToken = true);
+    try {
+      await widget.controller.setGitHubToken(_tokenController.text);
+      widget.controller.notify(
+        _tokenController.text.trim().isEmpty
+            ? '已清除 GitHub Token，恢复匿名访问'
+            : 'GitHub Token 已保存（仅随直连 api.github.com 发送）',
+      );
+    } catch (_) {
+      widget.controller.notify('保存 GitHub Token 失败');
+    } finally {
+      if (mounted) setState(() => _savingToken = false);
+    }
   }
 
   void _onChanged() {
@@ -226,6 +250,70 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
             '模型基于阿里通义 Qwen3.5-0.8B（Apache-2.0），来自 InkFetch 的 '
             'GitHub Release 附件，下载后校验 SHA-256；推理优先使用 GPU，'
             '不可用时自动回退 CPU。',
+            style: TextStyle(fontSize: 11, color: palette.faint, height: 1.55),
+          ),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: palette.border),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Icon(
+                Icons.key_rounded,
+                size: 16,
+                color: palette.muted,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'GitHub Token（可选，提高 API 额度并启用代码搜索）',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: palette.ink,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('github-token-field'),
+                  controller: _tokenController,
+                  obscureText: !_tokenVisible,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'ghp_… / github_pat_…（留空则匿名访问）',
+                    suffixIcon: IconButton(
+                      tooltip: _tokenVisible ? '隐藏 Token' : '显示 Token',
+                      icon: Icon(
+                        _tokenVisible
+                            ? Icons.visibility_off_rounded
+                            : Icons.visibility_rounded,
+                        size: 18,
+                      ),
+                      onPressed: () =>
+                          setState(() => _tokenVisible = !_tokenVisible),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                key: const ValueKey('github-token-save'),
+                onPressed: _savingToken ? null : _saveToken,
+                child: Text(_savingToken ? '保存中…' : '保存 Token'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Token 加密保存在本机，只随直连 api.github.com 的请求发送，'
+            '不会经过第三方转发节点；匿名访问限制 60 次/小时，配置后为 '
+            '5000 次/小时。可在 GitHub → Settings → Developer settings → '
+            'Personal access tokens 生成，无需勾选任何权限（公开仓库只读）。',
             style: TextStyle(fontSize: 11, color: palette.faint, height: 1.55),
           ),
         ],
