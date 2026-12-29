@@ -1,0 +1,9 @@
+[14:44:16.980] start user=Shadow session=31
+[14:44:17.122] launched pid=10584
+[14:44:28.212] typed chars=18 events=36
+[14:44:29.488] first translatedMs=867 chipHasFullIntent=True chipHasBrokenResidue=False
+[14:44:29.555] shot round5b-01-intent-fixed.png bytes=219188
+[14:44:33.443] repeat translatedWithResultsMs=757 cacheWarn=False
+[14:44:33.488] shot round5b-02-repeat.png bytes=219190
+[14:44:36.028] app closed
+[14:44:36.029] done

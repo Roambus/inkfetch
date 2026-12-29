@@ -388,6 +388,21 @@ class AppController extends ChangeNotifier {
   /// GitHub Token 在线验证状态（设置页展示）。
   bool verifyingGitHubToken = false;
   String? githubTokenVerification;
+  int _githubTokenVerifySeq = 0;
+
+  /// 输入框内容变化后，旧的验证结果（或仍在途的旧 Token 验证）不再对应当前
+  /// 输入，立即清空并丢弃迟到结果，避免把旧 Token 的“有效/无效”显示在新
+  /// Token 旁边误导用户。
+  void clearGitHubTokenVerification({bool cancelInFlight = false}) {
+    if (githubTokenVerification == null &&
+        !(cancelInFlight && verifyingGitHubToken)) {
+      return;
+    }
+    _githubTokenVerifySeq++;
+    githubTokenVerification = null;
+    if (cancelInFlight) verifyingGitHubToken = false;
+    _safeNotify();
+  }
 
   /// 搜索进行中的阶段提示，例如“正在理解需求…”“已拆出 X/Y · 正在检索…”。
   String searchPhaseMessage = '';
@@ -4376,6 +4391,8 @@ class AppController extends ChangeNotifier {
   Future<void> setGitHubToken(String value) async {
     final token = value.trim();
     if (settings.githubToken == token) return;
+    _githubTokenVerifySeq++;
+    verifyingGitHubToken = false;
     settings.githubToken = token;
     githubTokenVerification = null;
     setGitHubApiToken(token);
@@ -4392,9 +4409,11 @@ class AppController extends ChangeNotifier {
       _safeNotify();
       return;
     }
+    final seq = ++_githubTokenVerifySeq;
     verifyingGitHubToken = true;
     githubTokenVerification = null;
     _safeNotify();
+    String result;
     try {
       final response = await gitHubApiGet(
         '/rate_limit',
@@ -4403,13 +4422,14 @@ class AppController extends ChangeNotifier {
           timeout: Duration(seconds: 8),
         ),
       );
-      githubTokenVerification = describeGitHubTokenCheck(response);
+      result = describeGitHubTokenCheck(response);
     } catch (error) {
-      githubTokenVerification = '验证失败：$error';
-    } finally {
-      verifyingGitHubToken = false;
-      _safeNotify();
+      result = '验证失败：$error';
     }
+    if (seq != _githubTokenVerifySeq) return;
+    githubTokenVerification = result;
+    verifyingGitHubToken = false;
+    _safeNotify();
   }
 
   Future<void> resetDownloadSettings() async {

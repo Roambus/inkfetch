@@ -1,0 +1,39 @@
+InkFetch 第五轮实测证据索引（2026-12-29，ShadowDesk 会话 31 + iQOO Neo5 Android 14）
+
+一、Windows ShadowDesk（账户 Shadow，干净会话 31，1000×700）
+- 有效 Token：输入真实 GitHub Token（值不落盘/不打印，测试后删除 DPAPI 密文）点击验证，1746ms 后显示：
+  Token 有效 · 核心 4978/5000 次/小时 · 搜索 30/30 次/分钟
+  见 round5-02-token-verified.png、round5-uia-token-verified.txt、round5-flow.txt
+- 修改未保存 Token：追加字符后旧验证结果立即消失（staleCleared=True）。
+  见 round5-03-token-stale-cleared.png
+- 中文 AI 搜索（修复前日志与修复后复测）：
+  首次约 2382ms 达到“翻译扩写”并显示结果（round5-04-first-translated.png）；
+  修复“找一个…”截断后，重建版本重启 App 搜索“找一个能批量压缩图片的开源命令行工具”：
+  852ms 达到“翻译扩写”，chip 完整、无残句；再点搜索 757ms 同时达到“翻译扩写”与 41 条结果、无缓存告警
+  （round5b-flow.txt、round5b-01-intent-fixed.png、round5b-02-repeat.png、round5-uia-intent-fixed.txt、round5-uia-repeat.txt）。
+- Token 清理：round5-clean-token.txt（删除后 existsAfter=False）。
+
+二、Android（iQOO Neo5 PD2055，Android 14，KernelSU）
+- 旧构建（第 4 项批量对冲前）打开 dart-lang/http README 点击翻译，首次检测到中文预览约 10936ms：
+  round5-android-http-first-10s.png / .xml。
+- 加入 1.5s 批量对冲但未限流时，打开 dart-lang/shelf README 点击翻译出现“无法连接翻译服务”红条：
+  原因：多批次并发使 MyMemory 突发并发过高（约 16+ 连接），被重置为 SocketException。
+  证据：round5-android-shelf-burst-fail.png。
+- 修复：PublicWebTranslator 内对 MyMemory 增加全局并发上限 4（_AsyncSemaphore），并保留首选失败即对冲与默认 maxAttempts=1。
+  重建安装后复测新仓库 dart-lang/args：README 翻译成功显示中文（round5-android-args-translated.png）。
+- 耗时量化：新建仓库 dart-lang/yaml，屏幕截图序列每约 0.4s 一帧，比较 README 区域与最终译文帧的像素差：
+  第 0–10 帧（完成于 4302ms）仍是原文/等待态，第 11 帧（完成于 4661ms）起与最终译文帧一致，diff=0.00；
+  即首个中文译文界面出现在 4.30–4.66 秒之间（对比旧版 10.94 秒，约 2.4× 加速），且无错误提示。
+  见 round5-android-yaml-frame0-base.png、round5-android-yaml-frame10-4302ms.png、
+  round5-android-yaml-frame11-4661ms.png、round5-android-yaml-final.png、round5-android-yaml-timing.json。
+- 清理：测试误触下载的 InkFetch-3.4.0-beta.9-android-armeabi-v7a.apk 与旧测试 XML 已从设备删除。
+
+三、自动化与构建日志
+- round5-analyze.txt：flutter analyze --no-pub lib test → No issues found!（20.7s）
+- round5-unit.txt：test/round5_iteration_test.dart 7 passed
+- round5-full-test.txt：flutter test --no-pub --concurrency=2 → 974 passed, 3 skipped（130.8s）
+  说明：默认并发在本机 Windows 上两次于 00:27 左右停滞/OOM（与残留 flutter_tester 及并行测试资源竞争有关），
+  清理残留后用 --concurrency=2 完整通过；未并行运行 analyze。
+- round5-windows-build.txt：scripts/build_windows_ninja.ps1 → 成功，38.5s（最终 exe 2026-12-29 14:44:00）
+- round5-android-build.txt：flutter build apk --release --target-platform android-arm64 --no-pub → 成功，46.5s，
+  app-release.apk 75,176,279 字节（仍为 debug 签名回退，release keystore 缺失）

@@ -34,6 +34,7 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
     _tokenController = TextEditingController(
       text: widget.controller.settings.githubToken,
     );
+    _tokenController.addListener(_onTokenChanged);
     _ai.addListener(_onChanged);
     if (!_ai.loaded) {
       _ai.ensureLoaded();
@@ -84,6 +85,13 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
       }
     }
     await widget.controller.verifyGitHubToken();
+  }
+
+  void _onTokenChanged() {
+    // 输入内容与已保存 Token 不一致时，旧的验证结果已不再对应当前输入。
+    final saved = widget.controller.settings.githubToken;
+    if (_tokenController.text.trim() == saved) return;
+    widget.controller.clearGitHubTokenVerification(cancelInFlight: true);
   }
 
   void _onChanged() {

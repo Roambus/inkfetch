@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -256,16 +257,46 @@ abstract class _HttpTranslator
 
 // ── 内置公共翻译（免密钥，开箱即用）────────────────────────────────
 
+/// 极简异步信号量：限制并发请求数，等待者按 FIFO 唤醒。
+class _AsyncSemaphore {
+  final int maxPermits;
+  int _inUse = 0;
+  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
+
+  _AsyncSemaphore(this.maxPermits) : assert(maxPermits > 0);
+
+  Future<void> acquire() {
+    if (_inUse < maxPermits) {
+      _inUse++;
+      return Future<void>.value();
+    }
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    return waiter.future;
+  }
+
+  void release() {
+    if (_waiters.isNotEmpty) {
+      // 直接把释放出来的名额移交给队首等待者，_inUse 保持不变。
+      _waiters.removeFirst().complete();
+    } else if (_inUse > 0) {
+      _inUse--;
+    }
+  }
+}
+
 /// 不依赖用户填 Key 的内置在线翻译渠道：
 ///   1. 首选 clients5.google.com 批量接口（一次请求最多 8 段 / 1600 字符）；
 ///   2. 失败时自动降级到 MyMemory 公共接口（自动按 450 字符切段）；
 ///   3. 支持取消令牌中止在途请求，与其它在线渠道共用重试/超时逻辑。
 class PublicWebTranslator extends _HttpTranslator {
+  // 首选 Google 线路失败时已经有 MyMemory 兜底，重试首选只会把等待时间
+  // 成倍放大（尤其是移动网络下首选不可达时）；默认单次尝试、快速降级。
   PublicWebTranslator(
     super.settings, {
     super.client,
     super.timeout,
-    super.maxAttempts,
+    super.maxAttempts = 1,
   });
 
   static const int _maxBatchItems = 8;
@@ -273,8 +304,146 @@ class PublicWebTranslator extends _HttpTranslator {
   static const int _maxGoogleItemChars = 1800;
   static const int _maxMyMemoryChunk = 450;
 
+  /// 备用线路全局并发上限：文档翻译会同时运行多个批次与分组，备用线路
+  /// 同时收到几十个请求时容易被公共接口/移动网络重置连接（表现为
+  /// SocketException「无法连接翻译服务」）。在引擎实例内统一限流，避免
+  /// 各分组各自并发叠加造成突发连接风暴。
+  static const int _maxMyMemoryConcurrency = 4;
+  final _AsyncSemaphore _myMemoryLimiter = _AsyncSemaphore(
+    _maxMyMemoryConcurrency,
+  );
+
+  /// 短查询快速通道的备用线路对冲延迟：首选线路超过该时间仍未返回，
+  /// 立即并行启动 MyMemory，谁先返回有效译文就用谁，避免把超时全部耗在
+  /// 一条卡住的线路上。
+  static const Duration _fastHedgeDelay = Duration(milliseconds: 900);
+
+  /// 文档/段落翻译的对冲延迟：比短查询更宽松，优先等首选线路给出更稳定的
+  /// 整批译文；1.5 秒仍未返回（例如移动网络下首选不可达）就并行启动备用
+  /// 线路，不再干等 10 秒超时。
+  static const Duration _batchHedgeDelay = Duration(milliseconds: 1500);
+
   @override
   String get displayName => '内置公共翻译';
+
+  /// 单条短查询（不超过 MyMemory 单段上限）走更激进的对冲延迟。
+  bool _useFastHedge(List<String> texts) {
+    if (texts.length != 1) return false;
+    final text = texts.first;
+    return text.trim().isNotEmpty && text.length <= _maxMyMemoryChunk;
+  }
+
+  bool _isValidOutput(List<String> texts, List<String> values) {
+    if (values.length != texts.length) return false;
+    for (var i = 0; i < texts.length; i++) {
+      if (texts[i].trim().isNotEmpty && values[i].trim().isEmpty) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 首选 Google 与备用 MyMemory 的对冲竞速：
+  ///   - 首选正常时（通常 0.3–1.2 秒）直接采用，不触发备用请求，质量优先；
+  ///   - 首选超过 [hedgeDelay] 仍未返回，或提前失败，则立即并发启动
+  ///     MyMemory；谁先给出有效译文就采用谁，另一条线路的结果/错误被安静丢弃；
+  ///   - 两条都失败时才把错误抛给上层。
+  Future<List<String>> _hedgedBatch(
+    List<String> texts, {
+    required String sourceLang,
+    required String target,
+    Duration hedgeDelay = _batchHedgeDelay,
+    int fallbackConcurrency = 4,
+  }) {
+    final completer = Completer<List<String>>();
+    var finished = false;
+    var fallbackStarted = false;
+    var primaryDone = false;
+    var fallbackDone = false;
+    Object? primaryError;
+    StackTrace? primaryStack;
+    Object? fallbackError;
+    StackTrace? fallbackStack;
+    Timer? timer;
+
+    void succeed(List<String> values) {
+      if (finished) return;
+      finished = true;
+      timer?.cancel();
+      completer.complete(values);
+    }
+
+    void maybeFail() {
+      if (finished || !primaryDone || !fallbackDone) return;
+      finished = true;
+      timer?.cancel();
+      final error = fallbackError ?? primaryError ?? '翻译请求失败';
+      final stack = fallbackError != null ? fallbackStack : primaryStack;
+      if (error is TranslationException) {
+        completer.completeError(error, stack);
+      } else {
+        completer.completeError(
+          TranslationException('翻译请求失败：$error'),
+          stack,
+        );
+      }
+    }
+
+    void startFallback() {
+      if (fallbackStarted || finished) return;
+      fallbackStarted = true;
+      timer?.cancel();
+      if (_isAborted) {
+        fallbackDone = true;
+        fallbackError = const TranslationException('已取消翻译');
+        maybeFail();
+        return;
+      }
+      _mapConcurrently(
+        texts,
+        (text) => _myMemory(text, sourceLang: sourceLang, target: target),
+        concurrency: fallbackConcurrency,
+      ).then(
+        (values) {
+          if (!_isValidOutput(texts, values)) {
+            fallbackDone = true;
+            fallbackError = const TranslationException('内置公共翻译备用线路返回了空结果');
+            maybeFail();
+            return;
+          }
+          succeed(values);
+        },
+        onError: (Object error, StackTrace stack) {
+          fallbackDone = true;
+          fallbackError = error;
+          fallbackStack = stack;
+          maybeFail();
+        },
+      );
+    }
+
+    timer = Timer(hedgeDelay, startFallback);
+    _googleBatch(texts, sourceLang: sourceLang, target: target).then(
+      (values) {
+        if (!_isValidOutput(texts, values)) {
+          primaryDone = true;
+          primaryError = const TranslationException('内置公共翻译返回了空结果');
+          if (!fallbackStarted) startFallback();
+          maybeFail();
+          return;
+        }
+        succeed(values);
+      },
+      onError: (Object error, StackTrace stack) {
+        primaryDone = true;
+        primaryError = error;
+        primaryStack = stack;
+        if (!fallbackStarted) startFallback();
+        maybeFail();
+      },
+    );
+    return completer.future;
+  }
 
   @override
   Future<List<String>> translate(
@@ -285,6 +454,15 @@ class PublicWebTranslator extends _HttpTranslator {
     if (texts.isEmpty) return const [];
     final source = sourceLang.isEmpty ? 'auto' : sourceLang;
     final target = _webLang(targetLang);
+    if (_useFastHedge(texts)) {
+      return _hedgedBatch(
+        texts,
+        sourceLang: source,
+        target: target,
+        hedgeDelay: _fastHedgeDelay,
+        fallbackConcurrency: 1,
+      );
+    }
     final results = List<String>.filled(texts.length, '');
     final batchable = <int>[];
     final longItems = <int>[];
@@ -307,19 +485,13 @@ class PublicWebTranslator extends _HttpTranslator {
         final parts = <String>[];
         for (var offset = 0; offset < chunks.length; offset += 6) {
           final window = chunks.sublist(offset, min(offset + 6, chunks.length));
-          try {
-            parts.addAll(
-              await _googleBatch(window, sourceLang: source, target: target),
-            );
-          } catch (_) {
-            if (_isAborted) rethrow;
-            parts.addAll(
-              await Future.wait([
-                for (final chunk in window)
-                  _myMemory(chunk, sourceLang: source, target: target),
-              ]),
-            );
-          }
+          parts.addAll(
+            await _hedgedBatch(
+              window,
+              sourceLang: source,
+              target: target,
+            ),
+          );
         }
         results[index] = parts.join();
       }());
@@ -344,20 +516,11 @@ class PublicWebTranslator extends _HttpTranslator {
       jobs.add(
         _mapConcurrently(groups, (indices) async {
           final groupTexts = [for (final index in indices) texts[index]];
-          try {
-            return await _googleBatch(
-              groupTexts,
-              sourceLang: source,
-              target: target,
-            );
-          } catch (_) {
-            if (_isAborted) rethrow;
-            return _mapConcurrently(
-              groupTexts,
-              (text) => _myMemory(text, sourceLang: source, target: target),
-              concurrency: 3,
-            );
-          }
+          return _hedgedBatch(
+            groupTexts,
+            sourceLang: source,
+            target: target,
+          );
         }, concurrency: 2).then((translatedGroups) {
           for (var g = 0; g < groups.length; g++) {
             final indices = groups[g];
@@ -437,24 +600,30 @@ class PublicWebTranslator extends _HttpTranslator {
         'q': chunk,
         'langpair': '$source|$target',
       });
-      final response = await _send((client) => client.get(uri));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw TranslationException(
-          '内置公共翻译备用线路暂时不可用（HTTP ${response.statusCode}）',
-        );
+      await _myMemoryLimiter.acquire();
+      try {
+        if (_isAborted) _throwAborted();
+        final response = await _send((client) => client.get(uri));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw TranslationException(
+            '内置公共翻译备用线路暂时不可用（HTTP ${response.statusCode}）',
+          );
+        }
+        final json = _jsonObject(response);
+        final status = json['responseStatus']?.toString();
+        final data = json['responseData'];
+        final raw = data is Map ? data['translatedText']?.toString() : null;
+        if (raw == null ||
+            raw.isEmpty ||
+            (status != null && status != '200') ||
+            raw.contains('MYMEMORY WARNING') ||
+            raw.contains('QUERY LENGTH LIMIT')) {
+          throw const TranslationException('内置公共翻译备用线路额度不足或暂不可用');
+        }
+        out.add(raw);
+      } finally {
+        _myMemoryLimiter.release();
       }
-      final json = _jsonObject(response);
-      final status = json['responseStatus']?.toString();
-      final data = json['responseData'];
-      final raw = data is Map ? data['translatedText']?.toString() : null;
-      if (raw == null ||
-          raw.isEmpty ||
-          (status != null && status != '200') ||
-          raw.contains('MYMEMORY WARNING') ||
-          raw.contains('QUERY LENGTH LIMIT')) {
-        throw const TranslationException('内置公共翻译备用线路额度不足或暂不可用');
-      }
-      out.add(raw);
     }
     return out.join();
   }

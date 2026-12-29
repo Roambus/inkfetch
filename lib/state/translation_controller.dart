@@ -32,6 +32,9 @@ class TranslationController extends ChangeNotifier {
   static const String _queryExpansionSignature = 'query-expand|auto->en';
   final Map<String, String> _queryExpansionMemory = {};
   final Map<String, Future<String?>> _queryExpansionInFlight = {};
+  /// 内置公共翻译复用的 HTTP 客户端：保留 TCP/TLS 连接池，连续搜索不同需求
+  /// 或翻译多个分段时不必每次重新握手。由本控制器持有并在 dispose 关闭。
+  http.Client? _ownedHttpClient;
 
   /// 测试可强制模拟移动端；默认按真实运行平台判断。
   final bool? mobileOverride;
@@ -56,13 +59,16 @@ class TranslationController extends ChangeNotifier {
            settingsStore ?? TranslationSettingsStore(store: store) {
     _modelManager = modelManager ?? OfflineModelManager();
     _cache = cache ?? TranslationCache(store: store);
+    final ownedClient =
+        service == null && apiClient == null ? http.Client() : null;
+    _ownedHttpClient = ownedClient;
     this.service =
         service ??
         TranslationService(
           store: store,
           modelManager: _modelManager,
           cache: _cache,
-          apiClient: apiClient,
+          apiClient: apiClient ?? ownedClient,
           apiEngineFactory: apiEngineFactory,
           offlineEngineFactory: offlineEngineFactory,
         );
@@ -328,6 +334,8 @@ class TranslationController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _ownedHttpClient?.close();
+    _ownedHttpClient = null;
     service.dispose();
     super.dispose();
   }
