@@ -250,7 +250,7 @@ void main() {
     expect(detail.stable, isNull);
   });
 
-  test('成功响应写缓存，断网时回退到陈旧缓存', () async {
+  test('成功响应写缓存，缓存过期且断网时回退到陈旧缓存', () async {
     routes['/search/repositories'] = {
       'items': [
         {'full_name': 'a/cached', 'stargazers_count': 10},
@@ -259,8 +259,18 @@ void main() {
     final first = await createDiscovery().search('cached');
     expect(first.repositories, hasLength(1));
 
+    // 让磁盘缓存过期，才会真正触发网络请求并回退到陈旧缓存。
+    for (final key in store.data.keys.toList()) {
+      final envelope = jsonDecode(store.data[key]!) as Map<String, dynamic>;
+      envelope['at'] = DateTime.now()
+          .subtract(const Duration(days: 2))
+          .toIso8601String();
+      store.data[key] = jsonEncode(envelope);
+    }
+
     final offline = await createDiscovery(fail: true).search('cached');
     expect(offline.fromCache, isTrue);
+    expect(offline.stale, isTrue);
     expect(offline.warning, contains('缓存'));
     expect(offline.repositories.single.fullName, 'a/cached');
   });
@@ -357,5 +367,64 @@ void main() {
     expect(again.readme, contains('English README'));
     // 第二次完全走内存缓存。
     expect(requested.length, firstRoundCount);
+  });
+
+  test('新鲜缓存命中不告警，断网与限流回退陈旧缓存才给可操作提示', () async {
+    routes['/search/repositories'] = {
+      'items': [
+        {'full_name': 'a/cached', 'stargazers_count': 10},
+      ],
+    };
+    final discovery = createDiscovery();
+    final first = await discovery.search('cached');
+    expect(first.warning, isNull);
+    expect(first.stale, isFalse);
+
+    // 同一会话内命中未过期内存缓存：数据依旧新鲜，不应显示网络类告警。
+    final second = await discovery.search('cached');
+    expect(second.fromCache, isTrue);
+    expect(second.stale, isFalse);
+    expect(second.warning, isNull);
+
+    // AI 搜索走合并检索时同样不应把正常缓存命中当成故障告警。
+    final mergedFirst = await discovery.searchRepositoriesMerged(
+      ['cached'],
+      'cached',
+    );
+    expect(mergedFirst.warning, isNull);
+    final merged = await discovery.searchRepositoriesMerged(
+      ['cached'],
+      'cached',
+    );
+    expect(merged.fromCache, isTrue);
+    expect(merged.stale, isFalse);
+    expect(merged.warning, isNull);
+
+    // 让磁盘缓存过期，验证断网与限流回退时才出现告警。
+    for (final key in store.data.keys.toList()) {
+      final envelope = jsonDecode(store.data[key]!) as Map<String, dynamic>;
+      envelope['at'] = DateTime.now()
+          .subtract(const Duration(days: 2))
+          .toIso8601String();
+      store.data[key] = jsonEncode(envelope);
+    }
+
+    final offline = await createDiscovery(fail: true).search('cached');
+    expect(offline.fromCache, isTrue);
+    expect(offline.stale, isTrue);
+    expect(offline.warning, contains('缓存'));
+    expect(offline.warning, isNot(contains('Token')));
+
+    final limited = await GitHubDiscovery(
+      cache: DiscoveryCache(store: store),
+      apiGet: (url, options) async => const GitHubApiResponse(
+        statusCode: 403,
+        body: '{"message":"API rate limit exceeded"}',
+      ),
+    ).search('cached');
+    expect(limited.fromCache, isTrue);
+    expect(limited.stale, isTrue);
+    expect(limited.warning, contains('额度'));
+    expect(limited.warning, contains('Token'));
   });
 }

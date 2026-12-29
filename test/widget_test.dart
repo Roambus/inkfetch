@@ -119,4 +119,27 @@ void main() {
     // 旧版的精选资源入口已移除。
     expect(find.text('精选资源'), findsNothing);
   });
+
+  testWidgets('空输入点击搜索只给输入提示，不进入网络错误页', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = AppController()..initialized = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(controller: controller, accel: AccelController()),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.widgetWithText(FilledButton, '搜索'));
+    await tester.pump();
+
+    expect(find.text('请输入项目名、owner/repo 或文件链接'), findsOneWidget);
+    expect(find.text('暂时没有连接上'), findsNothing);
+    expect(controller.discoveryError, isNull);
+    expect(controller.discoveryResult, isNull);
+  });
 }

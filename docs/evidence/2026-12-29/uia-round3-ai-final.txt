@@ -1,0 +1,60 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|搜索结果||146,68,114,35
+Text|项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。||146,109,384,20
+Button|返回搜索||843,68,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,150,546,55
+Edit|||197,150,546,55
+Button|清空输入||743,153,48,49
+Button|粘贴并搜索||791,153,48,49
+Button|搜索||843,153,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,234,706,20
+Button|更改目录||872,220,66,48
+Text|找到 60 个相关项目 · 按匹配度排序||445,284,194,20
+Text|翻译扩写：能下载视频的开源工具||233,315,177,20
+Text|下载 视频 开源 工具||424,316,102,18
+Text|downloader video open source tool download videos||549,316,293,18
+Button|启用 AI 理解（下载 533MB 模型）||436,344,212,15
+Button|||146,371,792,107
+Custom|01
+chenak-a/VideoDownloader
+🐱‍💻VideoDownloader is an open source project created to install video or audio from different site
+5
+Python
+3 年前更新||146,371,792,107
+Button|下载源码 ZIP||853,388,48,48
+Button|||146,488,792,107
+Custom|02
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新||146,488,792,107
+Button|下载源码 ZIP||853,505,48,48
+Button|||146,605,792,17
+Custom|03
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新||146,605,792,17
+Button|下载源码 ZIP||853,622,48,48
+Button|||146,741,792,126
+Custom|04
+studiopixelbloomcreations/PH-Content-Downloader-Version-Pro-2026
+PH Video Downloader — Open-source media scraper and download utility for adults video, and batch-download web videos in high quality.
+64
+5 个月前更新||146,741,792,126
+Button|下载源码 ZIP||853,758,48,48

@@ -1,0 +1,88 @@
+[13:01:54.129] start user=Shadow session=29
+[13:01:54.211] launched pid=47504
+[13:02:04.308] shot round3-00-home.png bytes=184722
+[13:02:04.511] uia round3-home count=41 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 发现好项目，直接拿到文件 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 搜索项目、用户、仓库，或粘贴文件链接 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 想找什么文件？ ⏎ 不用先找链接。输入项目名即可按 star 搜索；打开仓库后，README、源码包和最新 Release 会集中呈现。 ⏎ 搜索应用  inkfetch ⏎ 作者仓库  Roambus ⏎ 本应用  Roambus/inkfetch ⏎ 源码 ZIP  https://github.com/Roambus/inkfetch/archive/refs/heads/main.zip ⏎ 最近打开 ⏎ 断网时也可进入查看缓存 ⏎ dart-lang/http ⏎ Roambus/inkfetch ⏎ 下载体验 ⏎ 分片并发与慢源动态调度 ⏎ 暂停后可继续，失败可重试 ⏎ 元数据缓存与备用 API 通道 ⏎ 兼容 HF 模型和通用直链
+[13:02:04.515] uia round3-home checks emptyHint=False netError=False cacheWarn=False quotaWarn=False tokenHint=False foundCount=False
+[13:02:06.580] shot round3-01-empty-search.png bytes=190475
+[13:02:06.707] uia round3-empty-search count=42 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 发现好项目，直接拿到文件 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 搜索项目、用户、仓库，或粘贴文件链接 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 想找什么文件？ ⏎ 不用先找链接。输入项目名即可按 star 搜索；打开仓库后，README、源码包和最新 Release 会集中呈现。 ⏎ 搜索应用  inkfetch ⏎ 作者仓库  Roambus ⏎ 本应用  Roambus/inkfetch ⏎ 源码 ZIP  https://github.com/Roambus/inkfetch/archive/refs/heads/main.zip ⏎ 最近打开 ⏎ 断网时也可进入查看缓存 ⏎ dart-lang/http ⏎ Roambus/inkfetch ⏎ 下载体验 ⏎ 分片并发与慢源动态调度 ⏎ 暂停后可继续，失败可重试 ⏎ 元数据缓存与备用 API 通道 ⏎ 兼容 HF 模型和通用直链 ⏎ 请输入项目名、owner/repo 或文件链接
+[13:02:06.708] uia round3-empty-search checks emptyHint=True netError=False cacheWarn=False quotaWarn=False tokenHint=False foundCount=False
+[13:02:08.232] typed Chinese query chars=13 sendInputEvents=26
+[13:02:15.238] shot round3-02-ai-first.png bytes=184992
+[13:02:15.366] uia round3-ai-first count=39 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索结果 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 返回搜索 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 清空输入 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 找到 60 个相关项目 · 按匹配度排序 ⏎ 翻译扩写：能下载视频的开源工具 ⏎ 下载 视频 开源 工具 ⏎ downloader video open source tool download videos ⏎ 启用 AI 理解（下载 533MB 模型） ⏎ 01
+chenak-a/VideoDownloader
+🐱‍💻VideoDownloader is an open source project created to install video or audio from different site
+5
+Python
+3 年前更新 ⏎ 下载源码 ZIP ⏎ 02
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新 ⏎ 下载源码 ZIP ⏎ 03
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新 ⏎ 下载源码 ZIP ⏎ 04
+studiopixelbloomcreations/PH-Content-Downloader-Version-Pro-2026
+PH Video Downloader — Open-source media scraper and download utility
+[13:02:15.367] uia round3-ai-first checks emptyHint=False netError=False cacheWarn=False quotaWarn=False tokenHint=False foundCount=True
+[13:02:15.372] ai first captured at ms=6728
+[13:02:35.423] shot round3-03-ai-final.png bytes=184992
+[13:02:35.533] uia round3-ai-final count=39 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索结果 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 返回搜索 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 清空输入 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 找到 60 个相关项目 · 按匹配度排序 ⏎ 翻译扩写：能下载视频的开源工具 ⏎ 下载 视频 开源 工具 ⏎ downloader video open source tool download videos ⏎ 启用 AI 理解（下载 533MB 模型） ⏎ 01
+chenak-a/VideoDownloader
+🐱‍💻VideoDownloader is an open source project created to install video or audio from different site
+5
+Python
+3 年前更新 ⏎ 下载源码 ZIP ⏎ 02
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新 ⏎ 下载源码 ZIP ⏎ 03
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新 ⏎ 下载源码 ZIP ⏎ 04
+studiopixelbloomcreations/PH-Content-Downloader-Version-Pro-2026
+PH Video Downloader — Open-source media scraper and download utility
+[13:02:35.533] uia round3-ai-final checks emptyHint=False netError=False cacheWarn=False quotaWarn=False tokenHint=False foundCount=True
+[13:02:35.534] ai final captured at ms=26890
+[13:02:41.173] shot round3-04-ai-repeat.png bytes=185877
+[13:02:41.311] uia round3-ai-repeat count=41 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索结果 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 返回搜索 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 清空输入 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 找到 60 个相关项目 · 按匹配度排序 ⏎ 关键词匹配（未启用语义理解）：能下载视频的开源工具 ⏎ 下载 视频 开源 工具 ⏎ downloader video open source tool ⏎ 启用 AI 理解（下载 533MB 模型） ⏎ 01
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新 ⏎ 下载源码 ZIP ⏎ 02
+Ascalonic/Open-Video-Downloader
+Open-Source Video Downloader for multitude of Sources - Youtube, Dailymotion, Vimeo
+35
+C#
+4 年前更新 ⏎ 下载源码 ZIP ⏎ 03
+dev-mgkaung/FaceBookHDVideoDownloader
+Facebook HD&SD Video Downloader Full Project (Open Source)
+18
+Java
+6 年前更新 ⏎ 下载源码 ZIP ⏎ 04
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新 ⏎ 下载源码 ZIP ⏎ 05
+antonio-orionus/awesome-
+[13:02:41.312] uia round3-ai-repeat checks emptyHint=False netError=False cacheWarn=False quotaWarn=False tokenHint=False foundCount=True
+[13:02:41.312] ai repeat captured at ms=5777
+[13:02:43.826] app closed
+[13:02:43.826] done

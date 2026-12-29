@@ -765,6 +765,12 @@ class DiscoveryResult {
   final String? owner;
   final String? warning;
   final bool fromCache;
+
+  /// 是否因网络失败或 API 限流回退到了陈旧缓存。
+  ///
+  /// 正常的未过期缓存命中虽然 `fromCache` 也为 true，但数据依旧新鲜，
+  /// 不应向用户弹出“网络不可用”之类的告警。
+  final bool stale;
   final int page;
   final bool hasMore;
   final String? searchTerm;
@@ -786,6 +792,7 @@ class DiscoveryResult {
     this.owner,
     this.warning,
     this.fromCache = false,
+    this.stale = false,
     this.page = 1,
     this.hasMore = false,
     this.searchTerm,
@@ -801,6 +808,7 @@ class DiscoveryResult {
     List<GitHubRepository>? repositories,
     String? warning,
     bool? fromCache,
+    bool? stale,
   }) => DiscoveryResult(
     kind: kind,
     query: query,
@@ -809,6 +817,7 @@ class DiscoveryResult {
     owner: owner,
     warning: warning ?? this.warning,
     fromCache: fromCache ?? this.fromCache,
+    stale: stale ?? this.stale,
     page: page,
     hasMore: hasMore,
     searchTerm: searchTerm,
@@ -861,11 +870,15 @@ class _CachedJson {
   final bool fromCache;
   final DateTime? cachedAt;
 
+  /// 回退到陈旧缓存时，上游失败是否由 GitHub API 限流/额度耗尽引起。
+  final bool rateLimited;
+
   const _CachedJson(
     this.value, {
     this.stale = false,
     this.fromCache = false,
     this.cachedAt,
+    this.rateLimited = false,
   });
 }
 
@@ -1043,8 +1056,11 @@ class GitHubDiscovery {
       kind: current.kind,
       query: current.query,
       repositories: [...current.repositories, ...next.repositories],
-      warning: next.warning ?? current.warning,
+      warning: next.stale
+          ? (next.warning ?? current.warning)
+          : (current.stale ? current.warning : null),
       fromCache: current.fromCache || next.fromCache,
+      stale: current.stale || next.stale,
       page: nextPage,
       hasMore: next.hasMore,
       searchTerm: current.searchTerm,
@@ -1080,10 +1096,13 @@ class GitHubDiscovery {
       kind: DiscoveryKind.repositories,
       query: original,
       repositories: repos,
-      warning: data.fromCache
-          ? (data.stale ? '网络不可用，当前显示缓存搜索结果' : '当前显示最近一次缓存的搜索结果')
+      warning: data.stale
+          ? (data.rateLimited
+                ? 'GitHub API 额度受限，当前显示缓存搜索结果；可在「设置 → AI 搜索」填写 GitHub Token（匿名 60 次/小时，配置后 5000 次/小时）'
+                : '网络暂时不可用，当前显示缓存搜索结果')
           : null,
       fromCache: data.fromCache,
+      stale: data.stale,
       page: page,
       hasMore: repos.length >= perPage,
       searchTerm: term,
@@ -1249,6 +1268,8 @@ class GitHubDiscovery {
     final seen = <String>{};
     final merged = <GitHubRepository>[];
     var fromCache = false;
+    var stale = false;
+    String? staleWarning;
     var succeeded = 0;
 
     void absorb(Iterable<GitHubRepository> repositories) {
@@ -1287,6 +1308,10 @@ class GitHubDiscovery {
         if (result == null) continue; // 该查询搜索失败
         succeeded++;
         fromCache |= result.fromCache;
+        if (result.stale) {
+          stale = true;
+          staleWarning ??= result.warning;
+        }
         absorb(result.repositories);
         if (result.repositories.isEmpty) emptyTerms.add(outcome.term);
       }
@@ -1338,8 +1363,11 @@ class GitHubDiscovery {
             kind: DiscoveryKind.repositories,
             query: originalQuery,
             repositories: preliminary.take(60).toList(),
-            warning: fromCache ? '当前显示缓存的搜索结果' : null,
+            warning: stale
+                ? (staleWarning ?? '网络暂时不可用，当前显示缓存搜索结果')
+                : null,
             fromCache: fromCache,
+            stale: stale,
             hasMore: false,
             aiIntent: aiIntent,
             aiQueries: wantedQueries,
@@ -1367,8 +1395,11 @@ class GitHubDiscovery {
       kind: DiscoveryKind.repositories,
       query: originalQuery,
       repositories: capped,
-      warning: fromCache ? '当前显示缓存的搜索结果' : null,
+      warning: stale
+          ? (staleWarning ?? '网络暂时不可用，当前显示缓存搜索结果')
+          : null,
       fromCache: fromCache,
+      stale: stale,
       hasMore: false,
       aiIntent: aiIntent,
       aiQueries: wantedQueries,
@@ -1397,8 +1428,13 @@ class GitHubDiscovery {
       query: original,
       owner: owner,
       repositories: repos,
-      warning: data.stale ? '当前显示缓存的仓库列表' : null,
+      warning: data.stale
+          ? (data.rateLimited
+                ? 'GitHub API 额度受限，当前显示缓存仓库列表；可在「设置 → AI 搜索」填写 GitHub Token'
+                : '网络暂时不可用，当前显示缓存仓库列表')
+          : null,
       fromCache: data.fromCache,
+      stale: data.stale,
     );
   }
 
@@ -1972,6 +2008,10 @@ class GitHubDiscovery {
           stale: true,
           fromCache: true,
           cachedAt: cachedAt,
+          rateLimited:
+              response.statusCode == 403 ||
+              response.statusCode == 429 ||
+              response.rateLimited,
         );
       }
     }

@@ -171,13 +171,34 @@ class _HomePageState extends State<HomePage> {
   Future<void> _pasteAndSearch() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final value = data?.text?.trim();
-    if (value == null || value.isEmpty) return;
+    if (!mounted) return;
+    if (value == null || value.isEmpty) {
+      _showSearchHint('剪贴板里没有可搜索的内容');
+      return;
+    }
     _fill(value, submit: true);
   }
 
+  void _showSearchHint(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _search(String value) async {
+    final query = value.trim();
+    if (query.isEmpty) {
+      // 空输入属于输入校验，不是网络故障：把焦点留在输入框并给出轻提示，
+      // 避免进入搜索错误页显示“暂时没有连接上”。
+      _focus.requestFocus();
+      _showSearchHint('请输入项目名、owner/repo 或文件链接');
+      return;
+    }
     _focus.unfocus();
-    await c.search(value);
+    await c.search(query);
   }
 
   Future<void> _downloadAsset(
