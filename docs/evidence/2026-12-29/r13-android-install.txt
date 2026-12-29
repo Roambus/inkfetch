@@ -1,0 +1,3 @@
+    versionCode=2037 minSdk=24 targetSdk=36
+    versionName=3.4.0-beta.11
+    lastUpdateTime=2026-12-29 20:44:43

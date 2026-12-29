@@ -1108,7 +1108,6 @@ class _RepositoryDetail extends StatelessWidget {
                       text: repo.defaultBranch,
                     ),
                     if (repo.archived) const QuietTag(text: '已归档'),
-                    if (discovery.fromCache) const QuietTag(text: '含缓存内容'),
                   ],
                 ),
                 const SizedBox(height: 18),

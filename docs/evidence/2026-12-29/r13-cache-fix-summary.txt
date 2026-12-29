@@ -1,0 +1,3 @@
+旧安装包：官方 GitHub Release v3.4.0-beta.11 android-arm64-v8a.apk（74,732,163 字节，2026-12-18 发布），安装时间 2026-12-29 20:03:26；该旧包 searchRepositoriesMerged 在任一新缓存命中时都会显示“当前显示缓存的搜索结果”。
+新包：本地 round12+hotfix arm64 split APK（74,929,283 字节，versionCode 2037，release 证书 SHA-256 d82a762f...269f585），2026-12-29 20:44:43 覆盖安装，保留数据。
+真机验证：首次搜索 dart-lang/collection 联网找到 3 个结果；再次点击搜索命中新鲜缓存，界面无“缓存搜索结果/网络不可用/含缓存内容/缓存结果”提示，结果仍为 3 个。
