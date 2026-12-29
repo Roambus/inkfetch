@@ -1,0 +1,4 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/round7_iteration_test.dart
+00:00 +0: 译名重复输出普通专名占位符时直接还原，不再触发整段重试
+00:00 +1: 重复输出链接等结构占位符仍走逐段回退，不会生成重复链接
+00:00 +2: All tests passed!

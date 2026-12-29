@@ -1,0 +1,8 @@
+03:58 +975 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: Windows 默认键值实现枚举全部记录，不依赖下载根目录
+03:58 +976 ~3: loading E:/Desktop/octofetch_flutter/test/window_close_test.dart
+03:59 +976 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭决策映射到原生协议，后台和完成后退出均取消本次关闭
+03:59 +977 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 继续下载 返回 cancel
+03:59 +978 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 最小化到任务栏 返回 background
+03:59 +979 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 完成后退出 返回 when-idle
+03:59 +980 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 仍要退出 返回 exit
+03:59 +981 ~3: All tests passed!

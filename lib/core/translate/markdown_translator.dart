@@ -101,7 +101,12 @@ class _Unit {
     for (var i = 0; i < literals.length; i++) {
       final token = _tokenForIndex(i);
       final count = _markerPattern(token).allMatches(translated).length;
-      if (count != 1) return null;
+      if (count == 0) return null;
+      // 普通专名（YAML、GitHub 等）被引擎重复输出时仍可安全还原，例如
+      // “A parser for YAML, a ... standard” 被译成“用于 YAML 的解析器，YAML 是…”。
+      // 但 Markdown 标记、链接、URL、路径等结构 literal 必须严格只出现一次，
+      // 否则宁可走逐段回退，也不能生成重复的链接或破坏格式。
+      if (count > 1 && !_isRepeatableLiteral(literals[i])) return null;
     }
     // 记录原文模板里每个占位符两侧是否有空白。模型把英文译成中文时常吞掉
     // `GitHub **bold**` 这类强调标记前的空格，而 CommonMark 要求强调标记
@@ -146,6 +151,13 @@ class _Unit {
 }
 
 final RegExp _emphasisMarkerPattern = RegExp(r'^(\*{1,3}|_{1,3}|~{2})$');
+
+/// 允许在译文中安全重复的普通专名：只含字母数字及常见连接符，
+/// 不含 Markdown 标记、斜杠、冒号或空白。
+final RegExp _repeatableLiteralPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+-]+$');
+
+bool _isRepeatableLiteral(String literal) =>
+    _repeatableLiteralPattern.hasMatch(literal);
 
 /// 方括号字母占位符：`[`、`]` 与字母在各语言的 BPE 词表中很常见，
 /// 模型更容易原样保留 `[INKPAX]`，减少占位符被改写导致整段退化为逐段翻译。

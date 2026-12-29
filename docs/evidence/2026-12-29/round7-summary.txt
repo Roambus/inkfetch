@@ -1,0 +1,25 @@
+第七轮迭代摘要（2026-12-29）
+本轮改动：Markdown 翻译占位符还原支持“安全专名重复”，消除搜狗公共翻译因专名占位符被重复输出而触发的整段格式重试。
+
+根因（主机真实搜狗探针，dart-lang/tools README）：
+- 旧版：第 49-52 批 yaml 表格行里，原文单个 YAML 占位符 [INKPEX] 被搜狗译为“一个用于[INKPEX]的解析器，[INKPEX]是一种…”，出现 2 次；restore 要求每个占位符恰好 1 次，于是失败并触发“格式重试中（第 1 次）”，把所有文本片段重新逐段请求。
+- 修复后：仅普通专名（字母数字及 ._+-，排除 Markdown 标记、链接、URL、路径）允许重复出现并全部还原；结构占位符重复仍严格回退。
+
+量化结果：
+- 主机真实搜狗探针（同 README、同切分并发、Google 503/MyMemory 429）：
+  修复前 13,996ms，Sogou 请求 62 次，retry=1；
+  修复后 12,301ms，Sogou 请求 53 次，retry=0；耗时约 -12%，少 9 次重试请求。
+  译文行：| [yaml](pkgs/yaml/) | 一个用于YAML的解析器，YAML是一种人易于使用的数据序列化标准| ...
+- iQOO Neo5 Android 14（round7 arm64 APK 75,176,279 字节，KernelSU 安装，清翻译缓存后两次新鲜实测）：
+  trial1：预览 8613ms，全文自展开点击至检测完成 18,578ms，总计 27,717ms，无“格式重试”、无错误条；
+  trial2：预览 8624ms，全文自展开点击至检测完成 17,228ms，总计 26,370ms，无“格式重试”、无错误条；
+  第六轮同设备同文档基线：预览 8485ms，全文自展开 20,326ms（含截图 fullMs=20,767ms），格式重试 1 次。
+  结论：预览耗时基本一致；全文减少约 1.7-3.1 秒（约 8-15%），重试从 1 次降为 0 次；两次底部截图均确认表格正文已译为中文。
+- Windows ShadowDesk（账户 Shadow，会话 33，1000×700，--auto --clean）：新 Release 下 dart-lang/tools 预览缓存命中 1236ms、展开全文 1404ms，UIA 含“查看原文/收起”，无错误条/无格式重试。测试后已关闭 ShadowDesk、注销 Shadow 会话、注销计划任务 InkFetchShadowRound7；qwinsta 仅剩 console Just 会话 1，session 1 的 InkFetch 进程（PID 33704/39956）未被触碰。
+
+自动化验证：
+- flutter analyze --no-pub lib test：No issues found!（15.5s）
+- 单测 test/round7_iteration_test.dart：2 passed（专名重复直接还原不重试；链接结构占位符重复仍回退且只保留 1 个 URL）
+- 全量 flutter test --no-pub --concurrency=1：981 passed，3 skipped（3:59）
+- Windows scripts/build_windows_ninja.ps1：42.3s，exe 时间 16:06:10
+- Android flutter build apk --release --target-platform android-arm64 --no-pub：55.5s（总 57.1s），75,176,279 字节；仍缺 release keystore 回退 debug 签名。
