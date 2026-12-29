@@ -17,11 +17,27 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
     val storePath = keystoreProperties.getProperty("storeFile")?.trim()
     if (!storePath.isNullOrEmpty()) {
-        configuredStoreFile = file(storePath)
+        val rawStoreFile = File(storePath)
+        // 兼容三种写法：绝对路径、相对 android/ 目录（如 inkfetch-release.jks）
+        // 以及 Flutter 旧模板相对 android/app/ 目录（如 ../inkfetch-release.jks）。
+        // 项目从 C: 迁移到 E: 后旧绝对路径失效，曾长期悄悄回退 debug 签名。
+        val candidates = if (rawStoreFile.isAbsolute) {
+            listOf(rawStoreFile)
+        } else {
+            listOf(rootProject.file(storePath), file(storePath))
+        }
+        configuredStoreFile = candidates.firstOrNull { it.exists() } ?: candidates.first()
     }
 }
 val releaseStoreFile = configuredStoreFile?.takeIf { it.exists() }
 val hasReleaseKeystore = releaseStoreFile != null
+val missingStoreFile = configuredStoreFile
+if (missingStoreFile != null && !hasReleaseKeystore) {
+    logger.warn(
+        "InkFetch: release keystore not found at ${missingStoreFile.absolutePath}; " +
+            "falling back to debug signing. Fix storeFile in android/key.properties."
+    )
+}
 
 android {
     namespace = "app.inkfetch.downloader"

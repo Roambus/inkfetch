@@ -1,0 +1,15 @@
+InkFetch 第9轮：搜狗并发实验（负结果，已回退）
+
+背景：尝试把搜狗公共网页翻译的备用线路并发上限从 4 提高，以缩短长 README 全文翻译耗时。
+
+主机真实搜狗探针（Mock 强制 Google 503、MyMemory 429；搜狗走真实网络，同一篇 19KB dart-lang/tools README）：
+- 4 并发（原实现）：R9PROBE total=14623ms google=1 mymemory=1 sogouPage=1 sogouPost=52 sogouErrors=0 outLen=16244
+- 8 并发（临时修改）：R9PROBE total=7546ms google=1 mymemory=1 sogouPage=1 sogouPost=52 sogouErrors=0 outLen=16262
+- 主机上 8 并发约快 48%；随后 3 次复测均在 7.46–8.45s 之间成功，主机网络未见错误。
+
+真机 iQOO Neo5（Android 14，清空翻译缓存后打开 dart-lang/tools README）：
+- 8 并发：预览约 5.9s 成功；展开全文进度到“已翻译 25/52 段”后失败，界面提示“内置公共翻译备用线路额度不足或暂不可用（-1）”。
+- 6 并发：预览 5784ms 成功；展开全文进度到“已翻译 25/52 段”后失败，界面提示“备用线路暂时不可用（HTTP ...）”；详情见 round9-android-c6-fail.txt。
+- 4 并发（恢复原实现，使用 release 签名 APK 重新验证）：预览 5847ms；全文自展开 18231ms（总计 24592ms），52/52 段全部完成，无重试、无错误条；详情见 round9-android-timed.txt。
+
+结论：搜狗网页接口在手机出口上对高并发/瞬时请求更敏感，提高到 6/8 会触发限流并导致全文失败；已完整回退到 4 并发，不保留任何 Dart 代码改动（lib/core/translate/api_translators.dart 与提交 2a841cb 一致）。

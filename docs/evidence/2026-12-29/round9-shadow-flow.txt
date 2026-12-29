@@ -1,0 +1,18 @@
+[17:35:57.481] start user=Shadow session=36
+[17:35:57.557] launched pid=1044
+[17:36:08.092] typed query sent=28
+[17:36:09.021] search submitted dart-lang/http
+[17:36:21.087] shot round9-win-01-detail.png bytes=255578
+[17:36:21.341] uia round9-win-01-detail count=50
+[17:36:23.556] found translate button after 3 steps at=843,568
+[17:36:24.695] preview finished at 1137ms k=1 err=False
+[17:36:24.695] preview done=True ms=1138
+[17:36:24.737] shot round9-win-03-preview.png bytes=257458
+[17:36:24.931] uia round9-win-03-preview count=51
+[17:36:25.139] expand at=893,568
+[17:36:31.604] full finished at 6463ms k=8
+[17:36:31.605] full done=True ms=6465
+[17:36:31.644] shot round9-win-04-full.png bytes=257560
+[17:36:31.912] uia round9-win-04-full count=53
+[17:36:31.913] closing pid=1044
+[17:36:33.929] done

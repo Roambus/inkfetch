@@ -1,0 +1,11 @@
+tapTranslate bounds=[816,1779][900,1863]
+2934ms 翻译 | preview=False expand=True translating=True progress='已翻译 0/4 段 · 正在生成第一批  取消  Overview' retry='' err=''
+5779ms 翻译 | preview=True expand=True translating=False progress='' retry='' err=''
+PREVIEW_DONE=5784ms
+tapExpand bounds=[903,1779][987,1863] atTotal=6291ms
+10600ms 全文 | collapse=True translating=True progress='已翻译 4/52 段  取消  概述    这个仓库包含了与工具相关的' retry='' err=''
+16214ms 全文 | collapse=True translating=True progress='已翻译 25/52 段 · 约剩 9 秒  取消  概述    这个仓库' retry='' err=''
+19082ms 全文 | collapse=True translating=False progress='' retry='' err='备用线路暂时不可用（HTTP'
+FULL_ERROR=备用线路暂时不可用（HTTP
+FULL_NOT_DONE
+previewMs=5784 fullTotalMs=19578 fullFromExpandMs=13287

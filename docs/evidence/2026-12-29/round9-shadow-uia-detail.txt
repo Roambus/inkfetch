@@ -1,0 +1,52 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|仓库详情||146,68,114,35
+Text|README、源码和 Release 资产集中呈现，点一下就下。||146,109,339,20
+Button|返回搜索||843,68,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,150,546,55
+Edit|||197,150,546,55
+Button|清空输入||743,153,48,49
+Button|粘贴并搜索||791,153,48,49
+Button|搜索||843,153,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,234,706,20
+Button|更改目录||872,220,66,48
+Text|D||181,309,16,32
+Text|||225,303,126,23
+Text|A composable API for making HTTP requests in Dart.||225,331,341,20
+Button|刷新仓库信息||869,303,48,48
+Text|1.1k||186,368,24,19
+Text|459||242,368,22,19
+Text|Dart||290,368,26,19
+Text|master||348,368,40,19
+Text|含缓存内容||408,369,55,17
+Button|下载源码 ZIP||167,406,150,48
+Button|在 GitHub 打开||326,406,151,48
+Text|版本与文件||191,509,68,19
+Text|package:http2 v3.2.1||191,533,129,21
+Text|正式版||274,510,33,17
+Button|http2-v3.2.1||787,508,132,48
+Text|2026-12-17 17:04||191,558,97,18
+Text|这个版本没有附带文件。||165,600,146,21
+Button|刷新版本列表||165,623,113,48
+Button|在 GitHub 查看全部版本||284,623,145,48
+Text|已加载 25 个版本 · 列表更新于 17:36||146,690,792,17
+Text|版本说明||194,744,55,19
+Text|http2-v3.2.1||201,771,68,17
+Button|翻译||819,744,48,48
+Button|展开||869,744,48,48
+Text|•||167,807,24,22
+Text|finish() and terminate() no longer hang when a write to the socket fails (for example because the peer closed the connection); previously they waited for a Socket.done that never completes after a failed write.||195,806,722,48
+Text|•||167,863,24,9
+Text|Http2Client now drops a connection from its pool as soon as it is dead, instead of keeping it as an idle connection no request may use, and keeps a healthy connection pooled when the server resets just one of its streams.||195,862,722,10

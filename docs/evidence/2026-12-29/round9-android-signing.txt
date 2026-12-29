@@ -1,0 +1,29 @@
+InkFetch Android Release 签名验证（2026-12-29）
+
+1) 修复前根因
+- android/key.properties（本地忽略文件）的 storeFile 仍是旧机器绝对路径 C:/Users/Just/Desktop/octofetch_flutter/android/inkfetch-release.jks，项目迁移到 E: 后该路径不存在。
+- android/app/build.gradle.kts 在 keystore 不存在时静默回退 debug 签名，因此此前 Release APK 一直是 debug 签名。
+
+2) 修复内容
+- android/app/build.gradle.kts：storeFile 兼容绝对路径、相对 android/ 目录、相对 android/app/ 目录三种写法；key.properties 存在但 keystore 找不到时输出 Gradle warning，不再完全静默。
+- 本地 android/key.properties（被 .gitignore 忽略，未提交）改为 storeFile=inkfetch-release.jks；android/inkfetch-release.jks 同样被忽略，未提交。
+
+3) 签名校验
+keytool 证书指纹（release keystore）:
+- Alias: inkfetch
+- Certificate SHA-256: D8:2A:76:2F:38:B3:93:06:14:D4:B4:25:F3:9C:AF:65:BC:9B:D4:99:9C:4E:EB:8B:06:FF:3E:57:62:69:F5:85
+
+apksigner verify build/app/outputs/flutter-apk/app-release.apk:
+- Verifies
+- Verified using v2 scheme (APK Signature Scheme v2): true
+- Signer #1 certificate DN: CN=InkFetch, OU=InkFetch, O=InkFetch, L=Local, ST=Local, C=CN
+- Signer #1 certificate SHA-256 digest: d82a762f38b3930614d4b425f39caf65bc9bd4999c4eeb8b06ff3e576269f585
+
+4) 真机安装信息（iQOO Neo5 / V2055A / Android 14 / serial 1554556394009FR）
+- 因签名从 debug 变为 release，先卸载旧 debug 版再安装 release 签名 APK（应用数据/翻译缓存清空，重新完成一次 Download 文件夹授权）。
+- versionCode=37 minSdk=24 targetSdk=36
+- versionName=3.4.0-beta.11
+- apkSigningVersion=2
+- lastUpdateTime=2026-12-29 17:27:53
+- signatures=PackageSignatures{6b5c3aa version:2, signatures:[4e36f4de], past signatures:[]}
+- APK 大小：75,176,279 字节；构建耗时：48.0s Gradle（总计 49.2s）。

@@ -1,0 +1,12 @@
+tapTranslate bounds=[816,1775][900,1859]
+2985ms 翻译 | preview=False expand=True translating=True progress='已翻译 0/4 段 · 正在生成第一批  取消  Overview' retry='' err=''
+5843ms 翻译 | preview=True expand=True translating=False progress='' retry='' err=''
+PREVIEW_DONE=5847ms
+tapExpand bounds=[903,1775][987,1859] atTotal=6360ms
+10866ms 全文 | collapse=True translating=True progress='已翻译 4/52 段  取消  概述    该仓库包含了与工具相关的D' retry='' err=''
+13683ms 全文 | collapse=True translating=True progress='已翻译 11/52 段 · 约剩 23 秒  取消  概述    该仓库' retry='' err=''
+16524ms 全文 | collapse=True translating=True progress='已翻译 25/52 段 · 约剩 10 秒  取消  概述    该仓库' retry='' err=''
+24586ms 全文 | collapse=True translating=False progress='' retry='' err=''
+FULL_DONE total=24592ms fromExpand=18231ms
+scrolled for bottom screenshot
+previewMs=5847 fullTotalMs=28149 fullFromExpandMs=21788

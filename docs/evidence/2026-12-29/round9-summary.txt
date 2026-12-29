@@ -1,0 +1,35 @@
+InkFetch 第9轮自动迭代总结（2026-12-29 17:38，JZY-PC）
+
+主题：修复 Android Release 长期静默回退 debug 签名，完成 release 签名 APK 真机验证；并排除一项搜狗高并发优化（真实真机测试失败后回退）。
+
+一、本轮改动
+1. android/app/build.gradle.kts
+   - storeFile 解析兼容绝对路径、相对 android/ 目录（如 inkfetch-release.jks）、相对 android/app/ 目录（如 ../inkfetch-release.jks）三种写法。
+   - 当 android/key.properties 存在但指向的 keystore 找不到时输出 Gradle warning，不再完全静默回退 debug 签名（此前迁移到 E 盘后旧 C: 绝对路径失效，导致长期未被发现）。
+2. 本地忽略文件 android/key.properties 改为 storeFile=inkfetch-release.jks（指向已存在的 android/inkfetch-release.jks，仍被 .gitignore 忽略，未提交任何密钥）。
+3. 搜狗并发实验（已回退）：曾临时把备用线路并发从 4 提高到 8/6；主机探针 14.6s→7.5s，但 iQOO Neo5 真机全文在 25/52 段触发限流失败（-1 / HTTP 错误）。已完整恢复为原 4 并发，Dart 代码与提交 2a841cb 完全一致；实验结果见 round9-concurrency-probe.txt。
+
+二、真实使用验证
+1. Android（iQOO Neo5 / V2055A / Android 14 / 1554556394009FR）
+   - 新 release 签名 APK：75,176,279 字节，Gradle 构建 48.0s（总 49.2s）。
+   - apksigner verify：Verifies，v2 scheme=true；证书 SHA-256 d82a762f38b3930614d4b425f39caf65bc9bd4999c4eeb8b06ff3e576269f585，与本地 keytool 查到的 InkFetch release keystore 证书 D8:2A:76:...:F5:85 完全一致；证书 DN=CN=InkFetch, OU=InkFetch, O=InkFetch。
+   - 卸载旧 debug 签名版后安装 release 签名 APK 成功（vivo 安装确认弹窗手动点继续安装）；versionName=3.4.0-beta.11、versionCode=37、apkSigningVersion=2、lastUpdateTime=2026-12-29 17:27:53。
+   - 重新完成 Download 文件夹授权（SAF 选目录流程正常），搜索 dart-lang/tools 打开详情，清空翻译缓存后测 README（19KB）：预览 5847ms 成功，全文自展开 18231ms（总计 24592ms），52/52 段完成，无格式重试、无错误条；底部截图确认表格描述译为中文（round9-android-preview.png / round9-android-full.png / round9-android-full-bottom.png）。
+   - 测试后已删除手机 /sdcard/r9* 与 /data/local/tmp/r9.apk 临时文件。
+2. Windows ShadowDesk（账户 Shadow，会话 36，1000×700，--auto --clean）
+   - 最终 Ninja Release 重建：32.5s，InkFetch.exe 576,000 字节，时间 17:35:19。
+   - 干净影子会话实机：输入 dart-lang/http 打开仓库详情，查找并点击 README 翻译；预览完成 1138ms，展开全文完成 6465ms；UIA 文本显示中文译文（“当写入套接字失败时…”、“Http2Client 现在会在连接断开后立即将其从池中移除…”），界面显示“查看原文/收起”，无错误条、无格式重试（round9-shadow-flow.txt、round9-shadow-uia-*.txt、round9-shadow-win-*.png）。
+   - 测试后已关闭 ShadowDesk、注销 Shadow 会话 36、注销计划任务 InkFetchShadowRound9；qwinsta 仅剩 console Just 会话 1，未触碰 session 1 的 InkFetch 进程。
+
+三、自动化测试与构建
+- flutter analyze --no-pub lib test：No issues found!（7.7s）。
+- flutter test --no-pub --concurrency=1：All tests passed! 986 passed, 3 skipped（234.8s）。
+- Windows：scripts/build_windows_ninja.ps1 成功，32.5s。
+- Android：flutter build apk --release --target-platform android-arm64 --no-pub 成功（48.0s）；本轮起为 release keystore 正式签名（非 debug 回退）。
+
+四、遗留与下一轮优先项
+1. Android 正式签名问题已解决；后续 release APK 可直接覆盖升级（同一 release keystore 签名），注意不要提交 android/key.properties 或 .jks。
+2. 搜狗备用线路并发维持 4；6/8 并发在手机端会触发限流，后续若要提速需先设计限速/退避并做真机长稳验证。
+3. 手机端 ADB 仍无法输入中文，中文 AI 搜索扩写耗时需后续用测试输入法或手动复测。
+4. 全量测试默认并发在本机 Windows 偶发 OOM，继续使用 --concurrency=1。
+5. 可继续抽测 Token 429 退避文案与长文档其他搜狗占位符变形样本。
