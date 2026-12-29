@@ -62,6 +62,13 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   MarkdownPreviewSlice _previewSlice = const MarkdownPreviewSlice('', false);
   String? _translatedPreview;
   String? _translated;
+
+  /// 流式翻译过程中（或被取消/失败后）已经拿到的部分译文。
+  ///
+  /// 不能把它直接当作 [_translated] 完整译文：否则取消后再次点击「翻译」时
+  /// 会误以为整篇已翻好，只切换显示而无法继续翻译；失败时也会在展开态
+  /// 无法判断应该保留已译内容还是退回原文。完整成功后才写入 [_translated]。
+  String? _streamedPartial;
   String? _error;
   String _progress = '正在翻译…';
   TranslationProgress? _structuredProgress;
@@ -87,6 +94,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       _translating = false;
       _translatedPreview = null;
       _translated = null;
+      _streamedPartial = null;
       _error = null;
       _progress = '正在翻译…';
       _structuredProgress = null;
@@ -105,16 +113,23 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
 
   String get _visible {
     if (_expanded) {
-      return _showTranslation && _translated != null ? _translated! : _source;
+      if (_showTranslation) {
+        final full = _translated ?? _streamedPartial;
+        if (full != null) return full;
+      }
+      return _source;
     }
     if (_showTranslation) {
       if (_translatedPreview != null) return _translatedPreview!;
-      if (_translated != null) {
-        return sliceMarkdownPreview(_translated!).data;
-      }
+      final full = _translated ?? _streamedPartial;
+      if (full != null) return sliceMarkdownPreview(full).data;
     }
     return _previewSlice.data;
   }
+
+  /// 翻译中途取消或失败，但已经保留了一部分流式译文。
+  bool get _hasIncompletePartial =>
+      !_translating && _translated == null && _streamedPartial != null;
 
   Future<void> _toggleTranslation() async {
     if (_translating) return;
@@ -165,7 +180,9 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
           if (!mounted || token.isCancelled || seq != _translationSeq) return;
           setState(() {
             // 长文档逐批返回译文时立即刷新页面，不必等整篇翻译完成。
-            _translated = partial;
+            // 流式结果单独放在 [_streamedPartial]，完整成功后才写入
+            // [_translated]，这样取消/失败后仍能继续翻译。
+            _streamedPartial = partial;
             _translatedPreview = sliceMarkdownPreview(partial).data;
             _showTranslation = true;
             _error = null;
@@ -175,6 +192,7 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       if (!mounted || token.isCancelled || seq != _translationSeq) return;
       setState(() {
         _translated = result;
+        _streamedPartial = null;
         _translatedPreview = sliceMarkdownPreview(result).data;
         _showTranslation = true;
         _translating = false;
@@ -216,9 +234,10 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
     setState(() {
       _translating = false;
       _translated = null;
-      // 全文翻译失败时保留已经译好的预览，不让用户瞬间退回原文。
-      final keepPreview = _translatedPreview != null;
-      if (!keepPreview) _showTranslation = false;
+      // 全文翻译失败时保留已经流式返回的译文（折叠与展开态都保留），
+      // 不让用户瞬间退回原文；点「重试」会从已完成段落缓存继续。
+      final keepPartial = _streamedPartial != null;
+      if (!keepPartial) _showTranslation = false;
       _error = error.toString();
     });
   }
@@ -226,8 +245,14 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
   void _toggleExpanded() {
     final next = !_expanded;
     setState(() => _expanded = next);
-    // 折叠时只翻译了预览；展开后若仍处于译文模式，再翻译完整内容。
-    if (next && _showTranslation && _translated == null && !_translating) {
+    // 点一次翻译本来就会流式翻整篇；只有早期只有预览、没有完整译文也
+    // 没有流式部分时才需要兜底触发全文翻译。取消/失败留下的部分译文
+    // 不应因为展开或收起就自动重新发请求。
+    if (next &&
+        _showTranslation &&
+        _translated == null &&
+        _streamedPartial == null &&
+        !_translating) {
       _translateFull();
     }
   }
@@ -350,7 +375,9 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                       child: Text(
                         _translating
                             ? '翻译中…'
-                            : (_showTranslation ? '查看原文' : '翻译'),
+                            : (_showTranslation
+                                  ? '查看原文'
+                                  : (_hasIncompletePartial ? '继续翻译' : '翻译')),
                       ),
                     ),
                   if (_expandable)
@@ -454,13 +481,58 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
                         ),
                       ),
                       TextButton(
-                        onPressed: _toggleTranslation,
+                        onPressed: _translating ? null : _translateFull,
                         style: TextButton.styleFrom(
                           minimumSize: const Size(48, 32),
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                         ),
                         child: const Text(
                           '重试',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (_hasIncompletePartial && _error == null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+                  decoration: BoxDecoration(
+                    color: palette.accentWash,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.pause_circle_outline_rounded,
+                        size: 16,
+                        color: palette.accent,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          '翻译已取消，已保留已译部分',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: palette.muted,
+                            height: 1.45,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        key: ValueKey(
+                          'doc-translate-continue-${widget.discriminator}',
+                        ),
+                        onPressed: _translateFull,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        child: const Text(
+                          '继续翻译',
                           style: TextStyle(fontSize: 11.5),
                         ),
                       ),

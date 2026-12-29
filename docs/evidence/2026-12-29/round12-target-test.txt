@@ -1,0 +1,22 @@
+
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/round12_iteration_test.dart                                                                                                                        
+00:01 +0: loading E:/Desktop/octofetch_flutter/test/round12_iteration_test.dart                                                                                                                        
+00:02 +0: loading E:/Desktop/octofetch_flutter/test/round12_iteration_test.dart                                                                                                                        
+00:02 +0: E:/Desktop/octofetch_flutter/test/round12_iteration_test.dart: 翻译中途取消保留部分译文，展开不自动重翻，点继续翻译可接着完成                                                                                               
+00:02 +1: E:/Desktop/octofetch_flutter/test/round12_iteration_test.dart: 翻译中途取消保留部分译文，展开不自动重翻，点继续翻译可接着完成                                                                                               
+00:02 +2: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +3: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +4: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +5: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +6: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +7: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文                                                                                                
+00:02 +8: E:/Desktop/octofetch_flutter/test/translation_ui_test.dart: 英文 README 与版本说明显示翻译，切换版本后内容同步且保留原文能力                                                                                             
+00:03 +8: E:/Desktop/octofetch_flutter/test/translation_ui_test.dart: 英文 README 与版本说明显示翻译，切换版本后内容同步且保留原文能力                                                                                             
+00:03 +9: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 版本选择器默认最新版本（含预发布），版本说明与资产同步切换                                                                                
+00:03 +10: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 版本选择器默认最新版本（含预发布），版本说明与资产同步切换                                                                               
+00:03 +11: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 版本选择器默认最新版本（含预发布），版本说明与资产同步切换                                                                               
+00:03 +12: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 首批仅完成 1 段时不显示按首批延迟外推的夸张剩余时间                                                                                                  
+00:03 +13: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 首批仅完成 1 段时不显示按首批延迟外推的夸张剩余时间                                                                                                  
+00:03 +14: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 选择器内加载更多去重、失败保留数据并可重试                                                                                       
+00:03 +15: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 选择器内加载更多去重、失败保留数据并可重试                                                                                       
+00:03 +15: All tests passed!                                                                                                                                                                           

@@ -1,0 +1,67 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|版本与文件||191,-172,68,19
+Text|正式版||274,-171,33,17
+Text|package:benchmark_harness v2.4.1||191,-148,218,21
+Button|benchmark_harness-v2.4.1||702,-173,217,48
+Text|2026-12-19 19:55||191,-123,97,18
+Text|这个版本没有附带文件。||165,-81,146,21
+Button|刷新版本列表||165,-58,113,48
+Button|在 GitHub 查看全部版本||284,-58,145,48
+Text|已加载 30 个版本 · 列表更新于 19:06||146,9,792,17
+Text|版本说明||194,63,55,19
+Text|benchmark_harness-v2.4.1||201,90,146,17
+Button|翻译||869,63,48,48
+Text|•||167,126,24,22
+Custom|||195,125,722,48
+Text|Align the hot loops in BenchmarkBase.exercise and measureForImpl with @pragma('vm:align-loops'), so that AOT results don't flip with unrelated code layout changes. See ||191,124,719,50
+Hyperlink|https://github.com/dart-lang/sdk/issues/64423||578,148,325,26
+Text|.||894,148,12,26
+Text|•||167,182,24,22
+Text|Migrate bench command Dart subprocess spawning to package:cli_util (dartExecutable) to support AOT-compiled executables (dart compile exe / dart install).||195,181,722,48
+Text|项目说明||194,287,55,19
+Text|README.md||201,314,69,17
+Button|查看原文||801,287,66,48
+Button|展开||869,287,48,48
+Text|翻译已取消，已保留已译部分||200,368,649,18
+Button|继续翻译||849,353,62,48
+Text|概述||167,415,39,24
+Custom|||167,447,750,48
+Text|这个仓库包含了与工具相关的Dart包。通常这意味着通过||163,446,354,26
+Hyperlink|tools.dart.dev||508,446,101,26
+Text|发布商发布的包，这些包自然不属于其他主题单仓库（如||163,446,749,50
+Hyperlink|dart-lang/build||204,470,111,26
+Text|、||306,470,23,26
+Hyperlink|dart-lang/test||320,470,102,26
+Text|或||413,470,22,26
+Hyperlink|dart-lang/shelf||426,470,109,26
+Text|）。||526,470,37,26
+Text|包装品||167,503,59,24
+Custom|||167,535,750,87
+Custom|||167,535,750,37
+Text|包||167,535,188,37
+Text|描述||354,535,188,37
+Text|问题||542,535,188,37
+Text|版本||729,535,188,37
+Custom|||167,572,750,124
+Custom|||167,652,188,7
+Custom|||175,660,86,12
+Hyperlink|api_summary||171,658,94,26
+Text|为一个包创建API摘要。||354,652,188,7
+Text|[
+发出
+][api_summary_issues]||542,622,188,37
+Text|[
+发布包||729,609,188,50

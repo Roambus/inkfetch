@@ -1,0 +1,29 @@
+[19:04:29.062] start
+[19:04:29.424] translation cache cleared
+[19:04:36.063] tap '|' bounds=[145,263][767,359] at=456,311
+[19:04:39.904] tap '搜索|' bounds=[857,270][1007,354] at=932,312
+[19:04:39.909] search submitted dart-lang/tools
+[19:04:54.401] already on detail page
+[19:04:54.898] shot r12-android-01-detail
+[19:04:57.372] translate found step=1 bounds=[816,1779][900,1863]
+[19:04:57.519] tap '翻译|' bounds=[816,1779][900,1863] at=858,1821
+[19:05:00.241] t=2862ms translating=True progress='已翻译 0/52 段 · 正在生成第一批  取消  Overview    Th' cancel=True notice=False viewOriginal=False err=''
+[19:05:03.204] t=5825ms translating=True progress='已翻译 1/52 段  取消  概述  This repository is h' cancel=True notice=False viewOriginal=False err=''
+[19:05:03.335] tap '取消|' bounds=[903,1905][987,1989] at=945,1947
+[19:05:06.225] afterCancel cancelled=True cancelAt=5832ms progress='已翻译 1/52 段  取消  概述  This repository is h' notice=True continue=True viewOriginal=True translating=False
+[19:05:06.723] shot r12-android-02-cancelled
+[19:05:06.862] tap '查看原文|' bounds=[784,1779][900,1863] at=842,1821
+[19:05:09.824] afterViewOriginal continue=True notice=True viewOriginal=False
+[19:05:10.328] shot r12-android-03-source-continue
+[19:05:10.483] tap '继续翻译|' bounds=[784,1779][900,1863] at=842,1821
+[19:05:13.175] resume t=15797ms translating=True progress='已翻译 1/52 段  取消  概述  This repository is h' notice=False continue=False viewOriginal=False err=''
+[19:05:21.405] resume t=24026ms translating=True progress='已翻译 17/52 段 · 约剩 20 秒  取消  概述  This repos' notice=False continue=False viewOriginal=False err=''
+[19:05:24.182] resume t=26804ms translating=True progress='已翻译 25/52 段 · 约剩 13 秒  取消  概述  This repos' notice=False continue=False viewOriginal=False err=''
+[19:05:26.947] resume t=29569ms translating=True progress='已翻译 25/52 段 · 约剩 17 秒  取消  概述    这个仓库包含了与' notice=False continue=False viewOriginal=False err=''
+[19:05:29.684] resume t=32305ms translating=True progress='已翻译 31/52 段 · 约剩 13 秒  取消  概述    这个仓库包含了与' notice=False continue=False viewOriginal=False err=''
+[19:05:33.809] resume t=36431ms translating=False progress='' notice=False continue=False viewOriginal=True err=''
+[19:05:33.815] resumeDone=True resumeMs=23474ms totalMs=36437ms
+[19:05:34.354] shot r12-android-04-resumed
+[19:05:37.430] shot r12-android-05-resumed-body
+[19:05:37.434] summary cancelled=True cancelProgress='已翻译 1/52 段  取消  概述  This repository is h' resumeDone=True resumeMs=23474 totalMs=40056
+[19:05:37.439] done

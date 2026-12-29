@@ -1,0 +1,36 @@
+[19:16:11.615] start user=Shadow session=39
+[19:16:11.872] cleared translate cache files=120 dir=C:\Users\Shadow\AppData\Roaming\InkFetch
+[19:16:11.901] launched pid=18268
+[19:16:24.914] typed query sent=30
+[19:16:25.856] search submitted dart-lang/tools
+[19:16:37.929] shot round12-win-01-detail.png bytes=256984
+[19:16:38.168] uia round12-win-01-detail count=52
+[19:16:46.914] adjusted README translate button to y=287
+[19:16:46.915] found translate button after 5 steps
+[19:16:46.918] click '翻译' at=843,311
+[19:16:47.854] progress at 938ms k=1 '已翻译 0/52 段 · 正在生成第一批 '
+[19:16:49.819] progress at 2903ms k=6 '已翻译 1/52 段 '
+[19:16:52.275] progress at 5359ms k=12 '已翻译 9/52 段 '
+[19:16:54.324] progress at 7408ms k=17 '已翻译 25/52 段 · 约剩 9 秒 '
+[19:16:54.524] click '取消' at=893,383
+[19:16:55.739] after cancel: cancelled=True cancelAt=7607ms cancelProgress='已翻译 25/52 段 · 约剩 9 秒 ' notice=True continueBtn=True
+[19:16:55.768] shot round12-win-02-cancelled.png bytes=269021
+[19:16:55.961] uia round12-win-02-cancelled count=62
+[19:16:56.154] click '查看原文' at=834,311
+[19:16:57.341] after view-original: hasContinue=True hasNotice=True
+[19:16:57.362] shot round12-win-03-source-continue.png bytes=267884
+[19:16:57.537] uia round12-win-03-source-continue count=55
+[19:16:57.711] click '继续翻译' at=834,311
+[19:16:58.677] resume t=11760ms k=1 tr=True notice=False continue=False viewOriginal=False progress='已翻译 25/52 段 ' error=False
+[19:17:01.471] resume t=14554ms k=7 tr=True notice=False continue=False viewOriginal=False progress='已翻译 25/52 段 · 约剩 5 秒 ' error=False
+[19:17:05.230] resume t=18314ms k=15 tr=True notice=False continue=False viewOriginal=False progress='已翻译 31/52 段 · 约剩 5 秒 ' error=False
+[19:17:06.171] resume t=19255ms k=17 tr=True notice=False continue=False viewOriginal=False progress='已翻译 38/52 段 · 约剩 3 秒 ' error=False
+[19:17:07.101] resume t=20184ms k=19 tr=True notice=False continue=False viewOriginal=False progress='已翻译 49/52 段 · 约剩 1 秒 ' error=False
+[19:17:07.561] resume t=20645ms k=20 tr=False notice=False continue=False viewOriginal=True progress='' error=False
+[19:17:07.562] resumeDone=True resumeMs=9852ms totalMs=20646ms
+[19:17:07.613] shot round12-win-04-resumed.png bytes=268368
+[19:17:07.807] uia round12-win-04-resumed count=60
+[19:17:09.268] shot round12-win-05-resumed-body.png bytes=268323
+[19:17:09.465] uia round12-win-05-resumed-body count=60
+[19:17:09.465] closing pid=18268
+[19:17:11.470] done
