@@ -1,0 +1,8 @@
+[18:31:14.968] start tag=new-q2 query=推荐一个能把长链接转成二维码的桌面工具
+[18:31:21.641] field center=(456,311)
+[18:31:25.823] search button=(932,312)
+[18:31:28.614] t=2784ms tr=False kw=True still=True found=True err=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:31:31.281] t=5452ms tr=True kw=False still=False found=True err=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:31:34.641] RESULT tag=new-q2 translatedAt=5456ms finalAt=5457ms error=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:31:34.647] labels=项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 || 找到 60 个相关项目 · 按匹配度排序
+[18:31:34.652] done

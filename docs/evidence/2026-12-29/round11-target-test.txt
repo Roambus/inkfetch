@@ -1,0 +1,43 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart
+00:00 +0: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典命中 3 个技术词时不再叠加通用短语，查询词不超过 4 个
+00:00 +1: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典只命中 1 个词时从译文句尾补核心宾语，保留 QR 关键词
+00:00 +2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典命中 4 个词时直接用词典结果，不再追加 recognize/translate
+00:00 +3: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 纯英文长句同样剔除 open source / command line 并限制 4 词
+00:00 +4: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典未覆盖的技术宾语由译文补足
+00:00 +5: loading E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart
+00:00 +5: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 批量 POST 一次请求返回多段译文
+00:00 +6: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 首选线路失败时自动降级 MyMemory，并过滤额度警告
+00:00 +7: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 超过 8 段自动分组并发请求
+00:00 +8: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 翻译段落记忆批量读写 putParagraphs / getParagraphs 批量落盘并一次读回
+00:00 +9: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 纯英文自然语言识别为需求描述，两词短语仍按关键词
+00:00 +10: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 英文输入直接提取关键词，不再原样整句当查询词
+00:00 +11: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 中文需求可用在线翻译结果补充英文关键词
+00:00 +12: loading E:/Desktop/octofetch_flutter/test/ai_search_test.dart
+00:04 +12: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 意图识别入口判断 中文自然语言进入 AI 搜索，链接与搜索语法不走 AI
+00:04 +13: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 去掉引导词并输出中英关键词
+00:04 +14: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 明确指定编程语言时追加 language 限定符
+00:04 +15: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 未命中词条时仍有可用的英文回退
+00:04 +16: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 解析纯 JSON、代码围栏与噪声
+00:04 +17: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 关键词列表形式也能解析
+00:04 +18: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 结构化输出解析能力组、约束与互补查询
+00:04 +19: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 模型动态给出别名时才生成项目查询，且别名查询排在前面
+00:04 +20: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 空输出或坏 JSON 返回 null
+00:04 +21: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 按需求 facet 重排 未命中别名的 ComfyUI 仍因能力覆盖度进入前 3
+00:04 +22: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 按需求 facet 重排 约束只加分不硬过滤，同分按 star 与归档状态排序
+00:04 +23: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 并集去重并按 star 排序，携带 AI 计划
+00:04 +24: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 结构化查询零命中时回退宽松关键词，并按匹配度重排
+00:04 +25: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 单个关键词失败不影响其它关键词
+00:04 +26: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 单条精确查询零命中只放宽该条，其它查询结果保留
+00:04 +27: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 AI 合并查询使用 best match 且每查询取 40 条候选
+00:04 +28: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 全部关键词失败时抛出明确错误
+00:04 +29: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型未下载时 analyze 回退启发式规划
+00:04 +30: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 searchAi 先展示初步结果，再在模型理解完成后用语义查询重搜替换
+00:04 +31: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型分析失败回退字面规划，并在结果中标注未启用语义理解
+00:04 +32: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型计划与启发式查询一致时只补意图不再请求
+00:04 +33: loading E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart
+00:04 +33: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 最终翻译扩写计划确定后，迟到的关键词初版不会覆盖界面来源与结果
+00:04 +34: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 短文本扩写复用公共翻译引擎，后续查询沿用冷却、额度耗尽标记与搜狗会话
+00:04 +35: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:05 +36: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流且无缓存时，合并搜索保留明确的搜索额度提示而不是笼统不可用
+00:05 +37: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流回退陈旧缓存时，提示准确的搜索额度与缓存来源
+00:05 +38: All tests passed!

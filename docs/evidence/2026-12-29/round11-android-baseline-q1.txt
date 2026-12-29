@@ -1,0 +1,9 @@
+[18:28:13.988] start tag=old-q1 query=找一个能批量压缩图片的开源命令行工具
+[18:28:20.601] field center=(456,311)
+[18:28:24.804] search button=(932,312)
+[18:28:27.411] t=2601ms tr=False kw=False still=True found=False err=False count=
+[18:28:30.037] t=5228ms tr=False kw=True still=True found=True err=False count=找到 47 个相关项目 · 按匹配度排序 
+[18:28:32.670] t=7860ms tr=True kw=False still=False found=True err=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:28:36.007] RESULT tag=old-q1 translatedAt=7865ms finalAt=7866ms error=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:28:36.014] labels=项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 || 找到 60 个相关项目 · 按匹配度排序
+[18:28:36.018] done

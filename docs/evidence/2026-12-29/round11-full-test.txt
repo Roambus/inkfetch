@@ -1,0 +1,1102 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart
+00:00 +0: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +1: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 previousQuota 与 currentQuota 不同源（防止锁定判据静默失效）
+00:07 +2: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 ETA 被平滑：能算出剩余时间且不出现负值
+00:10 +3: loading E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart
+00:10 +3: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 吞吐涨 ≥5% 时配额 +1
+00:10 +4: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 涨得再多也不越过 maxConns
+00:10 +5: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 加过连接但吞吐涨 <5% 时退回原配额并锁定
+00:10 +6: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 没加过连接时，吞吐稳定不算停滞（不锁定）
+00:10 +7: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 首窗口（previousQuota=0）不锁定
+00:10 +8: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 首窗口涨了照样加连接
+00:10 +9: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 已锁定的源即使继续涨也不再加
+00:10 +10: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边际收益：加连接 锁定只挡加连接，不挡减半
+00:10 +11: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 减配额 吞吐跌破自身峰值 30% 时减半
+00:10 +12: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 减配额 减半后不低于 1 条
+00:10 +13: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 减配额 低于中位数 25% 的源降到 1 条
+00:11 +14: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 停用 连续 3 个窗口零字节本轮停用
+00:11 +15: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 停用 连续 2 个窗口零字节还不停用
+00:11 +16: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 停用 停用优先于冷却
+00:11 +17: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 冷却 冷却期内不动，理由为 cooling
+00:11 +18: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 冷却 冷却到期后立刻恢复判断
+00:11 +19: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 冷却 配额变化后 coldUntil = now + 5s
+00:11 +20: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 冷却 配额没变不留冷却
+00:11 +21: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 超预算时收缩到预算以内
+00:11 +22: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 先砍 starved 的源
+00:11 +23: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 收缩不砍本窗口刚 grew 的源
+00:11 +24: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 除 grew 源外无源可砍时，仍要把预算压下来
+00:11 +25: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 收缩不越过 maxTotalConns
+00:11 +26: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 收缩不越过各源 maxConns 之和
+00:11 +27: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算收缩 收缩不会把非停用源留成 0 条
+00:11 +28: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 连续两个窗口缺口 ≥40% 才触发
+00:11 +29: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 只有一个窗口不触发
+00:11 +30: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 缺口不到 40% 不触发
+00:11 +31: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 刚好 40% 缺口触发
+00:11 +32: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 预测值非正时返回 false
+00:11 +33: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 全局劣化检测 空列表返回 false
+00:11 +34: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: ETA 平滑 首次直接返回输入值
+00:11 +35: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: ETA 平滑 按 alpha 收敛，不会被单帧抖动带跑
+00:11 +36: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: ETA 平滑 null 不改变当前值，也不参与平滑
+00:11 +37: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: ETA 平滑 reset 后回到未初始化状态
+00:11 +38: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: ETA 平滑 负的 ETA 被夹到 0
+00:11 +39: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 空观测返回空决策
+00:11 +40: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 单源没有可比的上一窗口时保持 steady
+00:11 +41: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 全部吞吐为 0 时不停用也不乱调
+00:11 +42: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 maxConns=1 时加不上去
+00:11 +43: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 totalBudget=0 时全部停用且总和为 0
+00:11 +44: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 峰值只增不减
+00:11 +45: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 边界 同样输入永远得到同样输出
+00:11 +46: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算填充与试探回收 有实测流量且预算有余时主动探测 +2，并进入短冷却
+00:11 +47: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算填充与试探回收 多个源每轮各探测一次，快速填满预算且不超各自上限
+00:11 +48: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算填充与试探回收 试探失败退回增量并把省出的预算转给其它源
+00:11 +49: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算填充与试探回收 试探锁定到期后可再次主动探测，永久锁定仍不可加
+00:11 +50: E:/Desktop/octofetch_flutter/test/adaptive_scheduler_test.dart: 预算填充与试探回收 全部源零流量或无余量时不发起主动探测
+00:11 +51: loading E:/Desktop/octofetch_flutter/test/adaptive_timeout_test.dart
+00:11 +51: E:/Desktop/octofetch_flutter/test/adaptive_timeout_test.dart: 高 RTT 获得更长响应头与停滞窗口，但不超过上限
+00:11 +52: E:/Desktop/octofetch_flutter/test/adaptive_timeout_test.dart: 偶发慢块提高容忍，持续无数据仍有有限上限
+00:11 +53: E:/Desktop/octofetch_flutter/test/adaptive_timeout_test.dart: RTT 指数平滑且不会被单个样本无限放大
+00:11 +54: loading E:/Desktop/octofetch_flutter/test/ai_search_test.dart
+00:11 +54: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 意图识别入口判断 中文自然语言进入 AI 搜索，链接与搜索语法不走 AI
+00:11 +55: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 去掉引导词并输出中英关键词
+00:11 +56: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 明确指定编程语言时追加 language 限定符
+00:11 +57: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 未命中词条时仍有可用的英文回退
+00:11 +58: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 解析纯 JSON、代码围栏与噪声
+00:11 +59: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 关键词列表形式也能解析
+00:11 +60: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 结构化输出解析能力组、约束与互补查询
+00:11 +61: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 模型动态给出别名时才生成项目查询，且别名查询排在前面
+00:11 +62: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 模型输出解析 空输出或坏 JSON 返回 null
+00:11 +63: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 按需求 facet 重排 未命中别名的 ComfyUI 仍因能力覆盖度进入前 3
+00:11 +64: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 按需求 facet 重排 约束只加分不硬过滤，同分按 star 与归档状态排序
+00:11 +65: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 并集去重并按 star 排序，携带 AI 计划
+00:11 +66: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 结构化查询零命中时回退宽松关键词，并按匹配度重排
+00:11 +67: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 单个关键词失败不影响其它关键词
+00:11 +68: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 单条精确查询零命中只放宽该条，其它查询结果保留
+00:11 +69: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 AI 合并查询使用 best match 且每查询取 40 条候选
+00:11 +70: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 中英合并搜索 全部关键词失败时抛出明确错误
+00:11 +71: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型未下载时 analyze 回退启发式规划
+00:11 +72: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 searchAi 先展示初步结果，再在模型理解完成后用语义查询重搜替换
+00:11 +73: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型分析失败回退字面规划，并在结果中标注未启用语义理解
+00:11 +74: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: AI 搜索控制器与搜索流程 模型计划与启发式查询一致时只补意图不再请求
+00:11 +75: loading E:/Desktop/octofetch_flutter/test/android_notification_state_test.dart
+00:12 +75: E:/Desktop/octofetch_flutter/test/android_notification_state_test.dart: AndroidNotificationThrottle 默认每秒最多发送一次，间隔结束后允许下一次
+00:12 +76: E:/Desktop/octofetch_flutter/test/android_notification_state_test.dart: 非 Android 平台通知调用安全返回，不访问 MethodChannel
+00:12 +77: loading E:/Desktop/octofetch_flutter/test/android_save_notification_test.dart
+00:12 +77: E:/Desktop/octofetch_flutter/test/android_save_notification_test.dart: 复制失败保留源文件，重试只调用保存并更新同一历史记录
+00:12 +78: E:/Desktop/octofetch_flutter/test/android_save_notification_test.dart: SAF 删除失败保留历史，成功后才清除记录
+00:12 +79: E:/Desktop/octofetch_flutter/test/android_save_notification_test.dart: 更换目录重试使用新授权并更新历史 folderUri
+00:12 +80: loading E:/Desktop/octofetch_flutter/test/brand_assets_test.dart
+00:13 +80: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 品牌资产 品牌符号使用应用图标上的水墨猫
+00:13 +81: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 品牌资产 应用图标源文件仍保留供 Windows/Android 打包使用
+00:13 +82: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 首页示例链接 指向本仓库的示例，其路径真实存在
+00:13 +83: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 首页示例链接 统一搜索覆盖项目、用户、仓库和直链
+00:13 +84: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 版本一致性 pubspec 版本与产品主页一致
+00:13 +85: E:/Desktop/octofetch_flutter/test/brand_assets_test.dart: 版本一致性 主页下载链接与 version.json 指向同一版本
+00:13 +86: loading E:/Desktop/octofetch_flutter/test/byte_range_set_test.dart
+00:13 +86: E:/Desktop/octofetch_flutter/test/byte_range_set_test.dart: ByteRangeSet 合并重叠与相邻区间并统计唯一字节
+00:13 +87: E:/Desktop/octofetch_flutter/test/byte_range_set_test.dart: ByteRangeSet 计算分片内多个缺失段
+00:13 +88: E:/Desktop/octofetch_flutter/test/byte_range_set_test.dart: ByteRangeSet 拒绝非法和越界 JSON，避免恢复时跳到错误位置
+00:13 +89: E:/Desktop/octofetch_flutter/test/byte_range_set_test.dart: ByteRangeSet JSON 往返保持独立副本
+00:13 +90: loading E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart
+00:13 +90: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 候选池模型 没测过的候选不算可启用
+00:13 +91: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 候选池模型 测过但没通过一致性校验的不算可启用
+00:13 +92: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 候选池模型 测过且校验通过的可启用，并保留探测信息
+00:13 +93: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 候选池模型 候选池能完整序列化，持久化后信息不丢
+00:13 +94: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 探测层的按需补测 内容一致的源通过校验，内容不同的被隔离
+00:13 +95: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 下载过程中的候选顶替 计划里的源坏掉后，候选池里的源能顶上并把文件下完
+00:14 +96: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:21 +97: loading E:/Desktop/octofetch_flutter/test/choice_picker_test.dart
+00:22 +97: E:/Desktop/octofetch_flutter/test/choice_picker_test.dart: 打开仓库链接时自动拉取并显示 Release 里的文件
+00:22 +98: E:/Desktop/octofetch_flutter/test/choice_picker_test.dart: 加载中显示进度而不是空白
+00:22 +99: E:/Desktop/octofetch_flutter/test/choice_picker_test.dart: 拉取失败时给出原因并保留可用的快照
+00:22 +100: E:/Desktop/octofetch_flutter/test/choice_picker_test.dart: 点提示行不会选中它
+00:22 +101: E:/Desktop/octofetch_flutter/test/choice_picker_test.dart: 选中 Release 资产后返回该项
+00:22 +102: loading E:/Desktop/octofetch_flutter/test/cli_args_test.dart
+00:23 +102: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：基本命令 空参数返回 null，表示走 UI
+00:23 +103: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：基本命令 --url 解析出下载命令
+00:23 +104: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：基本命令 --probe / --list-mirrors / --version / --help 各自成命令
+00:23 +105: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：基本命令 --no-verify 关闭校验，--json 打开机器可读输出
+00:23 +106: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：基本命令 链接两侧空白会被去掉
+00:23 +107: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 --url 缺值
+00:23 +108: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 --out / --probe 缺值
+00:23 +109: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 --url 后面紧跟另一个参数 = 缺值
+00:23 +110: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 --url 取了空字符串也算缺值
+00:23 +111: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 重复参数报错
+00:23 +112: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 未知参数报错，不静默忽略
+00:23 +113: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 位置参数（裸链接）报错并提示写在 --url 之后
+00:23 +114: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 只有 --json 没有操作
+00:23 +115: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 参数解析：错误路径 互斥命令不能组合
+00:23 +116: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --json 与 --help 组合 --help --json 只输出一行 JSON，且带用法
+00:23 +117: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --json 与 --help 组合 --help 优先于其他命令，不因组合报错
+00:23 +118: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --json 与 --help 组合 --help 之后的多余参数仍要报错（不被 --help 吞掉）
+00:23 +119: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 Windows 绝对路径原样保留（盘符大写化）
+00:23 +120: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 Windows 相对路径按 cwd 解析
+00:23 +121: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 Windows 无盘符根路径按当前盘解析
+00:23 +122: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 Windows 盘符根目录补分隔符
+00:23 +123: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 UNC 路径保留服务器与共享名前缀
+00:23 +124: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 POSIX 绝对路径与相对路径
+00:23 +125: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: --out 相对路径 vs 绝对路径 空路径被拒绝
+00:23 +126: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --version --json 的 stdout 只有一行合法 JSON
+00:23 +127: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --version（非 json）走 stdout，是给人看的
+00:23 +128: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --help --json 是单行 JSON，且带 usage 与退出码表
+00:23 +129: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --help（非 json）打印用法到 stdout
+00:23 +130: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --list-mirrors --json 是单行 JSON，含全部镜像
+00:23 +131: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 --list-mirrors（非 json）打印表格
+00:23 +132: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 参数错误：退出码 1、用法进 stderr、stdout 保持干净
+00:23 +133: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: CLI 输出约定 参数错误 + --json：stdout 仍是一行失败 JSON
+00:23 +134: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 下载参数的边界（不联网） --out 指向文件时报参数错误
+00:23 +135: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 下载参数的边界（不联网） 非法链接报参数错误而不是崩栈
+00:23 +136: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: 下载参数的边界（不联网） 未知域名的直链不再是参数错误（通用直链）
+00:23 +137: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: shouldRunCli 没有参数一律走 UI
+00:23 +138: E:/Desktop/octofetch_flutter/test/cli_args_test.dart: shouldRunCli 桌面端有参数才走 CLI
+00:23 +139: loading E:/Desktop/octofetch_flutter/test/cli_version_test.dart
+00:23 +139: E:/Desktop/octofetch_flutter/test/cli_version_test.dart: 版本号一致性 CLI 硬编码版本与 pubspec 一致
+00:23 +140: E:/Desktop/octofetch_flutter/test/cli_version_test.dart: 版本号一致性 CLI 版本号是合法的语义版本
+00:23 +141: E:/Desktop/octofetch_flutter/test/cli_version_test.dart: 版本号一致性 用法文本里出现的版本与常量一致
+00:23 +142: E:/Desktop/octofetch_flutter/test/cli_version_test.dart: CLI 常量 应用名不为空且无空白
+00:23 +143: E:/Desktop/octofetch_flutter/test/cli_version_test.dart: CLI 常量 默认最大连接数与 AppSettings 默认值同量级
+00:23 +144: loading E:/Desktop/octofetch_flutter/test/continuous_add_ui_test.dart
+00:24 +144: E:/Desktop/octofetch_flutter/test/continuous_add_ui_test.dart: TR-14.4 连续点击两个真实资产下载按钮，任务独立且不离开搜索上下文
+00:24 +145: loading E:/Desktop/octofetch_flutter/test/discovery_test.dart
+00:25 +145: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 项目名搜索按 star 降序，owner/repo 与用户页识别正确
+00:25 +146: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 用户页请求公开仓库并按 star 排序
+00:25 +147: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 残缺 GitHub 链接与 owner/repo 能补全并识别
+00:25 +148: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 仓库根链接进入详情，具体 ZIP 与 Release 资产仍是文件
+00:25 +149: E:/Desktop/octofetch_flutter/test/discovery_test.dart: README 中文优先，稳定版与预览版分别取最新
+00:25 +150: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 中文 README 在子目录里时也要优先取中文版
+00:25 +151: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 中文写在文件名里的 README 同样优先
+00:25 +152: E:/Desktop/octofetch_flutter/test/discovery_test.dart: API 全部失败时仓库详情仍保留 ZIP 和网页入口
+00:25 +153: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 成功响应写缓存，缓存过期且断网时回退到陈旧缓存
+00:25 +154: E:/Desktop/octofetch_flutter/test/discovery_test.dart: Task19 三十个混合资产可筛选清空，Android ABI 推荐不隐藏其他项
+00:25 +155: E:/Desktop/octofetch_flutter/test/discovery_test.dart: Task19 历史 Release 下一页保留满页判断
+00:25 +156: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 默认 README 与列目录并发请求，重复打开命中内存缓存不再发网络请求
+00:25 +157: E:/Desktop/octofetch_flutter/test/discovery_test.dart: 新鲜缓存命中不告警，断网与限流回退陈旧缓存才给可操作提示
+00:25 +158: loading E:/Desktop/octofetch_flutter/test/dns_packet_test.dart
+00:25 +158: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 查询解析 能取出域名
+00:25 +159: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 查询解析 多级子域也正确
+00:25 +160: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 查询解析 能区分 A 与 AAAA 查询
+00:25 +161: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 按类型正确应答 AAAA 查询回空应答，不塞 A 记录
+00:25 +162: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 按类型正确应答 空应答保留问题段，长度合理
+00:25 +163: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 缓存应答事务 ID 复用缓存 body 前必须改写为本次查询的 ID
+00:25 +164: E:/Desktop/octofetch_flutter/test/dns_packet_test.dart: 这组测试覆盖的真实场景 一次页面加载的并发查询形态
+00:25 +165: loading E:/Desktop/octofetch_flutter/test/download_error_test.dart
+00:25 +165: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 网络断开提供网络检查、重试和换源
+00:25 +166: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 DNS 失败与普通网络失败区分
+00:25 +167: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 超时提供重试、网络检查和换源
+00:25 +168: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 429 限流提供换源和稍后重试
+00:25 +169: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 旧 journal 的本地准备中文错误可恢复为存储，不泛化网络拒绝访问
+00:25 +170: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 阶段和用户影响与错误类别一致，可直接展示在主卡片
+00:25 +171: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 404 提供换源和浏览器确认
+00:25 +172: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 内容不一致优先换源，不建议盲目重试同一来源
+00:25 +173: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 空间不足归入本地存储并提供目录选择
+00:25 +174: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 权限不足不会被误报为镜像失败
+00:25 +175: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 文件占用提供关闭文件后的重试和打开目录
+00:25 +176: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 SHA 不匹配进入校验阶段并提供换源
+00:25 +177: E:/Desktop/octofetch_flutter/test/download_error_test.dart: TR15.1 十类错误映射与动作 普通 SAF 复制失败只重试保存，不重新下载
+00:25 +178: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 401、403、416 和 5xx 均有匹配类别与动作
+00:25 +179: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 探测阶段的 HTTP 错误保留 probe 阶段
+00:25 +180: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 RetryPolicy kind 可直接映射且无需重复解析原始异常
+00:25 +181: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 StorageCheck 保留空间数据和用户说明
+00:25 +182: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 SAF 授权失效优先映射为重新授权
+00:25 +183: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 SAF 空间不足支持清理后仅重试保存或换目录
+00:25 +184: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 SAF 取消与临时文件丢失不会误导为重新下载成功路径
+00:25 +185: E:/Desktop/octofetch_flutter/test/download_error_test.dart: HTTP、存储与现有策略分类 校验读取失败、打开失败和无可用源均有独立分类
+00:25 +186: E:/Desktop/octofetch_flutter/test/download_error_test.dart: 诊断脱敏与限长 移除 URL userInfo、全部查询参数、令牌、Cookie 和认证头
+00:25 +187: E:/Desktop/octofetch_flutter/test/download_error_test.dart: 诊断脱敏与限长 敏感键值和本地用户目录被清理，技术详情限制长度
+00:25 +188: E:/Desktop/octofetch_flutter/test/download_error_test.dart: 诊断脱敏与限长 所有动作均有现有控制器绑定，展示字段完整
+00:25 +189: loading E:/Desktop/octofetch_flutter/test/download_integration_test.dart
+00:26 +189: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: Content-Range 解析
+00:26 +190: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 多源多线程分片下载与 SHA-256 校验
+00:28 +191: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 下载前空间预检 空间不足时在下载前失败且不发请求
+00:28 +192: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 长 Retry-After 退避期间取消能立即结束
+00:29 +193: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 校验读取异常不会作为空 hash 成功，也不移动完整文件
+00:31 +194: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 hash 不匹配时移动到唯一 invalid 文件且不保留正式目标
+00:33 +195: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 校验中取消保留完整文件并明确标记跳过
+00:36 +196: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 哈希返回后删除断点等待期间取消不会发出 completed
+00:38 +197: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 跳过校验后的断点删除等待中取消不会完成
+00:40 +198: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:42 +199: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 校验中取消整个任务返回 cancelled 而非完成
+00:45 +200: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 无 Range 时回退单流下载
+00:45 +201: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 分片源返回 200 时不会被误用
+00:48 +202: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 响应体错误时能检测出不完整文件
+00:50 +203: loading E:/Desktop/octofetch_flutter/test/download_progress_split_test.dart
+00:50 +203: E:/Desktop/octofetch_flutter/test/download_progress_split_test.dart: 同阶段进度更新只通知 downloadProgress，不触发控制器全局监听
+00:50 +204: loading E:/Desktop/octofetch_flutter/test/download_regression_test.dart
+00:51 +204: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 分片不会被反复重下：传输总量接近文件大小
+00:53 +205: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 下载阶段进度不提前打满
+00:56 +206: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+01:03 +207: loading E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart
+01:03 +207: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+01:10 +208: loading E:/Desktop/octofetch_flutter/test/generic_download_test.dart
+01:11 +208: E:/Desktop/octofetch_flutter/test/generic_download_test.dart: 通用直链下载 任意站点支持 Range 时走多线程并下出正确文件
+01:13 +209: E:/Desktop/octofetch_flutter/test/generic_download_test.dart: 通用直链下载 源不支持 Range 时自动退回单流，仍然下出正确文件
+01:13 +210: E:/Desktop/octofetch_flutter/test/generic_download_test.dart: 通用直链下载 非 http(s) 协议在解析阶段就被拒，不会走到网络层
+01:13 +211: loading E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart
+01:13 +211: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /issues 仍然解析成仓库并给出选择
+01:13 +212: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /issues/123 仍然解析成仓库并给出选择
+01:13 +213: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /pulls 仍然解析成仓库并给出选择
+01:13 +214: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /pulls/42 仍然解析成仓库并给出选择
+01:13 +215: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /actions 仍然解析成仓库并给出选择
+01:13 +216: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /actions/workflows/ci.yml 仍然解析成仓库并给出选择
+01:13 +217: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /wiki 仍然解析成仓库并给出选择
+01:13 +218: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /graphs/commit-activity 仍然解析成仓库并给出选择
+01:13 +219: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /commit/abc123def456 仍然解析成仓库并给出选择
+01:13 +220: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /compare/v1.0...v2.0 仍然解析成仓库并给出选择
+01:13 +221: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /branches 仍然解析成仓库并给出选择
+01:13 +222: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /tags 仍然解析成仓库并给出选择
+01:13 +223: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /network/dependencies 仍然解析成仓库并给出选择
+01:13 +224: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /pulse 仍然解析成仓库并给出选择
+01:13 +225: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /stargazers 仍然解析成仓库并给出选择
+01:13 +226: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /forks 仍然解析成仓库并给出选择
+01:13 +227: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /projects 仍然解析成仓库并给出选择
+01:13 +228: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /security/advisories 仍然解析成仓库并给出选择
+01:13 +229: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /blame/main/README.md 仍然解析成仓库并给出选择
+01:13 +230: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） /labels 仍然解析成仓库并给出选择
+01:13 +231: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） 两段以上的正常仓库解析优先级没有被分类前移影响
+01:13 +232: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 任意子页面仍是仓库（锁住 default 分支） owner 名与保留字同形时不影响 repo 的正确解析
+01:13 +233: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /topics/flutter 抛 UrlParseException 而不是产出假仓库
+01:13 +234: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /settings/profile 抛 UrlParseException 而不是产出假仓库
+01:13 +235: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /marketplace/actions/foo 抛 UrlParseException 而不是产出假仓库
+01:13 +236: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /sponsors/someuser 抛 UrlParseException 而不是产出假仓库
+01:13 +237: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /notifications 抛 UrlParseException 而不是产出假仓库
+01:13 +238: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /explore 抛 UrlParseException 而不是产出假仓库
+01:13 +239: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /trending 抛 UrlParseException 而不是产出假仓库
+01:13 +240: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /features 抛 UrlParseException 而不是产出假仓库
+01:13 +241: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /pricing 抛 UrlParseException 而不是产出假仓库
+01:13 +242: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /about 抛 UrlParseException 而不是产出假仓库
+01:13 +243: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /login 抛 UrlParseException 而不是产出假仓库
+01:13 +244: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /join 抛 UrlParseException 而不是产出假仓库
+01:13 +245: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /search?q=flutter 抛 UrlParseException 而不是产出假仓库
+01:13 +246: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /dashboard 抛 UrlParseException 而不是产出假仓库
+01:13 +247: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /codespaces 抛 UrlParseException 而不是产出假仓库
+01:13 +248: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /collections 抛 UrlParseException 而不是产出假仓库
+01:13 +249: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 /events 抛 UrlParseException 而不是产出假仓库
+01:13 +250: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 报错信息说清楚「这是系统页面」
+01:13 +251: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 保留字表包含全部实测误判的类型
+01:13 +252: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 保留字判断大小写不敏感
+01:13 +253: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 系统页面不会产出任何候选（报错而不是静默降级）
+01:13 +254: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 保留字：系统页面明确报错 真实账号名不写进保留字表（否则 git/git 这类仓库会被误杀）
+01:13 +255: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser /owner 解析成 githubUser
+01:13 +256: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser 用户页不带 choice（解析层不联网）
+01:13 +257: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser 用户页要求先选仓库 / 再选版本
+01:13 +258: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser /orgs/{org} 解析成 githubUser
+01:13 +259: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser /users/{user} 解析成 githubUser
+01:13 +260: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser /orgs/{org}/repositories 这类子页面仍是 githubUser
+01:13 +261: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser kindLabel 认识 githubUser
+01:13 +262: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser 用户页结果可以 JSON 往返（历史记录要能存回来）
+01:13 +263: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser selectChoice：用户页 → 仓库 选中仓库后得到新的、仍需要选择的仓库结果
+01:13 +264: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser selectChoice：用户页 → 仓库 选中的是 Release 页面时保留 releaseTag
+01:13 +265: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser selectChoice：用户页 → 仓库 选中一个具体文件时直接得到可下载结果
+01:13 +266: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 用户 / 组织主页 → githubUser selectChoice：用户页 → 仓库 提示项仍然不能选
+01:13 +267: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/download/{tag} 缺文件名 → 明确报错
+01:13 +268: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/download/{tag}/ 尾斜杠缺文件名同样报错
+01:13 +269: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 完整的资产链接行为不变
+01:13 +270: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 资产文件名带子路径时完整保留
+01:13 +271: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/expanded_assets/{tag} 当作该 tag 的 Release 页面
+01:13 +272: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/expanded_assets 后面没有 tag 时不产出假 tag
+01:13 +273: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/tag/{tag} 记住版本（既有契约）
+01:13 +274: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/{tag} 旧写法只取一段
+01:13 +275: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 多段路径不再全拼进 tag
+01:13 +276: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 /releases/latest 与分页不是具体版本
+01:13 +277: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: Release 边界 Release 页面仍然标记为需要联网拉候选
+01:13 +278: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 仓库根链接仍是 archive + 选择面板
+01:13 +279: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 blob 仍转 raw，且带斜杠的分支名拆分行为不变
+01:13 +280: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 archive / tree 行为不变
+01:13 +281: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 镜像前缀剥离后仍然是仓库
+01:13 +282: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 用户页也能剥镜像前缀
+01:13 +283: E:/Desktop/octofetch_flutter/test/gh_subpage_test.dart: 回归：既有解析结果不变 HF 与 gist 不受影响
+01:14 +284: loading E:/Desktop/octofetch_flutter/test/github_accel_test.dart
+01:14 +284: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 只保留 GitHub 相关域名
+01:14 +285: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 容忍制表符、多余空白与 CRLF
+01:14 +286: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 一行多个域名会分别判断
+01:14 +287: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 同一域名只保留第一条（避免重复堆积）
+01:14 +288: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 忽略非法 IP 与不完整行
+01:14 +289: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 解析 hosts 数据源 子域判定
+01:14 +290: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 择优 同一域名取延迟最低的 IP
+01:14 +291: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 择优 握手失败的条目一律不采用
+01:14 +292: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 启用只追加自己的区块，用户内容逐字保留
+01:14 +293: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 停用后能还原成原始内容
+01:14 +294: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 重复启用不会累积出多个区块
+01:14 +295: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 重复启用后条目仍是最新的
+01:14 +296: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 对空 hosts 也能正常工作
+01:14 +297: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 只有标记没有内容也不会崩
+01:14 +298: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 残留多个区块也能全部清掉
+01:14 +299: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 保留原有的 CRLF 换行风格
+01:14 +300: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 改写 hosts：绝不破坏用户内容 写出内容可被重新读回
+01:14 +301: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 区块内容 按域名排序，输出稳定
+01:14 +302: E:/Desktop/octofetch_flutter/test/github_accel_test.dart: 区块内容 同一域名重复条目只输出一条
+01:14 +303: loading E:/Desktop/octofetch_flutter/test/hf_origin_test.dart
+01:14 +303: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: kHfOrigins 候选表 官方排第一，镜像按实测质量排在后面
+01:14 +304: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: kHfOrigins 候选表 kHfOrigin 常量保留（大量既有代码与测试引用它）
+01:14 +305: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: kHfOrigins 候选表 默认解析出「官方 + 回退链」，且去重、去尾斜杠
+01:14 +306: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: kHfOrigins 候选表 显式单值 origin 只试它自己，不偷偷接公网镜像
+01:14 +307: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: 镜像 host → 规范 host 已知 HF 镜像渲染成官方 origin
+01:14 +308: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: 镜像 host → 规范 host 未知 host（本地假服务器 / 自建反代）原样保留
+01:14 +309: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: 镜像 host → 规范 host 镜像链接解析进来时 ParsedUrl 的 normalized 落在官方 host
+01:14 +310: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: 镜像 host → 规范 host 从镜像仓库根链接选文件后，normalized 仍是官方 host
+01:14 +311: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: 镜像 host → 规范 host 归一到官方 host 后，多源表才展开成「官方 + 镜像」而不是单源
+01:14 +312: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 第一个 origin 失败（连不上）→ 自动换第二个成功
+01:16 +313: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 第一个 origin 5xx → 换下一个；429 同理
+01:16 +314: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 404 视为仓库不存在：立即返回，不再试后面的 origin
+01:16 +315: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 全部 origin 失败时，错误信息写明试过哪些 origin
+01:20 +316: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 单个 origin 失败（旧调用方式）也能给出可读原因
+01:21 +317: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: fetchHfTree 多 origin 回退 401 / 403 也会回退
+01:21 +318: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: loadRemoteChoices 走回退链 第一个 origin 失败，第二个拉到文件树 → 候选结构完整
+01:23 +319: E:/Desktop/octofetch_flutter/test/hf_origin_test.dart: loadRemoteChoices 走回退链 显式单值 hfOrigin 不被回退链覆盖
+01:23 +320: loading E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart
+01:24 +320: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Hy-MT 结构化批量输出 提示词包含显式编号并保留原文
+01:24 +321: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Hy-MT 结构化批量输出 标准编号、变体编号、多余空行和重复编号都能按编号回填
+01:24 +322: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Hy-MT 结构化批量输出 重复编号取后一个非空译文，缺段时整批返回 null 供局部重试
+01:24 +323: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Hy-MT 结构化批量输出 流式模式不提前输出最后一个未完成编号
+01:24 +324: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Hy-MT 结构化批量输出 旧版纯空行输出仍可兼容
+01:24 +325: E:/Desktop/octofetch_flutter/test/hy_mt_structured_test.dart: Markdown 批量翻译支持按完成段流式回调，不等整批返回
+01:24 +326: loading E:/Desktop/octofetch_flutter/test/ip_race_test.dart
+01:24 +326: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 竞速成功 最快的 IP 胜出，其余连接全部收干净
+01:25 +327: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 竞速成功 并发上限被遵守（同时在飞不超过 2）
+01:25 +328: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 竞速成功 stagger 把发起时间错开（不是一次全发）
+01:25 +329: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 竞速成功 重复 IP 不会占用两个竞速名额
+01:26 +330: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 全部失败 所有连接都失败时抛出带明细的 IpRaceException
+01:26 +331: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 全部失败 候选为空时立刻抛异常，而不是挂住
+01:26 +332: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 全部失败 maxConcurrent < 1 是参数错误
+01:26 +333: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 全部失败 某个候选同步抛错，不影响其余候选继续推进
+01:26 +334: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 全部失败 单条候选超时会腾出槽位，不会占着并发名额
+01:26 +335: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 取消不泄漏 已被放弃的候选，其 socket 晚到时仍会被销毁
+01:27 +336: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 取消不泄漏 连接尚未交付时被取消，也不会留下 socket
+01:27 +337: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: 取消不泄漏 全部挂住时按总时长上限失败，且不留 socket
+01:27 +338: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 同一 IP 不重复入池，重复添加只刷新测速结果
+01:27 +339: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool IPv4 与 IPv6 分开管理
+01:27 +340: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 连续失败达到阈值后被剔除（动态更新）
+01:27 +341: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 成功会清零连续失败计数（不因偶发失败误杀）
+01:27 +342: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 变慢的 IP 被降权，排在快的后面且不参与竞速
+01:27 +343: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 记录最近使用时间
+01:27 +344: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 容量上限会剔除最差的
+01:27 +345: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool v6 归一化去方括号
+01:27 +346: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 未知域名的查询返回空，不抛异常
+01:27 +347: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 网络切换使旧 IP 退出竞速但保留诊断记录
+01:27 +348: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: IpPool 超过 TTL 的验证结果需要重新获取
+01:27 +349: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: [live] 真实外网竞速 对 github.com 的多个真实 IP 竞速并完成 TLS 证书校验
+  Skip: 需要真实外网；用 --dart-define=IP_RACE_LIVE=1 启用
+01:28 +349 ~1: loading E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart
+01:28 +349 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 空列表返回空，不抛异常
+01:28 +350 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 按延迟排序，只取最快的几个
+01:28 +351 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 每个源 id 带 ip- 前缀，便于与镜像源区分
+01:28 +352 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 所有 IP 源共用同一个 url（靠 connectionFactory 区分拨号目标）
+01:28 +353 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 连接数不超过每条 IP 的上限
+01:28 +354 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources IPv6 地址不会把短名显示成乱码
+01:28 +355 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: buildIpSources 重复 IP 不会产生重复源
+01:28 +356 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: IpSourceBridge 兜底行为 池子为空时 readyIps 返回空而不是抛异常
+01:28 +357 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: IpSourceBridge 兜底行为 未安装时 installed 为 false
+01:28 +358 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: IpSourceBridge 兜底行为 未知域名的 raceOrder 返回空，install 时不会因此崩
+01:28 +359 ~1: E:/Desktop/octofetch_flutter/test/ip_source_bridge_test.dart: IpSourceBridge 兜底行为 多次 install 不会累积副作用
+01:28 +360 ~1: loading E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart
+01:28 +360 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: parseContentRangeHeader 标准形态带总大小
+01:28 +361 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: parseContentRangeHeader 总大小未知用星号
+01:28 +362 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: parseContentRangeHeader 带多余空格也能吃
+01:28 +363 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: parseContentRangeHeader 坏格式返回 null 而不是抛错
+01:28 +364 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: fastHashHex 同样的字节得到同样的哈希
+01:28 +365 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: fastHashHex 不同的字节得到不同的哈希
+01:28 +366 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: fastHashHex 输出是 16 位十六进制
+01:28 +367 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: fastHashHex 空输入也能返回合法值
+01:28 +368 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: probeIpSources 的真实行为 明文服务上 TLS 握手会失败，但只标记 failed 不抛异常
+01:28 +369 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: probeIpSources 的真实行为 空 IP 列表直接返回空
+01:28 +370 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: probeIpSources 的真实行为 只取前 maxSources 个
+01:36 +371 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: probeIpSources 的真实行为 源 id 带 ip- 前缀
+01:36 +372 ~1: E:/Desktop/octofetch_flutter/test/ip_source_probe_test.dart: 内容不一致的 IP 会被隔离 哈希不同时 probeSources 应把它标成 failed
+01:36 +373 ~1: loading E:/Desktop/octofetch_flutter/test/kv_store_test.dart
+01:37 +373 ~1: E:/Desktop/octofetch_flutter/test/kv_store_test.dart: 键值通道写入/读取/删除/清空
+01:37 +374 ~1: E:/Desktop/octofetch_flutter/test/kv_store_test.dart: AppStore 通过注册表往返且保持原键名与 JSON 结构
+01:37 +375 ~1: E:/Desktop/octofetch_flutter/test/kv_store_test.dart: 存储出错时不抛出异常
+01:37 +376 ~1: loading E:/Desktop/octofetch_flutter/test/markdown_links_test.dart
+01:37 +376 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 绝对 HTTP 链接保持原样，页内锚点转到当前 README 的 GitHub 章节
+01:37 +377 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 相对 README 链接按所在目录规范化
+01:37 +378 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 根相对图片走 raw，根相对页面走 blob
+01:37 +379 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 只允许 HTTP(S) 外链进入浏览器
+01:37 +380 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 图片候选地址包含 raw、代理与 CDN 回退
+01:37 +381 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: GitHub 页面里的 blob/raw 图片地址也会转成 raw 候选
+01:37 +382 ~1: E:/Desktop/octofetch_flutter/test/markdown_links_test.dart: 外部图床图片只保留原始地址
+01:37 +383 ~1: loading E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart
+01:37 +383 ~1: E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart: README Markdown 预处理 HTML 图片、链接、强调与换行转为 Markdown
+01:37 +384 ~1: E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart: README Markdown 预处理 details/summary 与 HTML 表格转为可渲染 Markdown
+01:37 +385 ~1: E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart: README Markdown 预处理 围栏代码块里的 HTML 保持原样
+01:37 +386 ~1: E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart: README Markdown 预处理 折叠预览截断长文档并在代码块截断处自动补全围栏
+01:37 +387 ~1: E:/Desktop/octofetch_flutter/test/markdown_normalize_test.dart: README Markdown 预处理 短文档不截断
+01:37 +388 ~1: loading E:/Desktop/octofetch_flutter/test/mono_font_cjk_test.dart
+01:38 +388 ~1: E:/Desktop/octofetch_flutter/test/mono_font_cjk_test.dart: 等宽字体的回退链里必须有中文字体
+01:38 +389 ~1: E:/Desktop/octofetch_flutter/test/mono_font_cjk_test.dart: UI 代码不把含中文的字面量交给等宽样式
+01:38 +390 ~1: loading E:/Desktop/octofetch_flutter/test/network_policy_test.dart
+01:38 +390 ~1: E:/Desktop/octofetch_flutter/test/network_policy_test.dart: 离线不自动开始
+01:38 +391 ~1: E:/Desktop/octofetch_flutter/test/network_policy_test.dart: 移动数据超过阈值需要确认，用户允许后放行
+01:38 +392 ~1: E:/Desktop/octofetch_flutter/test/network_policy_test.dart: Wi-Fi 不触发移动数据确认
+01:38 +393 ~1: E:/Desktop/octofetch_flutter/test/network_policy_test.dart: 自动恢复遵守非计费限制和用户临时允许
+01:38 +394 ~1: loading E:/Desktop/octofetch_flutter/test/offline_model_resume_test.dart
+01:38 +394 ~1: E:/Desktop/octofetch_flutter/test/offline_model_resume_test.dart: 分片中途断流后从已写偏移继续 Range，而不是整片重传
+01:39 +395 ~1: E:/Desktop/octofetch_flutter/test/offline_model_resume_test.dart: 取消后 sidecar 保存分片内偏移，下次下载继续剩余字节
+01:40 +396 ~1: loading E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart
+01:41 +396 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: Android 首次无目录时阻挡主界面，取消后可重试并进入
+01:41 +397 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 已有目录授权时不显示首次引导
+01:41 +398 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 启动时发现 SAF 授权被撤销会重新要求选择目录
+01:41 +399 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 无法核实 SAF 授权时保留原设置，避免误清除
+01:41 +400 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 更新状态流覆盖准备、进度、成功、失败重试与探测期取消
+01:42 +401 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 缺少官方摘要或核验失败时不会进入可安装状态
+01:43 +402 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 更新包不受普通下载关闭 SHA 设置影响，目录等待期取消不会启动任务
+01:43 +403 ~1: E:/Desktop/octofetch_flutter/test/onboarding_update_test.dart: 更新对话框显示失败原因与重试动作
+01:43 +404 ~1: loading E:/Desktop/octofetch_flutter/test/open_target_test.dart
+01:43 +404 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 选中文件本身，不是它所在的目录
+01:43 +405 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 含空格与中文的路径原样保留
+01:43 +406 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 定位参数拆成两段，绝不自己加引号
+01:43 +407 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 目标是目录时原样返回目录（调用方必须直接打开，不能 /select）
+01:43 +408 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 文件走 /select，目录直接打开
+01:43 +409 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 目标已删除时退回它所在目录（且该目录按目录处理）
+01:43 +410 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 在资源管理器里定位文件 目标与父目录都不存在时返回 null
+01:43 +411 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 打开文件 目录交给资源管理器直接打开
+01:43 +412 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 打开文件 文件交给系统关联程序打开
+01:43 +413 ~1: E:/Desktop/octofetch_flutter/test/open_target_test.dart: 打开文件 不存在的路径不假装成功
+01:43 +414 ~1: loading E:/Desktop/octofetch_flutter/test/pause_progress_test.dart
+01:44 +414 ~1: E:/Desktop/octofetch_flutter/test/pause_progress_test.dart: 中途暂停再继续，进度不回退、字节不重复统计，最终校验通过
+01:48 +415 ~1: E:/Desktop/octofetch_flutter/test/pause_progress_test.dart: 末尾分片被抢尾后，总进度仍然精确等于文件大小
+01:51 +416 ~1: loading E:/Desktop/octofetch_flutter/test/pressable_feedback_test.dart
+01:51 +416 ~1: E:/Desktop/octofetch_flutter/test/pressable_feedback_test.dart: Pressable 在悬停、按下、键盘聚焦时都有可见前景反馈
+01:51 +417 ~1: loading E:/Desktop/octofetch_flutter/test/probe_cancel_test.dart
+01:51 +417 ~1: E:/Desktop/octofetch_flutter/test/probe_cancel_test.dart: 取消候选池补测后快速结束且不返回迟到结果
+01:52 +418 ~1: E:/Desktop/octofetch_flutter/test/probe_cancel_test.dart: 单个快源就绪后首文件请求不等待慢候选超时
+01:52 +419 ~1: E:/Desktop/octofetch_flutter/test/probe_cancel_test.dart: 首批无可用源时仍用长超时保守重试并成功
+01:57 +420 ~1: E:/Desktop/octofetch_flutter/test/probe_cancel_test.dart: 已取消的会话不再发起网络请求
+01:57 +421 ~1: loading E:/Desktop/octofetch_flutter/test/probe_definitive_failure_test.dart
+01:57 +421 ~1: E:/Desktop/octofetch_flutter/test/probe_definitive_failure_test.dart: 多数源回 404 时立刻判定文件不存在，不必等预算耗尽
+01:57 +422 ~1: E:/Desktop/octofetch_flutter/test/probe_definitive_failure_test.dart: 只有零星 404 时不早停，交给正常流程继续找源
+01:57 +423 ~1: loading E:/Desktop/octofetch_flutter/test/quota_plan_test.dart
+01:58 +423 ~1: E:/Desktop/octofetch_flutter/test/quota_plan_test.dart: 单源配额不得超过 maxConns，剩余预算留空等待候选源
+01:58 +424 ~1: E:/Desktop/octofetch_flutter/test/quota_plan_test.dart: 多源按权重分配且每条不超过 maxConns，总和等于可用预算
+01:58 +425 ~1: E:/Desktop/octofetch_flutter/test/quota_plan_test.dart: 配额超过所有源上限时按上限收口
+01:58 +426 ~1: E:/Desktop/octofetch_flutter/test/quota_plan_test.dart: 单流计划与非法配额保持原样
+01:58 +427 ~1: loading E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart
+01:58 +427 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 仓库里不预置任何服务器地址 relay.dart 里没有写死的中转域名
+01:58 +428 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 仓库里不预置任何服务器地址 windows_proxy.dart 里没有写死的 PAC 地址
+01:58 +429 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 仓库里不预置任何服务器地址 设置默认值里没有预填服务器
+01:58 +430 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址校验 留空不算错，只是未配置
+01:58 +431 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址校验 http / https 都接受
+01:58 +432 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址校验 其它协议被拒绝
+01:58 +433 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址校验 缺主机名、带查询串或井号都拒绝
+01:58 +434 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址校验 中间有空格视为不合法
+01:58 +435 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址规整 去掉尾部斜杠，多个也一起去掉
+01:58 +436 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址规整 前后空格去掉
+01:58 +437 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址规整 协议名统一成小写，其余原样保留
+01:58 +438 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址规整 端口与路径前缀保留（用户可能放在子路径下）
+01:58 +439 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 地址规整 非法地址规整后是 null，不抛异常
+01:58 +440 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 探针与 PAC 地址都从填写的地址推导 探针地址拼在根路径下，且去掉重复的斜杠
+01:58 +441 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 探针与 PAC 地址都从填写的地址推导 未配置时探针地址为 null
+01:58 +442 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 探针与 PAC 地址都从填写的地址推导 PAC 地址跟着填写的地址走
+01:58 +443 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 探针与 PAC 地址都从填写的地址推导 PAC 地址在未配置时为 null
+01:58 +444 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 未配置的评估结论是「未配置服务器」，不是「不可达」
+01:58 +445 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 assessRelay 未配置时立刻返回，不做任何网络请求
+01:58 +446 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 assessRelay 地址不合法时同样立刻返回
+01:58 +447 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 未配置时 fetchViaRelay 返回 null，不抛异常
+01:58 +448 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 未配置时 fetchTextViaRelay 返回 null，不抛异常
+01:58 +449 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 未配置时的行为：不报错、不发请求 未配置时打开中转不会写注册表，只回一句提示
+01:58 +450 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 配置项持久化 relayBaseUrl 能 JSON 往返
+01:58 +451 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 配置项持久化 老版本留下的 JSON 没有这个键，读成未配置
+01:58 +452 ~1: E:/Desktop/octofetch_flutter/test/relay_base_url_test.dart: 配置项持久化 未配置时也能正常序列化
+01:58 +453 ~1: loading E:/Desktop/octofetch_flutter/test/relay_config_test.dart
+01:58 +453 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 (setUpAll)
+01:58 +453 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 代理地址是占位符，而不是真实主机
+01:58 +454 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 必须保留 DIRECT 回退
+01:58 +455 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 覆盖 GitHub 主站与其子域
+01:58 +456 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 覆盖 raw CDN
+01:58 +457 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 非 GitHub 域名不应出现在代理规则里
+01:58 +458 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: PAC 分流规则 (tearDownAll)
+01:58 +458 ~1: E:/Desktop/octofetch_flutter/test/relay_config_test.dart: 中转代理白名单（服务端约定） 代理脚本只放行 GitHub 主机名
+01:58 +459 ~1: loading E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart
+01:59 +459 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 设置页有加速服务器区块，默认是空输入框、显示未配置
+01:59 +460 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 输入合法地址后能保存到设置里
+02:00 +461 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 格式不对时给出提示，且不允许当成可用地址
+02:00 +462 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 空值时测试连接不发请求，直接说明未配置
+02:00 +463 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 设置页「翻译」分区确实挂载翻译源设置卡片
+02:00 +464 ~1: E:/Desktop/octofetch_flutter/test/relay_settings_ui_test.dart: 加速页未配置中转时给出明确状态，不显示不可达
+02:00 +465 ~1: loading E:/Desktop/octofetch_flutter/test/relay_stability_test.dart
+02:01 +465 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 中转明显更快 → 值得用
+02:01 +466 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 中转只快一点点 → 不值得（多一跳没意义）
+02:01 +467 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 中转更慢 → 不值得
+02:01 +468 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 直连不通而中转可用 → 值得（从不能用到能用）
+02:01 +469 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 中转不可达 → 绝不使用
+02:01 +470 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 中转是否值得用 中转返回 0 字节不算可用（可能被拦了）
+02:01 +471 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 测速稳定性 采样稳定 → 结论可信
+02:01 +472 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 测速稳定性 采样波动过大 → 判定不可信，建议重测
+02:01 +473 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 测速稳定性 波动率计算
+02:01 +474 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 测速稳定性 直连不通时仍算可信（那是明确结论，不靠时间差）
+02:01 +475 ~1: E:/Desktop/octofetch_flutter/test/relay_stability_test.dart: 采样取中位数抗抖动 去掉最快与最慢后的中位数更稳
+02:01 +476 ~1: loading E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart
+02:01 +476 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 relayConfigured 为 false
+02:01 +477 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 地址不合法也算未配置（不会拿坏地址去发请求）
+02:01 +478 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 配置了合法地址后 relayConfigured 为 true
+02:01 +479 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 读取的是实时设置，不是启动时的快照
+02:01 +480 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 未测过时 relay 为 null，界面不会误显示「不可达」
+02:01 +481 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置服务器 没有可用路径时的提示会提到「未配置服务器」
+02:01 +482 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 换了地址之后旧结论作废 relay getter 与当前地址不一致时返回 null
+02:01 +483 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 换了地址之后旧结论作废 onRelayBaseUrlChanged 会收回中转开关并通知界面
+02:01 +484 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 换了地址之后旧结论作废 什么都没测过时 onRelayBaseUrlChanged 不做无谓通知
+02:01 +485 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置不影响 hosts 那条路 effectiveApproach 在只有 hosts 可用时仍选 hosts
+02:01 +486 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: 未配置不影响 hosts 那条路 未配置时设置对手动选中转也只是一句提示
+02:01 +487 ~1: E:/Desktop/octofetch_flutter/test/relay_unconfigured_test.dart: RelayAssessment 对两种失败区分得很清楚 未配置 ≠ 不可达
+02:01 +488 ~1: loading E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart
+02:01 +488 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 资产识别、筛选与推荐 至少 30 个混合资产可按名称、平台、类型筛选并清空
+02:01 +489 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 资产识别、筛选与推荐 Windows 匹配项置顶，安装版与便携版都保留且有推荐标记
+02:01 +490 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 资产识别、筛选与推荐 Android 当前 ABI 优先，其他 ABI 不被隐藏
+02:01 +491 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 资产识别、筛选与推荐 平台与类型偏好可往返持久化，损坏数据安全回退
+02:01 +492 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: Release 历史分页 API 解析下一页、按 tag 去重所需字段并报告是否满页
+02:01 +493 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 版本选择器默认最新版本（含预发布），版本说明与资产同步切换
+02:02 +494 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 360px 窄屏下版本选择器、折叠说明不溢出且可展开收起
+02:02 +495 ~1: E:/Desktop/octofetch_flutter/test/release_assets_tools_test.dart: 首页 Release 浏览 选择器内加载更多去重、失败保留数据并可重试
+02:02 +496 ~1: loading E:/Desktop/octofetch_flutter/test/release_channels_test.dart
+02:03 +496 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 稳定版与预览版同时解析：互不覆盖
+02:03 +497 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 只有预览版：stable 为 null，preview 有值
+02:03 +498 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 两个通道都没有：empty 为 true 且不是错误
+02:03 +499 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 空列表：没有 Release 但接口正常
+02:03 +500 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 草稿永远不算候选
+02:03 +501 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels 限流 403 给出明确原因且标记 rateLimited
+02:03 +502 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: fetchReleaseChannels canary 密集时仍能挖到稳定版
+02:03 +503 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 两个通道各自有分组标题，标题带 group 与 channel
+02:03 +504 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 同一通道内资产按下载次数降序
+02:03 +505 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 没有 Release 时给一条不可选提示，而不是空列表
+02:03 +506 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 接口错误时把原因放进提示行
+02:03 +507 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 两个通道都没资产时收成一条提示，而不是并排两条空标题
+02:03 +508 ~1: E:/Desktop/octofetch_flutter/test/release_channels_test.dart: channelsToChoices 只有预览版时不产生稳定版分组
+02:03 +509 ~1: loading E:/Desktop/octofetch_flutter/test/release_find_efficiency_test.dart
+02:03 +509 ~1: E:/Desktop/octofetch_flutter/test/release_find_efficiency_test.dart: TR-19.3 版本选择器加载旧版本并定位 Android arm64 资产
+02:04 +510 ~1: E:/Desktop/octofetch_flutter/test/release_find_efficiency_test.dart: TR-19.3 无筛选基线：展开 36 个资产并滚动查找 Android arm64
+FIND_STEPS_JSON {"scenario":"unfiltered_expanded_long_list_baseline","test":"TR-19.3 无筛选基线：展开 36 个资产并滚动查找 Android arm64","assetCount":36,"targetTopBelowViewportPx":1349,"expandedMaxScrollExtentPx":2234,"steps":{"clicks":1,"textInputSessions":0,"charactersTyped":0,"scrollDrags":4,"scrollPixels":1380.0,"userActions":5,"actionEntries":[{"phase":"manual_long_list_baseline","type":"click","target":"展开全部 36 个文件"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":360.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"}]},"limitations":["只测量展开后的滚动定位，不包含下载。"]}
+02:04 +511 ~1: loading E:/Desktop/octofetch_flutter/test/remote_choices_test.dart
+02:05 +511 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices GitHub 仓库根链接拉回 Release 资产
+02:05 +512 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices 拉回来的候选能直接选中并变成可下载链接
+02:05 +513 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices 具体 release 页面拉的是那一版，不是 latest
+02:05 +514 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices API 失败时给出原因，且不丢本地快照候选
+02:05 +515 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices 成功的清单会替换掉占位提示行
+02:05 +516 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices HF 仓库拉回文件树里的文件
+02:05 +517 ~1: E:/Desktop/octofetch_flutter/test/remote_choices_test.dart: loadRemoteChoices 直链不需要联网拉候选
+02:05 +518 ~1: loading E:/Desktop/octofetch_flutter/test/request_coordinator_test.dart
+02:05 +518 ~1: E:/Desktop/octofetch_flutter/test/request_coordinator_test.dart: 429 的 Retry-After 对同主机生效，冷却后的成功响应可清除
+02:05 +519 ~1: E:/Desktop/octofetch_flutter/test/request_coordinator_test.dart: 冷却期间旧请求成功不会解除 429 冷却
+02:05 +520 ~1: E:/Desktop/octofetch_flutter/test/request_coordinator_test.dart: 冷却等待可被取消，不同主机互不影响
+02:05 +521 ~1: loading E:/Desktop/octofetch_flutter/test/request_count_test.dart
+02:05 +521 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+02:10 +522 ~1: loading E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart
+02:11 +522 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: README 构建真实 Markdown 组件，而非纯文本
+02:11 +523 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: README 页内锚点会交给浏览器打开对应章节
+02:11 +524 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: 移动宽 360.0 的仓库、准备任务和设置不溢出
+02:12 +525 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: 移动宽 390.0 的仓库、准备任务和设置不溢出
+02:12 +526 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: 移动宽 420.0 的仓库、准备任务和设置不溢出
+02:12 +527 ~1: E:/Desktop/octofetch_flutter/test/responsive_markdown_test.dart: 桌面宽屏深色仓库与下载页无溢出
+02:12 +528 ~1: loading E:/Desktop/octofetch_flutter/test/resume_download_test.dart
+02:12 +528 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 注入内存续传状态时不写 .octopart，完成后状态清空
+02:15 +529 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 中断后按注入的状态续传，只补缺失分片并校验 SHA
+02:17 +530 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+02:19 +531 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 状态声称的区间超过实际文件长度时只裁剪并重下缺失部分
+02:22 +532 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 旧分片布局的续传状态按字节区间迁移，只补真正缺失的部分
+02:24 +533 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 分片数变了但尺寸没变时也走迁移而不是丢弃
+02:27 +534 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: GB 级偏移的 Range 与续传长度保持 64 位精度
+02:27 +535 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 1GiB 稀疏文件只补末尾区域，高偏移续传后长度正确
+  需要显式 --dart-define=INKFETCH_LARGE_FILE_TEST=1
+02:27 +535 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 取消时把续传状态写进注入的 store 而不是旁挂文件
+02:27 +536 ~2: loading E:/Desktop/octofetch_flutter/test/resume_identity_test.dart
+02:27 +536 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity 强 ETag 相同则可复用，变化则作废
+02:27 +537 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity 弱 ETag 不单独证明内容变化
+02:27 +538 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity 官方摘要和 Release 身份优先识别内容变化
+02:27 +539 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity 同一 tag 下资产 ID 或更新时间变化也会拒绝旧断点
+02:27 +540 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity 缺少双方校验信息时保留为不可确认而非误判变化
+02:27 +541 ~2: E:/Desktop/octofetch_flutter/test/resume_identity_test.dart: ResumeIdentity Last-Modified 变化会拒绝复用
+02:27 +542 ~2: loading E:/Desktop/octofetch_flutter/test/resume_store_test.dart
+02:27 +542 ~2: E:/Desktop/octofetch_flutter/test/resume_store_test.dart: FileResumeStore 写 .octopart 旁挂文件并可枚举
+02:28 +543 ~2: E:/Desktop/octofetch_flutter/test/resume_store_test.dart: RegistryResumeStore 键名是 resume. + sha1(目标路径)，值为 sidecar JSON
+02:28 +544 ~2: E:/Desktop/octofetch_flutter/test/resume_store_test.dart: RegistryResumeStore 枚举、丢弃目标文件已删除的条目、单条删除
+02:28 +545 ~2: loading E:/Desktop/octofetch_flutter/test/retry_policy_test.dart
+02:28 +545 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 确定性 HTTP 错误分类正确
+02:28 +546 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 404、416 和本地磁盘错误不重试
+02:28 +547 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 429 优先采用 Retry-After，并冷却来源
+02:28 +548 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 网络错误指数退避并受最大时长限制
+02:28 +549 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 达到最大尝试次数后停止
+02:28 +550 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 解析秒数形式的 Retry-After
+02:28 +551 ~2: E:/Desktop/octofetch_flutter/test/retry_policy_test.dart: 解析标准 HTTP-date 形式的 Retry-After
+02:28 +552 ~2: loading E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart
+02:28 +552 ~2: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 折叠状态点击翻译直接流式翻译整篇，展开不重复请求也不退回原文
+02:29 +553 ~2: E:/Desktop/octofetch_flutter/test/round10_iteration_test.dart: 首批仅完成 1 段时不显示按首批延迟外推的夸张剩余时间
+02:29 +554 ~2: loading E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart
+02:30 +554 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典命中 3 个技术词时不再叠加通用短语，查询词不超过 4 个
+02:30 +555 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典只命中 1 个词时从译文句尾补核心宾语，保留 QR 关键词
+02:30 +556 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典命中 4 个词时直接用词典结果，不再追加 recognize/translate
+02:30 +557 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典已覆盖核心需求时初版与翻译扩写查询一致，不再重复搜一轮
+02:30 +558 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 纯英文长句同样剔除 open source / command line 并限制 4 词
+02:30 +559 ~2: E:/Desktop/octofetch_flutter/test/round11_iteration_test.dart: AI 搜索翻译扩写：紧凑查询与逐级放宽 词典未覆盖的技术宾语由译文补足
+02:30 +560 ~2: loading E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart
+02:30 +560 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 批量 POST 一次请求返回多段译文
+02:30 +561 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 首选线路失败时自动降级 MyMemory，并过滤额度警告
+02:30 +562 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 内置公共翻译（免密钥） 超过 8 段自动分组并发请求
+02:30 +563 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 翻译段落记忆批量读写 putParagraphs / getParagraphs 批量落盘并一次读回
+02:30 +564 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 纯英文自然语言识别为需求描述，两词短语仍按关键词
+02:30 +565 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 英文输入直接提取关键词，不再原样整句当查询词
+02:30 +566 ~2: E:/Desktop/octofetch_flutter/test/round2_optimizations_test.dart: 搜索意图规划增强 中文需求可用在线翻译结果补充英文关键词
+02:30 +567 ~2: loading E:/Desktop/octofetch_flutter/test/round4_iteration_test.dart
+02:30 +567 ~2: E:/Desktop/octofetch_flutter/test/round4_iteration_test.dart: 降级 MyMemory 时按中文内容使用 zh-CN|en，且单次尝试不重试首选线路
+02:30 +568 ~2: E:/Desktop/octofetch_flutter/test/round4_iteration_test.dart: translatePlainText 透传短超时与单次尝试，失败后立即走备用线路
+02:30 +569 ~2: E:/Desktop/octofetch_flutter/test/round4_iteration_test.dart: GitHub Token 验证结果解析额度与错误文案
+02:30 +570 ~2: E:/Desktop/octofetch_flutter/test/round4_iteration_test.dart: 查询翻译合并并发请求并缓存到磁盘，重复搜索不再走网络
+02:30 +571 ~2: loading E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart
+02:31 +571 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 快速查询首选线路变慢时 900ms 对冲备用线路，不再等满 3.5 秒超时
+02:32 +572 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 首选线路正常返回时不触发备用线路请求，保持译文质量优先
+02:33 +573 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 两条快速线路都失败时抛出可读的翻译异常
+02:33 +574 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 批量段落翻译首选线路卡住时 1.5 秒对冲备用线路，不再等 10 秒超时
+02:34 +575 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 批量降级时备用线路全局并发受限，不会瞬间打出几十个连接
+02:36 +576 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 「找一个…」引导词整段剥离，不再留下「个能…」残句
+02:36 +577 ~2: E:/Desktop/octofetch_flutter/test/round5_iteration_test.dart: 删除或修改 Token 后旧的验证结果立即清空
+02:36 +578 ~2: loading E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart
+02:36 +578 ~2: E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart: 首选线路明确失败后同一引擎后续批次跳过首选，直接走备用线路
+02:36 +579 ~2: E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart: 长段落切出的 MyMemory 多段译文并发请求，不再逐段串行等待
+02:37 +580 ~2: E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart: MyMemory 额度耗尽时自动切搜狗公共接口，并复用会话与跳过失效线路
+02:37 +581 ~2: E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart: 搜狗会话验证失效（s10）时刷新一次页面参数并重试
+02:37 +582 ~2: E:/Desktop/octofetch_flutter/test/round6_iteration_test.dart: 搜狗请求遇到瞬时连接中断时自动重试一次，不中断整批翻译
+02:37 +583 ~2: loading E:/Desktop/octofetch_flutter/test/round7_iteration_test.dart
+02:37 +583 ~2: E:/Desktop/octofetch_flutter/test/round7_iteration_test.dart: 译名重复输出普通专名占位符时直接还原，不再触发整段重试
+02:37 +584 ~2: E:/Desktop/octofetch_flutter/test/round7_iteration_test.dart: 重复输出链接等结构占位符仍走逐段回退，不会生成重复链接
+02:37 +585 ~2: loading E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart
+02:38 +585 ~2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 最终翻译扩写计划确定后，迟到的关键词初版不会覆盖界面来源与结果
+02:38 +586 ~2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 短文本扩写复用公共翻译引擎，后续查询沿用冷却、额度耗尽标记与搜狗会话
+02:38 +587 ~2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+02:39 +588 ~2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流且无缓存时，合并搜索保留明确的搜索额度提示而不是笼统不可用
+02:39 +589 ~2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流回退陈旧缓存时，提示准确的搜索额度与缓存来源
+02:39 +590 ~2: loading E:/Desktop/octofetch_flutter/test/scheduler_test.dart
+02:39 +590 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 按文件大小决定基础连接数
+02:39 +591 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 加权分配连接
+02:39 +592 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 分配遵守单站上限
+02:39 +593 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 大文件多源计划
+02:39 +594 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 最多选择 8 个源并跑满连接
+02:39 +595 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 无分片源回退单流
+02:39 +596 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 没有可用源时计划为空
+02:39 +597 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 分片大小随文件大小放大，大文件请求数明显减少
+02:39 +598 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 分片数既够并行、又不至于把请求切得太碎
+02:39 +599 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 调度算法 过滤明显过慢的源，避免拖慢尾段
+02:39 +600 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 分片尺寸不变时原样返回
+02:39 +601 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 分片变小：旧 [0,1] 覆盖新 [0..7]
+02:39 +602 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 分片变大（真实场景）：旧 [0..3] 覆盖新 [0]，旧 [0..5] 覆盖新 [0,1]
+02:39 +603 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 部分覆盖一律不认：旧只完成 [0]，新片是旧片的两倍
+02:39 +604 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 末片长度不足时边界正确
+02:39 +605 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 旧索引越界只忽略该索引
+02:39 +606 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 非法旧布局整体丢弃
+02:39 +607 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 空 completed 返回空集
+02:39 +608 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 续传跨分片尺寸迁移 乱序与重复的旧索引不影响结果
+02:39 +609 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 raw 文件获得官方、CDN 与代理
+02:39 +610 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 Release 不使用 jsDelivr
+02:39 +611 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 归档获得 codeload
+02:39 +612 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 禁用镜像会被移除
+02:39 +613 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 镜像目录数量充足且包含新增镜像
+02:39 +614 ~2: E:/Desktop/octofetch_flutter/test/scheduler_test.dart: 镜像候选 所有镜像 URL 唯一
+02:39 +615 ~2: loading E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart
+02:40 +615 ~2: E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart: 旧设置 JSON 使用安全的新增默认值
+02:40 +616 ~2: E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart: 新增设置往返并约束异常并发值
+02:40 +617 ~2: E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart: 历史 copyPending 与错误清除可往返
+02:40 +618 ~2: E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart: 历史指标只接受白名单字段，过滤敏感或未知内容
+02:40 +619 ~2: E:/Desktop/octofetch_flutter/test/settings_history_migration_test.dart: 旧历史 JSON 默认不是 copyPending
+02:40 +620 ~2: loading E:/Desktop/octofetch_flutter/test/single_stream_resume_test.dart
+02:40 +620 ~2: E:/Desktop/octofetch_flutter/test/single_stream_resume_test.dart: 单流任务从已落盘前缀发起 Range，而不是从头重下
+02:40 +621 ~2: loading E:/Desktop/octofetch_flutter/test/site_parser_test.dart
+02:40 +621 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 仓库根链接产出可选项，而不是直接下载
+02:41 +622 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 仓库根链接的候选里有快照，且带正确 URL
+02:41 +623 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 release 提示项不可选
+02:41 +624 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 releases 页面同样产出选择
+02:41 +625 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 /releases/tag/{tag} 记住是哪一版
+02:41 +626 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 /releases/latest 不是具体版本
+02:41 +627 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 仓库与 Release 页面都标记为需要联网拉候选
+02:41 +628 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 具体的 release 资产链接不需要选择
+02:41 +629 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 blob / tree 不需要选择
+02:41 +630 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 selectChoice 选中快照后得到可直接下载的结果
+02:41 +631 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 selectChoice 选中 Release 资产后得到 release 类型
+02:41 +632 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. 仓库识别 selectChoice 选择提示项会抛异常而不是静默失败
+02:41 +633 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 解析 200 响应里的资产列表
+02:41 +634 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 资产上的 sha256 digest 被提取成 sha256 字段
+02:41 +635 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 没有 digest 时 sha256 为 null
+02:41 +636 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 404 → 没有 release，给出不可选提示
+02:41 +637 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 403 + 配额用尽 → 识别为限流并给出恢复时间
+02:41 +638 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 403 但不是限流（配额还有）→ 不误报成限流
+02:41 +639 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 401 → 明确说明需要授权
+02:41 +640 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 500 → 通用失败信息
+02:41 +641 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 返回的不是 JSON 对象时不会崩
+02:41 +642 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 网络失败（连不上）→ 友好错误而不是抛异常
+02:43 +643 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 release 存在但没有任何资产 → 提示改用仓库快照
+02:43 +644 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 合并面板 = 仓库快照 + release 资产
+02:43 +645 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 选中 release 资产后得到带 digest 的 ParsedUrl
+02:43 +646 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 全部 release 都是预发布时 /latest 404，退到列表而不是说「没有 release」
+02:43 +647 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 两个接口都没 release 时才报「没有发布 Release」
+02:43 +648 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 指定 tag 时拉那一版，而不是 latest
+02:43 +649 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 指定 tag 不存在时说清是哪个 tag
+02:43 +650 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser A. Release 资产拉取 空名字 / 空链接的脏资产不会进面板
+02:43 +651 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 单层 ghproxy 前缀被剥离
+02:43 +652 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 gh-proxy.com 前缀 + raw 域名
+02:43 +653 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 多层套娃全部剥离
+02:43 +654 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 未知代理域名的套娃也能剥离（URL-in-path 通用规则）
+02:43 +655 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 套娃超过上限时停止，不会死循环
+02:43 +656 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 自引用循环不会死循环
+02:43 +657 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 没有前缀时 strippedMirrors 为 0，链接不变
+02:43 +658 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 普通路径不会被误判成镜像前缀
+02:43 +659 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 固定表匹配要求斜杠边界，不会被相似域名骗到
+02:43 +660 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 相似域名但 path 里嵌了 URL 时走通用规则，结果仍然正确
+02:43 +661 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 前缀匹配大小写不敏感
+02:43 +662 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 前缀表从 mirrors.dart 的 prefix 类镜像推导
+02:43 +663 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 前缀表按长度降序，长的优先匹配
+02:43 +664 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 剥离后是不认识的域名时兜底为通用直链
+02:43 +665 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 hasMirrorPrefix 便捷判断
+02:43 +666 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser B. 镜像识别 内置前缀数量合理（覆盖 mirrors.dart 里的代理）
+02:43 +667 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 普通 HTTPS 直链解析成 generic
+02:43 +668 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 http 也支持（不只是 https）
+02:43 +669 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 带查询参数时 filename 不含 ? 和参数
+02:43 +670 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 有文件名时查询参数同样不污染 filename
+02:43 +671 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 路径以 / 结尾时用回退名
+02:43 +672 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 根路径同样用回退名
+02:43 +673 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 无扩展名的链接也能解析
+02:43 +674 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 中文 / 编码文件名被正确解码
+02:43 +675 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 URL 编码的空格被解码
+02:43 +676 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 百分号编码的斜杠不会变成路径分隔符
+02:43 +677 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 note 说明这是通用直链
+02:43 +678 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 解析 非 http(s) 协议仍然拒绝（下游 HTTP 客户端下不了）
+02:43 +679 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 镜像前缀 套了镜像前缀的通用链接：剥离后是 generic 且层数正确
+02:43 +680 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 镜像前缀 多层前缀也全部剥掉
+02:43 +681 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 镜像前缀 剥离提示只出现一次，不重复拼接
+02:43 +682 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 镜像前缀 没剥前缀时 note 不提剥离，避免误导
+02:43 +683 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 与站点的互不干扰 GitHub / HF 链接不会被兜底成 generic
+02:43 +684 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 与站点的互不干扰 相似域名不会被误认成 GitHub
+02:43 +685 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 通用直链只有一个直连源
+02:43 +686 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 GitHub 镜像不会去拼通用链接
+02:43 +687 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 禁用列表不影响直连源（它不是可开关的镜像）
+02:43 +688 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 GitHub 链接的候选里没有 direct
+02:43 +689 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 直连源的 maxConns 能一路传到 planThreads（不是白给 32）
+02:43 +690 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 候选源 放到 4 条会卡住多线程（反向验证 32 的必要性）
+02:43 +691 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 选择项 selectChoice 对 generic 候选抛异常
+02:43 +692 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 标签与序列化 generic 有中文标签
+02:43 +693 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 标签与序列化 other 站点有中文标签
+02:43 +694 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 标签与序列化 每一个 kind / site 都有非空标签（防止将来加值忘补）
+02:43 +695 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 标签与序列化 generic 结果可以 JSON 往返
+02:43 +696 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser D. 通用直链 标签与序列化 老数据里的未知 kind 仍兜底为 raw（新枚举值不破坏兜底）
+02:43 +697 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 resolve 直链
+02:43 +698 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 blob 页面转成 resolve 直链
+02:43 +699 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 带子目录的文件路径完整保留
+02:43 +700 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 仓库根链接需要选择文件
+02:43 +701 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 tree 页面识别为仓库并保留子目录
+02:43 +702 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 datasets 根链接
+02:43 +703 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 datasets 文件链接带 datasets 前缀
+02:43 +704 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 spaces 也能识别
+02:43 +705 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 hf-mirror.com 是同一套规则
+02:43 +706 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 HF 链接也能剥镜像前缀
+02:43 +707 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 revision 里带斜杠（分支名）
+02:43 +708 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 缺少 owner/repo 时抛异常
+02:43 +709 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 链接形态 resolve 缺少路径时抛异常
+02:43 +710 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face API URL 构造 tree API 地址
+02:43 +711 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face API URL 构造 dataset 的 tree API 带 datasets 前缀
+02:43 +712 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face API URL 构造 resolve URL 构造
+02:43 +713 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face API URL 构造 dataset resolve URL
+02:43 +714 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face API URL 构造 repo API 地址
+02:43 +715 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 解析普通数组响应
+02:43 +716 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 解析流式（每行一个 JSON）响应
+02:43 +717 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 流式响应里带数组括号和逗号也能解析
+02:43 +718 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 坏行被跳过，不影响其他条目
+02:43 +719 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 空响应返回空列表
+02:43 +720 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 文件条目带目录与文件名拆分
+02:43 +721 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face tree 响应解析 LFS 文件才有 expectedSha256
+02:43 +722 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face range 能力判断 LFS 文件支持分片
+02:43 +723 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face range 能力判断 普通小文件不支持分片（会被 gzip 且忽略 Range）
+02:43 +724 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face range 能力判断 目录不算可下载
+02:43 +725 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 默认只给模型权重文件
+02:43 +726 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 模型文件按大小降序排在最前
+02:43 +727 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 没有模型文件时退回全部文件
+02:43 +728 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 每个候选都带可直接下载的 resolve URL
+02:43 +729 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 dataset 的候选带 datasets 前缀
+02:43 +730 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 limit 生效
+02:43 +731 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 选中 HF 候选后得到可下载的 hfFile 结果
+02:43 +732 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 LFS 候选带 sha256，选中后进入 expectedSha256
+02:43 +733 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 候选列表构造 普通文件没有 sha256（git bloid 不能当内容校验）
+02:43 +734 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser C. Hugging Face 失败信息 tree 结果区分 404
+02:43 +735 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 站点隔离 HF 链接只会得到 HF 源，不会得到 GitHub 镜像
+02:43 +736 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 站点隔离 GitHub 链接不会得到 HF 源
+02:43 +737 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 站点隔离 HF 链接有官方源
+02:43 +738 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 站点隔离 HF 镜像走域名替换而不是前缀拼接
+02:43 +739 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 blob 转 raw
+02:43 +740 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 带斜杠的分支名（blob）
+02:43 +741 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 archive 保留 refs/heads 形式
+02:43 +742 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 tar.gz 归档
+02:43 +743 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 codeload 规范化
+02:43 +744 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 gist
+02:43 +745 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 无协议输入补全
+02:43 +746 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 中文文件名解码
+02:43 +747 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 不再拒绝非支持域名：未知域名解析为通用直链
+02:43 +748 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 空输入报错
+02:43 +749 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: site_parser 既有 GitHub 行为回归 parseGitHubUrl 仍可用（向后兼容外壳）
+02:43 +750 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: UrlKind 扩展性 新增的 kind 都有标签
+02:43 +751 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: UrlKind 扩展性 ParsedUrl 可以 JSON 往返（含 choice）
+02:43 +752 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: UrlKind 扩展性 HF 结果可以 JSON 往返（含 hfRepoType 与 strippedMirrors）
+02:43 +753 ~2: E:/Desktop/octofetch_flutter/test/site_parser_test.dart: UrlKind 扩展性 老数据（没有 site/hfRepoType 字段）仍能反序列化
+02:43 +754 ~2: loading E:/Desktop/octofetch_flutter/test/source_discovery_test.dart
+02:43 +754 ~2: E:/Desktop/octofetch_flutter/test/source_discovery_test.dart: isLocalOrPrivateHost 跳过本机与内网地址
+02:43 +755 ~2: E:/Desktop/octofetch_flutter/test/source_discovery_test.dart: 读取重定向、Link 与 URL 响应头，并与已有源和端点去重
+02:43 +756 ~2: E:/Desktop/octofetch_flutter/test/source_discovery_test.dart: 服务器迟迟不响应时按超时降级为空列表，不阻塞下载
+02:43 +757 ~2: E:/Desktop/octofetch_flutter/test/source_discovery_test.dart: SourceForge 下载页镜像链接提取与文件名过滤
+02:43 +758 ~2: loading E:/Desktop/octofetch_flutter/test/source_health_test.dart
+02:44 +758 ~2: E:/Desktop/octofetch_flutter/test/source_health_test.dart: SourceHealthRegistry 按 host:port 聚合，成功记录速度并可在 TTL 内复用
+02:44 +759 ~2: E:/Desktop/octofetch_flutter/test/source_health_test.dart: SourceHealthRegistry 失败冷却降权，限流冷却更久，404/403 不算健康问题
+02:44 +760 ~2: E:/Desktop/octofetch_flutter/test/source_health_test.dart: SourceHealthRegistry 连续失败冷却时间递增且有上限
+02:44 +761 ~2: loading E:/Desktop/octofetch_flutter/test/source_selection_matrix_test.dart
+02:44 +761 ~2: E:/Desktop/octofetch_flutter/test/source_selection_matrix_test.dart: RTT/吞吐矩阵在两个观测窗口内把慢源压到低配额且不超总预算
+SOURCE_MATRIX_JSON low-rtt-fast-vs-slow initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved || high-rtt-fast-vs-slow initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved || similar-throughput-different-rtt initial=5/3 w1=5/3:steady/steady w2=5/3:steady/steady || slow-rtt-but-high-throughput initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved
+02:44 +762 ~2: loading E:/Desktop/octofetch_flutter/test/speed_bench_test.dart
+02:44 +762 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 提升幅度计算 加速更快时提升为正
+02:44 +763 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 提升幅度计算 加速更慢时提升为负
+02:44 +764 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 提升幅度计算 一样快时提升为 0
+02:44 +765 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 提升幅度计算 直连失败时不给百分比（那不是「快多少」）
+02:44 +766 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 加速明显更快 → 值得启用
+02:44 +767 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 只快一点点（不足 10%）→ 不值得，不改
+02:44 +768 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 恰好 10% → 值得启用（门槛含等号）
+02:44 +769 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 加速更慢 → 绝不启用
+02:44 +770 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 直连不通但加速可用 → 值得启用（可用性提升）
+02:44 +771 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 加速后反而不通 → 绝不启用
+02:44 +772 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 要不要动系统设置 两条路都失败 → 不启用（网络本身有问题）
+02:44 +773 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 结论文案 提升足够时说「值得启用」并给出百分比
+02:44 +774 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 结论文案 差不多时明确说「不建议改动」
+02:44 +775 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 速度文案 失败样本显示失败
+02:44 +776 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 速度文案 速率按量级选择单位
+02:44 +777 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 速度文案 耗时为 0 时不给出虚高速度
+02:44 +778 ~2: E:/Desktop/octofetch_flutter/test/speed_bench_test.dart: 测速目标选择 测速域名必须是真实存在且对下载有意义的
+02:44 +779 ~2: loading E:/Desktop/octofetch_flutter/test/steal_download_test.dart
+02:44 +779 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+02:48 +780 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+02:51 +781 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 关闭抢占时也正确（对照组）
+02:55 +782 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占确实会触发 慢到足以让监管者出手时，会出现重复请求
+03:28 +783 ~2: loading E:/Desktop/octofetch_flutter/test/steal_policy_test.dart
+03:28 +783 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 闲置抢占 没有闲连接时什么都不抢
+03:28 +784 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 闲置抢占 剩余量小且闲置的分片会被抢
+03:28 +785 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 闲置抢占 剩余量超过上限且没停滞的分片不抢
+03:28 +786 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 闲置抢占 停滞后即使剩余量很大也会被抢
+03:28 +787 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 闲置抢占 停滞优先于剩余量小
+03:28 +788 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 并发上限 已有抢占在跑时按剩余预算限额
+03:28 +789 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 并发上限 预算用完后不再抢
+03:28 +790 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 并发上限 闲连接少时以闲连接数为上限
+03:28 +791 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 防重复抢占 被抢满次数后不再抢
+03:28 +792 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 防重复抢占 不在下载中的分片不走抢占（应该走正常队列）
+03:28 +793 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 防重复抢占 剩余为 0 的分片不抢
+03:29 +794 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 保守策略 保守策略下闲置不抢，只抢停滞的
+03:29 +795 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 源降权判据 明显低于中位数时降权
+03:29 +796 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 源降权判据 接近中位数时不降权
+03:29 +797 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 源降权判据 速度归零视为该降权
+03:29 +798 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 源降权判据 中位数为 0 时不做判断（数据不足）
+03:29 +799 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 中位数 奇数个取中间
+03:29 +800 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 中位数 偶数个取中间两个的平均
+03:29 +801 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 中位数 抗离群值：一个极快的不该把中位数拉高
+03:29 +802 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 中位数 空列表返回 0
+03:29 +803 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 剩余 4MB 但持有者慢 40 倍时允许抢，并给出收益分
+03:29 +804 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 速度差不足 3 倍的大尾片不抢
+03:29 +805 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 两个候选按省下的秒数排序，而非剩余字节大小
+03:29 +806 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 已知辅助连接更慢时，小尾片也不重复下载
+03:29 +807 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 停滞片（即使持有者速度未知）仍排在慢持有者之前
+03:29 +808 ~2: E:/Desktop/octofetch_flutter/test/steal_policy_test.dart: 按预计节省时间挑选目标 预计节省秒数按剩余/持有速度减剩余/辅助速度计算
+03:29 +809 ~2: loading E:/Desktop/octofetch_flutter/test/storage_guard_test.dart
+03:29 +809 ~2: E:/Desktop/octofetch_flutter/test/storage_guard_test.dart: 空间足够时通过，查询失败时不误阻
+03:29 +810 ~2: E:/Desktop/octofetch_flutter/test/storage_guard_test.dart: 空间不足时给出需求、可用量和缺口
+03:29 +811 ~2: E:/Desktop/octofetch_flutter/test/storage_guard_test.dart: 按平台错误码分类磁盘、权限、占用和只读错误
+03:29 +812 ~2: E:/Desktop/octofetch_flutter/test/storage_guard_test.dart: 存储大小格式化使用可读单位
+03:29 +813 ~2: loading E:/Desktop/octofetch_flutter/test/tail_finish_test.dart
+03:29 +813 ~2: E:/Desktop/octofetch_flutter/test/tail_finish_test.dart: 结尾不会长时间卡在 99.x%
+03:32 +814 ~2: E:/Desktop/octofetch_flutter/test/tail_finish_test.dart: 结尾阈值足够小，最后几十 KB 也有资格被抢占
+03:32 +815 ~2: loading E:/Desktop/octofetch_flutter/test/tail_parallel_test.dart
+03:32 +815 ~2: E:/Desktop/octofetch_flutter/test/tail_parallel_test.dart: 结尾阶段把最后一片拆开并行收口，不会退化成单连接慢慢磨
+03:35 +816 ~2: loading E:/Desktop/octofetch_flutter/test/tail_policy_test.dart
+03:35 +816 ~2: E:/Desktop/octofetch_flutter/test/tail_policy_test.dart: 高 RTT 下极小尾段不新建请求
+03:35 +817 ~2: E:/Desktop/octofetch_flutter/test/tail_policy_test.dart: 大段慢速尾段允许接管
+03:35 +818 ~2: E:/Desktop/octofetch_flutter/test/tail_policy_test.dart: 重复次数和总放大流量均受预算限制
+03:35 +819 ~2: E:/Desktop/octofetch_flutter/test/tail_policy_test.dart: 慢持有者的大尾片可突破 8% 预算，但受 8MB 上限约束
+03:35 +820 ~2: loading E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart
+03:35 +820 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 导航快捷键触发对应 action，F6 聚焦搜索
+03:36 +821 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 文本输入和 IME 组合期间不触发导航，但普通输入中允许 Ctrl+K
+03:36 +822 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 对话框中不触发底层导航快捷键
+03:36 +823 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 传输快捷键只调用接入回调，删除仅请求确认
+03:36 +824 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 传输快捷键在文本输入中不触发
+03:36 +825 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 失败任务显示分类恢复动作，重试走真实控制器且快捷键只开确认
+03:36 +826 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 准备阶段目录失败在主卡片显示存储影响和目录动作
+03:36 +827 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 主要图标按钮和 Pressable 有语义及至少 48dp 热区
+03:36 +828 ~2: E:/Desktop/octofetch_flutter/test/task20_accessibility_test.dart: 减少动画让 Appear 立即完成并向组件提供零时长
+03:36 +829 ~2: loading E:/Desktop/octofetch_flutter/test/task_delete_test.dart
+03:37 +829 ~2: E:/Desktop/octofetch_flutter/test/task_delete_test.dart: 删除未完成文件会清掉进度，暂停中的任务同样能删
+03:37 +830 ~2: loading E:/Desktop/octofetch_flutter/test/task_journal_test.dart
+03:37 +830 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 完整记录及所有状态可 JSON 往返，parsedJson 原样保留
+03:37 +831 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 全部任务状态均可往返
+03:37 +832 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 按 queueIndex、createdAt 稳定排序，重复 upsert 不新增
+03:37 +833 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 损坏 JSON 回退空列表，且只保留一个诊断备份
+03:37 +834 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 旧格式和缺字段记录使用安全默认值
+03:37 +835 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 原子保存后可重新加载，不遗留临时文件；连续 upsert 不丢更新
+03:37 +836 ~2: E:/Desktop/octofetch_flutter/test/task_journal_test.dart: 启动恢复分类区分重下、用户处理、仅保存和不自动开始
+03:37 +837 ~2: loading E:/Desktop/octofetch_flutter/test/task_session_test.dart
+03:37 +837 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: A 准备中添加 B 不覆盖上下文，两个独立 job 并发且配额受预算约束
+03:37 +838 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 下载根目录是普通文件时准备失败明确标记为存储而非探测
+03:37 +839 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 目录失败的阶段写入 journal，重启恢复后仍用于错误动作
+03:37 +840 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 自动恢复时原文件消失被标记为存储/断点问题而非探测失败
+03:38 +841 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 失败 A 添加 B 不串改 A，空占位添加 B 只创建一个任务
+03:38 +842 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 完全空白的兼容会话可被首次下载复用
+03:38 +843 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 连接预算为 1 时两个并发准备任务不会透支，释放后排队任务补位
+03:38 +844 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 第三个任务排队，上移后先启动；完成一个才启动下一个，历史不重复
+03:38 +845 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 启动恢复：failed/paused/interrupted 不自动运行，仅 queued 自动排队
+03:38 +846 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 启动恢复优先选中有进度的暂停任务，中断准备文案不残留
+03:38 +847 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 计费确认按 taskId 生效；取消保留任务且不启动，允许后不重复询问
+03:38 +848 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 下载成功但快照仍在校验收尾时不进入恢复中心
+03:38 +849 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 网络失败后的普通重试最多准备一次 IP，存储错误不触发扫描
+03:38 +850 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 首次显式换源后普通重试不重复准备 IP 或清空报告
+03:38 +851 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 显式换源探测失败后普通重试仍消费已准备 IP，且不重复扫描
+03:38 +852 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 探测中重试被忽略且不取消当前探测，完成后可正常启动
+03:39 +853 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 取消旧准备后快速重试会串行启动新代次，旧等待者不影响新 job
+03:39 +854 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 探测中暂停保留 paused，恢复后可继续启动
+03:39 +855 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 旧代次退出后新探测才启动，暂停只作用于当前新代次
+03:39 +856 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 网络检查等待期间取消任务，检查返回后不会创建 job
+03:39 +857 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 首次网络检查等待期间暂停，返回后不会启动 job
+03:39 +858 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 初始日志等待中取消并立即继续，旧代次不会创建第二个 job
+03:39 +859 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 完成后 journal 等待期间重试，旧收尾不得覆盖新任务状态
+03:39 +860 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: queued 日志阻塞时移出队列，释放后不会重新写回任务记录
+03:40 +861 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 恢复任务手动继续后遇槽位不足，补位仍保留计费许可
+03:40 +862 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 计费网络中手动继续不被自动恢复策略拦截
+03:40 +863 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 离线等待保留 queued 日志，重启后仍可调度且不被当成用户暂停
+03:40 +864 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 旧队列不会复活 completed、cancelled 或 copyPending 记录
+03:40 +865 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 删除失败任务同时删除合法 SHA 隔离文件，失败时保留记录
+03:40 +866 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 删除等待期间才产生的新隔离文件不会漏删
+03:40 +867 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: SAF 复制等待期间发起删除，复制完成后删除新 URI 并清理记录
+03:40 +868 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 历史重试保存更新非选中会话后，删除采用最新 SAF URI
+03:40 +869 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 历史保存与删除并发时，内部源文件和新 SAF URI 都会删除
+03:40 +870 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 启动前网络等待中的任务被删除，排队任务仍会补位
+03:40 +871 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 删除活动任务后，排队中的其他任务会自动补位
+03:40 +872 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: SAF 删除失败后可重试，成功后才清理任务和历史
+03:40 +873 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 独立历史删除也会清理 SHA 隔离文件
+03:40 +874 ~2: E:/Desktop/octofetch_flutter/test/task_session_test.dart: 删除取消不改变文件；删除失败保留任务/日志，成功才清理
+03:40 +875 ~2: loading E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart
+03:41 +875 ~2: E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart: 下载中还没有数据时显示等待响应，而不是 0 B/s
+03:41 +876 ~2: E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart: 字节已经收满但阶段仍是下载中时显示收尾中
+03:41 +877 ~2: E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart: 有速度时照常显示速率
+03:41 +878 ~2: E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart: 校验阶段没有校验速度时显示校验中
+03:41 +879 ~2: E:/Desktop/octofetch_flutter/test/transfer_speed_text_test.dart: 暂停等其它阶段仍回落成 0 B/s，不伪造进行中
+03:41 +880 ~2: loading E:/Desktop/octofetch_flutter/test/translation_api_test.dart
+03:41 +880 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: DeepL 使用 Free 端点、鉴权头和批量文本
+03:41 +881 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: Google v2 带 key 查询、数组 q 并解码 HTML 实体
+03:41 +882 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: Azure Translator 使用 Key/Region 头和 Text 数组
+03:41 +883 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: 百度翻译按官方规则生成 MD5 签名并批量换行请求
+03:41 +884 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: 有道智云按 v3 规则生成 SHA-256 签名
+03:41 +885 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: 腾讯云 TMT 使用 TC3-HMAC-SHA256 鉴权并解析 TargetText
+03:41 +886 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: 阿里云机器翻译带 RPC 签名并解析 Data.Translated
+03:41 +887 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: OpenAI 兼容接口提交 JSON 数组并解析译文数组
+03:41 +888 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: LibreTranslate 使用服务地址、可选 api_key 并解析译文
+03:41 +889 ~2: E:/Desktop/octofetch_flutter/test/translation_api_test.dart: HTTP 401/429 映射为可读错误
+03:42 +890 ~2: loading E:/Desktop/octofetch_flutter/test/translation_cancel_test.dart
+03:42 +890 ~2: E:/Desktop/octofetch_flutter/test/translation_cancel_test.dart: 取消令牌通知监听者，已取消任务从 inFlight 移除后新请求立即启动
+03:42 +891 ~2: loading E:/Desktop/octofetch_flutter/test/translation_core_test.dart
+03:43 +891 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 语言判断 中文说明即使含英文代码块也不触发翻译
+03:43 +892 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 语言判断 英文说明需要翻译，日文不因含汉字被误判为中文
+03:43 +893 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Markdown 翻译 译文吞掉强调标记前的空格时自动补回，保持粗体可解析
+03:43 +894 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Markdown 翻译 跳过代码、URL 与专有名词，只翻译正文和代码注释
+03:43 +895 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Markdown 翻译 占位符被引擎破坏时退化为逐段翻译，仍不破坏链接结构
+03:43 +896 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Markdown 翻译 HTML 注释、表格与图片不破坏结构
+03:43 +897 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Markdown 翻译 软换行的同一段落合并后再翻译
+03:43 +898 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Hy-MT 提示词与输出清理 按官方模板构造中文翻译提示词
+03:43 +899 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Hy-MT 提示词与输出清理 清理复述提示词、特殊 token 与首尾空白
+03:43 +900 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: Hy-MT 提示词与输出清理 超长段落按句末标点切分并可回拼
+03:43 +901 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 翻译设置与缓存 设置 JSON 往返、校验与本地存储
+03:43 +902 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 翻译设置与缓存 缓存按 LRU 淘汰旧条目并可清空
+03:43 +903 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 模型包下载、SHA-256 校验、解压与就绪判断
+03:43 +904 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 支持 Range 的下载源会走探测与分片下载
+03:43 +905 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 SHA-256 不匹配时删除文件并报错
+03:43 +906 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 离线翻译走缓存，支持非英文说明，在线源不会回退
+03:43 +907 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 GGUF 模型直接下载校验，无需解压并清理旧模型目录
+03:43 +908 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 设置页测试连接会返回译文或明确错误
+03:43 +909 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 首次点击离线翻译不再静默下载模型，而是提示手动下载或切换内置公共翻译
+03:43 +910 ~2: E:/Desktop/octofetch_flutter/test/translation_core_test.dart: 离线模型管理与翻译服务 分批翻译先回调已译部分，预取与点击共享同一任务
+03:43 +911 ~2: loading E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart
+03:43 +911 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 术语表在译文输出后替换专有名词，并参与缓存签名
+03:43 +912 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 已取消的令牌会立即中止翻译且不写缓存
+03:43 +913 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 离线模型已就绪时启动即后台预热，首击不再等待模型装载
+03:43 +914 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 段落级翻译记忆命中时跳过引擎，清除缓存同时清空 TM
+03:43 +915 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 结构化进度包含确定进度、总段数与完成态，缓存命中标记 fromCache
+03:43 +916 ~2: E:/Desktop/octofetch_flutter/test/translation_optimization_test.dart: 翻译术语表与缓存 离线模型按平台选择：Windows 用 Q4_K_M GPU 模型，移动端用 1.25-bit，并清理旧 Hy-MT1.5 目录
+03:43 +917 ~2: loading E:/Desktop/octofetch_flutter/test/translation_settings_ui_test.dart
+03:44 +917 ~2: E:/Desktop/octofetch_flutter/test/translation_settings_ui_test.dart: 设置页选择翻译源、填写密钥、保存并测试，密钥写入本地存储
+03:44 +918 ~2: E:/Desktop/octofetch_flutter/test/translation_settings_ui_test.dart: 术语表对话框保存后关闭并按条数更新，保存设置后写入存储
+03:45 +919 ~2: E:/Desktop/octofetch_flutter/test/translation_settings_ui_test.dart: 翻译 API 字段缺失时测试按钮给出校验提示且不保存
+03:45 +920 ~2: loading E:/Desktop/octofetch_flutter/test/translation_ui_test.dart
+03:45 +920 ~2: E:/Desktop/octofetch_flutter/test/translation_ui_test.dart: 英文 README 与版本说明显示翻译，切换版本后内容同步且保留原文能力
+03:46 +921 ~2: E:/Desktop/octofetch_flutter/test/translation_ui_test.dart: 中文说明不显示翻译按钮
+03:46 +922 ~2: E:/Desktop/octofetch_flutter/test/translation_ui_test.dart: 翻译失败保留原文并显示重试
+03:46 +923 ~2: loading E:/Desktop/octofetch_flutter/test/update_check_test.dart
+03:46 +923 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: compareSemanticVersions 按段比较数字
+03:46 +924 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: compareSemanticVersions 忽略预发布后缀，缺失段按 0
+03:46 +925 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: UpdateCheckResult assets Windows 只选单文件便携版，不选 setup
+03:46 +926 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: UpdateCheckResult assets Android 优先匹配 ABI，缺失时回退 universal
+03:46 +927 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: UpdateCheckResult assets 无适配资产返回 null
+03:46 +928 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release 读取 tag、说明、资产与 digest
+03:46 +929 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release SHA256SUMS.txt 按产物名匹配并补全 digest（大小写容错）
+03:46 +930 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release SHA256SUMS.txt 拉取失败时回退：digest 保持为空
+03:46 +931 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release 无更新时 hasUpdate 为 false
+03:46 +932 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release 预发布与草稿不作为稳定更新
+03:46 +933 ~2: E:/Desktop/octofetch_flutter/test/update_check_test.dart: checkForUpdate GitHub Release 404 返回 null，网络错误抛可展示异常，坏 JSON 抛异常
+03:46 +934 ~2: loading E:/Desktop/octofetch_flutter/test/update_live_test.dart
+03:47 +934 ~2: E:/Desktop/octofetch_flutter/test/update_live_test.dart: 真实 GitHub latest release 可读取
+  Skip: 设置 INKFETCH_LIVE_UPDATE=1 后运行真实网络检查
+03:47 +934 ~3: loading E:/Desktop/octofetch_flutter/test/url_parser_test.dart
+03:47 +934 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 blob 链接转换为 raw 直链
+03:47 +935 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 raw 域名链接
+03:47 +936 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 Release 资产
+03:47 +937 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 仓库归档
+03:47 +938 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 codeload 规范化
+03:47 +939 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 仓库根链接转为 HEAD 压缩包
+03:47 +940 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 目录链接转为压缩包
+03:47 +941 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 Gist raw
+03:47 +942 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 未知域名不再被拒绝：解析为通用直链，且不误认成 GitHub
+03:47 +943 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 仍然是非法输入时才报错（无主机名 / 非 http(s)）
+03:47 +944 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 无协议输入自动补全
+03:47 +945 ~3: E:/Desktop/octofetch_flutter/test/url_parser_test.dart: URL 解析 中文与空格文件名会被解码
+03:47 +946 ~3: loading E:/Desktop/octofetch_flutter/test/user_page_test.dart
+03:47 +946 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: fetchUserRepos 拉回仓库列表并算出 candidates / skipped
+03:47 +947 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: fetchUserRepos worthChecking 不拿 has_downloads 过滤
+03:47 +948 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: fetchUserRepos 用户不存在时给明确原因
+03:47 +949 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: fetchUserRepos 限额时不当成「用户没有仓库」
+03:47 +950 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: 选择面板的分组渲染 分组标题被画出来、且点了不会变成选中
+03:48 +951 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: 选择面板的分组渲染 搜索能按分组名整体命中
+03:48 +952 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: 选择面板的分组渲染 用户页的加载文案不是「Release 文件列表」
+03:48 +953 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: 选择面板的分组渲染 用户页选中仓库后按钮是「查看这个」，不是「下载这个」
+03:48 +954 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: 选择面板的分组渲染 普通仓库面板选中文件后按钮仍是「下载这个」
+03:48 +955 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 用户页 → 仓库 → 资产：两轮都弹，最终落成资产
+03:48 +956 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 用户页选完就停 = 下 HEAD.zip（回归防线）
+03:48 +957 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 普通仓库只弹一轮
+03:48 +958 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 用户取消时停下，且不产出结果
+03:48 +959 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 不需要选择的链接一次面板都不弹
+03:48 +960 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: ChoiceChain：用户页必须选到底 上限保护：永远选不完时停下而不是死循环
+03:48 +961 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: CLI --list 用户页 文本输出：每个仓库带稳定版 / 预览版 tag
+03:48 +962 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: CLI --list 用户页 --json：单行 JSON，字段齐全
+03:48 +963 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: CLI --list 用户页 默认过滤 archived / fork，--all-repos 全列
+03:48 +964 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: CLI --list 用户页 普通仓库链接的 --list 行为不变
+03:48 +965 ~3: E:/Desktop/octofetch_flutter/test/user_page_test.dart: CLI --list 用户页 --all-repos 不能和其他命令组合
+03:48 +966 ~3: loading E:/Desktop/octofetch_flutter/test/widget_test.dart
+03:49 +966 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 手机首页只有搜索与四个入口
+03:49 +967 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 桌面宽屏侧栏显示品牌与导航
+03:49 +968 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 导航在搜索、传输与设置之间切换
+03:49 +969 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 点击示例会用统一查询词搜索
+03:49 +970 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 统一搜索覆盖项目、用户、仓库和直链
+03:50 +971 ~3: E:/Desktop/octofetch_flutter/test/widget_test.dart: 空输入点击搜索只给输入提示，不进入网络错误页
+03:50 +972 ~3: loading E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart
+03:50 +972 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: WindowsStorePaths portable.txt 和 portable 标记优先于安装资源目录
+03:50 +973 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: WindowsStorePaths 目录版安装程序即使可写也使用 APPDATA
+03:50 +974 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: WindowsStorePaths 无 Flutter 资源目录的可写单文件 EXE 使用程序旁数据
+03:50 +975 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: WindowsStorePaths 不可写且无标记的程序目录降级到 APPDATA
+03:50 +976 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: WindowsStorePaths 已有 inkfetch 状态目录可延续便携模式
+03:50 +977 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 旧注册表迁移 设置、历史、队列和续传全部落盘；完成标志后才删除旧值
+03:50 +978 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 旧注册表迁移 完成标志写入失败时不删除旧值，解除阻塞后可重试
+03:50 +979 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 旧注册表迁移 已有新值不被旧注册表覆盖，迁移完成后只执行一次
+03:50 +980 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 旧注册表迁移 两个并发迁移由文件锁串行化，只枚举一次旧数据
+03:50 +981 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: JSON 可靠性 损坏键文件改留 .bak，读取返回 null 且后续可重写
+03:50 +982 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: JSON 可靠性 外层有效但设置 JSON 损坏时也保留 .bak 并安全回退
+03:50 +983 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: JSON 可靠性 临时文件不参与枚举；原子写入后无 .tmp 残留
+03:50 +984 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: JSON 可靠性 并发写同一键保持串行，最终值为最后一次提交
+03:50 +985 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 迁移损坏恢复 半迁移的坏键先备份并从旧注册表恢复
+03:50 +986 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 迁移损坏恢复 损坏的迁移完成标志会备份并重新迁移
+03:50 +987 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: 便携目录复制 复制整个程序目录后设置、历史、队列和续传仍可读
+03:50 +988 ~3: E:/Desktop/octofetch_flutter/test/windows_portable_store_test.dart: Windows 默认键值实现枚举全部记录，不依赖下载根目录
+03:50 +989 ~3: loading E:/Desktop/octofetch_flutter/test/window_close_test.dart
+03:51 +989 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭决策映射到原生协议，后台和完成后退出均取消本次关闭
+03:51 +990 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 继续下载 返回 cancel
+03:51 +991 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 最小化到任务栏 返回 background
+03:51 +992 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 完成后退出 返回 when-idle
+03:51 +993 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 仍要退出 返回 exit
+03:51 +994 ~3: All tests passed!

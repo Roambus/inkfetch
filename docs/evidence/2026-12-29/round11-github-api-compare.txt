@@ -1,0 +1,20 @@
+Round11 GitHub Search API before/after (authenticated probe, counts + top 3 repos)
+Before = current round10 generated query; After = round11 compact query
+case1 before (9 words AND)
+  q: compression image open source cli command line compress images in:name,description
+  total=1 time=2430ms top=[zszszszsz/.config]
+case1 after  (3 words AND)
+  q: compression image cli in:name,description
+  total=183 time=1157ms top=[chenxch/fast-imagemin-cli, SimonBure/presse, josealejandro2928/ngp-image-picker]
+case2 before (9 words AND)
+  q: desktop tool convert long links into qr codes in:name,description
+  total=0 time=1067ms top=[]
+case2 after  (3 words AND)
+  q: desktop qr codes in:name,description
+  total=1058 time=1139ms top=[hongquan/CoBang, tigranbs/reactive-qr, ShuaiweiYu/QRPick]
+case3 before (8 words AND)
+  q: offline subtitle translation player recognize subtitles translate automatically in:name,description
+  total=0 time=1154ms top=[]
+case3 after  (4 words AND)
+  q: offline subtitle translation player in:name,description
+  total=15 time=1116ms top=[kimmingul/NanumPlayer, veerabhagu92-dotcom/Veera-Player-1, PlaySubtitle/PlaySubtitle]

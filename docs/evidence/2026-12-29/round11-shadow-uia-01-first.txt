@@ -1,0 +1,61 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|搜索结果||146,68,114,35
+Text|项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。||146,109,384,20
+Button|返回搜索||843,68,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,150,546,55
+Edit|||197,150,546,55
+Button|清空输入||743,153,48,49
+Button|粘贴并搜索||791,153,48,49
+Button|搜索||843,153,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,234,706,20
+Button|更改目录||872,220,66,48
+Text|找到 60 个相关项目 · 按匹配度排序||445,284,194,20
+Text|翻译扩写：能批量压缩图片的开源命令行工具||161,315,236,20
+Text|压缩 图片 开源 命令行 工具||411,316,139,18
+Text|compression image cli||573,316,124,18
+Button|启用 AI 理解（下载 533MB 模型）||711,317,212,16
+Button|||146,350,792,107
+Custom|01
+starc007/Image-compression
+Image Compression cli - Compress your images in a directory in seconds
+6
+Rust
+2 年前更新||146,350,792,107
+Button|下载源码 ZIP||853,367,48,48
+Button|||146,467,792,126
+Custom|02
+JulianMei/Image_Compression_RPC_Server_Client
+Designed and implemented a pair of RPC image compression server and client using SUN RPC/XDR framework.
+0
+C
+7 年前更新||146,467,792,126
+Button|下载源码 ZIP||853,484,48,48
+Button|||146,603,792,19
+Custom|03
+fatihsoysalcom/client-side-browser-image-compression
+This example demonstrates how to perform image compression directly within the user's browser, without uploading any files to a server. It utilizes the HTML Canvas API to load and re-encode images with a specified quality, addressing privacy concerns and improving performance by keeping all processing client-side. Users can select an image, adjust
+0
+HTML
+1 个月前更新||146,603,792,19
+Button|下载源码 ZIP||853,620,48,2
+Button|||146,739,792,126
+Custom|04
+NatBrian/image-token-compression
+LLM token compression via images: a transparent Antrhopic/OpenAI proxy that renders agent context (system prompt, tool docs, tool output, history) to pixels, so coding-agent CLIs like OpenCode send far fewer input tokens. Keeps tool calls and multi-turn intact. ~39% fewer tokens on real runs.
+3
+Python
+5 个月前更新||146,739,792,126
+Button|下载源码 ZIP||853,756,48,48

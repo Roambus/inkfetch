@@ -1,0 +1,16 @@
+unregistered task InkFetchShadowRound11
+task InkFetchShadowCloseR11 cleanup: No MSFT_ScheduledTask objects found with property 'TaskName' equal to 'InkFetchShadowCloseR11'.  Verify the value of the property and retry.
+shadowdesk still running pid=39720 - killing
+shadow session remains:                            Shadow                   38  断开                        
+shadowdeskRunning=False
+ 会话名               用户名                 ID  状态   类型        设备 
+ services                                            0  断开                        
+>console                   Just                      1  运行中                      
+ 7a78855482a04fa781dc                            65536  侦听                        
+ rdp-tcp                                         65537  侦听                        
+
+ SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE 
+ services                                            0  Disc                        
+>console                   Just                      1  Active                      
+ rdp-tcp                                         65537  Listen                      
+

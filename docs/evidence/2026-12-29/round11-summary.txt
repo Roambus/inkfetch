@@ -1,0 +1,48 @@
+Round 11 summary (2026-12-29 18:11 auto iteration)
+
+Change: AI search translation-expansion query compaction and relaxed fallback
+- lib/core/ai_search/ai_intent_planner.dart
+  * Strip multi-word generic phrases (open source / command line) before tokenization; reuse cleaned tokens for query building.
+  * heuristicPlanWithTranslation: prefer dictionary-hit technical terms (<=4). Only when dictionary gives 0-1 usable terms, fill from the tail of translation (object nouns) up to 3 tokens.
+  * buildGithubSearchQueries: cap English/Chinese keyword tokens at 4 (GitHub repo search AND semantics; 5+ words causes zero hits).
+  * translation plans get a two-token relaxed fallback query in fallbackQueries.
+- test/round11_iteration_test.dart: 6 tests (compact queries, QR case, no re-search when initial==refined queries, pure-English phrase cleanup, dictionary-missing enrichment).
+- test/round2_optimizations_test.dart: update expectation to compact `downloader cli` query.
+
+GitHub Search API real compare (host, authenticated probe; counts/top3):
+1) compression image open source cli command line compress images in:name,description -> total=1, top=zszszszsz/.config
+   compression image cli in:name,description -> total=183, top=chenxch/fast-imagemin-cli, SimonBure/presse, josealejandro2928/ngp-image-picker
+2) desktop tool convert long links into qr codes in:name,description -> total=0
+   desktop qr codes in:name,description -> total=1058, top=hongquan/CoBang, tigranbs/reactive-qr, ShuaiweiYu/QRPick
+3) offline subtitle translation player recognize subtitles translate automatically in:name,description -> total=0
+   offline subtitle translation player in:name,description -> total=15, top=kimmingul/NanumPlayer, veerabhagu92-dotcom/Veera-Player-1, PlaySubtitle/PlaySubtitle
+
+Android iQOO Neo5 (V2055A, Android 14, same release signature pm install -r; old=round10 3.4.0-beta.11, new=round11):
+- New APK installed 18:30:45, 75,176,279 bytes.
+- Chinese input via temporary ADBKeyboard (package com.android.adbkeyboard, verified via aapt, no permissions), uninstalled after test and IME restored to com.baidu.input_vivo/.ImeVivoService.
+- q1 "找一个能批量压缩图片的开源命令行工具":
+  old: translated appears 7865ms, final 7866ms (uiautomator poll ~2.6s granularity), 60 results, top helson-lin/Jevet (image editor), chips include long "compression image open source cli tool command line batch".
+  new: translated 2619ms, final 5211ms, 60 results, top starc007/Image-compression ("Image Compression cli - Compress your images in a directory in seconds"), chips "压缩 图片 开源 命令行 工具" + "compression image cli". Old needed second refined search after initial keyword results; new initial and refined query lists match (no second search).
+- q2 "推荐一个能把长链接转成二维码的桌面工具":
+  old: translated 3169ms, final 5888ms, 45 results, top dataelement/dsh-desktop, anywhere-labs/dsh-desktop, URL shorteners (unrelated).
+  new: translated 5456ms (public translator fluctuation), final 5457ms, 60 results, top dpnkrpl/qikQR ("minimal desktop app to create QR codes"), turtlecode/How-to-create-QR-Code-Python-Tkinter-Desktop-App, MAINMMTTMAIN/QR-Toolkit, studioLaCosaNostra/qr-code-generator-desktop. Chips "桌面 工具" + "desktop qr codes". No error/cache warning.
+- Note: Android timing is coarse UIAutomator polling (~2.6s), query-level API counts and top results are the primary evidence for relevance.
+
+Windows ShadowDesk (Shadow account, session 38, 1000x700, --auto --clean):
+- Final Ninja Release built 18:29:47, InkFetch.exe 576,000 bytes.
+- Clean cold first query q1: translated 1548ms, final 2706ms, 60 results, UIA confirms chip "compression image cli", top starc007/Image-compression; no errors.
+- Automation first-run second query concatenated due Ctrl+A not clearing Flutter field; invalid log kept as round11-shadow-flow-first-run-invalid-second.txt. Fixed clear (End + 80 Backspaces), reran:
+  q1 cache hit: translated/final 999ms; q2 fresh: translated 888ms, final 2760ms, 60 results, UIA confirms chip "desktop qr codes", top dpnkrpl/qikQR + MAINMMTTMAIN/QR-Toolkit + qr-code-generator-desktop; no errors/cache warnings.
+- Cleanup: ShadowDesk closed, InkFetchShadowRound11 unregistered, Shadow session 38 logged off; final qwinsta only console Just session 1. No session 1 InkFetch process touched.
+
+Tests/build:
+- flutter analyze --no-pub lib test: No issues found (3.7s).
+- Targeted (round11+round2+ai_search+round8): 38 passed.
+- Full flutter test --no-pub --concurrency=1: 994 passed, 3 skipped (3:51).
+- Windows scripts/build_windows_ninja.ps1: success 31.6s, exe 576,000 bytes 18:29:47.
+- Android flutter build apk --release --target-platform android-arm64 --no-pub: success 42s, 75,176,279 bytes 18:30:35.
+
+Residual/notes:
+- Translation plan with dictionary>=2 drops translation-only modifiers (e.g. "batch"); query is more recall-oriented and avoids zero hits. Revisit if users need stricter filters.
+- Android q2 translation time fluctuated upward in that single run; result relevance improved dramatically. Could measure more samples in future.
+- ADBKeyboard-only test app removed; default phone IME restored.

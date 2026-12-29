@@ -117,6 +117,29 @@ class AiSearchPlan {
       }
       if (loose.isNotEmpty) return loose.take(6).toList();
     }
+    if (source == 'translation') {
+      // 翻译扩写结果通常是 3 个左右的核心词；再准备去掉末尾限定词的
+      // 两词宽松版，避免全词 AND 在 README 里也零命中时直接无结果。
+      final loose = <String>[...terms];
+      final enTokens = _queryableEnglishTokens(en);
+      if (enTokens.length > 2) loose.add(enTokens.take(2).join(' '));
+      final zhTokens = zh
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where(
+            (token) => token.isNotEmpty && !_genericZhTerms.contains(token),
+          )
+          .toList();
+      if (zhTokens.length > 2) loose.add(zhTokens.take(2).join(' '));
+      final unique = <String>[];
+      final seen = <String>{};
+      for (final raw in loose) {
+        final query = raw.trim();
+        if (query.isEmpty || !seen.add(query.toLowerCase())) continue;
+        unique.add(query);
+      }
+      return unique;
+    }
     return terms;
   }
 
@@ -589,17 +612,28 @@ AiSearchPlan heuristicPlanWithTranslation(
   String englishTranslation,
 ) {
   final base = heuristicPlan(query);
-  final translated = _extractEnglishKeywords(englishTranslation);
+  // 翻译整句前先把通用短语剔除，避免把“open source / command line /
+  // tool”这类类别词塞进 AND 查询。优先使用词典命中的高置信技术词（最多
+  // 4 个）；词典只给出 0~1 个词时才从译文末尾补足核心宾语（英文技术
+  // 短语的重心通常在句尾，例如 convert long links into QR codes）。
+  final baseTokens = _queryableEnglishTokens(base.en).take(4).toList();
+  final translated = _extractEnglishKeywords(
+    englishTranslation.replaceAll(_genericEnPhrasePattern, ' '),
+  ).where((token) => !_genericEnTerms.contains(token)).toList();
   if (translated.isEmpty) return base;
-  final existing = base.en
-      .split(' ')
-      .where((word) => word.isNotEmpty && word != 'github')
-      .toList();
-  final seen = {...existing.map((word) => word.toLowerCase())};
-  final merged = [...existing];
-  for (final word in translated) {
-    if (seen.add(word.toLowerCase())) merged.add(word);
-    if (merged.length >= 10) break;
+  final merged = <String>[...baseTokens];
+  final seen = {...merged.map((word) => word.toLowerCase())};
+  if (merged.length < 2) {
+    final additions = <String>[];
+    var total = merged.length;
+    for (var i = translated.length - 1; i >= 0 && total < 3; i--) {
+      final word = translated[i];
+      if (seen.add(word.toLowerCase())) {
+        additions.add(word);
+        total++;
+      }
+    }
+    merged.addAll(additions.reversed);
   }
   if (merged.isEmpty) return base;
   return AiSearchPlan(
@@ -627,6 +661,7 @@ const Set<String> _genericEnTerms = {
   'framework',
   'library',
   'open source',
+  'command line',
   'free',
   'cross-platform',
   'lightweight',
@@ -634,6 +669,26 @@ const Set<String> _genericEnTerms = {
   'platform',
   'github',
 };
+
+/// `_genericEnTerms` 里的多词项在按空白分词后永远匹配不到单个 token，
+/// 因此在分词前先把它们从整句中剔除（兼容 open-source / command-line）。
+final RegExp _genericEnPhrasePattern = RegExp(
+  r'\b(?:open[\s-]+source|command[\s-]+line)\b',
+  caseSensitive: false,
+);
+
+/// 拆成可用于 GitHub 搜索表达式的英文 token：剔除停用词、通用类别词、
+/// 无意义占位 `github`，并保持原文顺序。
+List<String> _queryableEnglishTokens(String text) {
+  return _splitQueryTokens(text.replaceAll(_genericEnPhrasePattern, ' '))
+      .where(
+        (token) =>
+            token.isNotEmpty &&
+            token != 'github' &&
+            !_genericEnTerms.contains(token),
+      )
+      .toList();
+}
 
 const Set<String> _genericZhTerms = {
   '工具',
@@ -716,18 +771,18 @@ List<String> buildGithubSearchQueries({
   required String en,
 }) {
   final language = _detectLanguage('$intent $zh $en');
-  final languageKey = language?.toLowerCase();
 
-  var enTokens = _splitQueryTokens(en);
-  final filteredEn = enTokens
-      .where(
-        (token) => !_genericEnTerms.contains(token) && token != languageKey,
-      )
-      .toList();
-  if (filteredEn.isNotEmpty) enTokens = filteredEn;
+  // GitHub repo 搜索按空格做 AND，关键词堆到 5 个以上几乎必然零命中，
+  // 还会白白消耗一次搜索额度并多等一轮放宽。最多保留 4 个核心词。
+  var enTokens = _queryableEnglishTokens(en);
+  final languageKey = language?.toLowerCase();
+  if (language != null) {
+    enTokens = enTokens.where((token) => token != languageKey).toList();
+  }
   if (language == 'Dart') {
     enTokens = enTokens.where((t) => t != 'flutter' && t != 'dart').toList();
   }
+  enTokens = enTokens.take(4).toList();
 
   var zhTokens = _splitQueryTokens(zh);
   final filteredZh = zhTokens
@@ -736,6 +791,7 @@ List<String> buildGithubSearchQueries({
       )
       .toList();
   if (filteredZh.isNotEmpty) zhTokens = filteredZh;
+  zhTokens = zhTokens.take(4).toList();
 
   final queries = <String>[];
   if (enTokens.isNotEmpty) {

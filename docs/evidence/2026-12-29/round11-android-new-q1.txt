@@ -1,0 +1,13 @@
+[18:30:49.768] start tag=new-q1 query=找一个能批量压缩图片的开源命令行工具
+[18:30:56.426] field center=(456,311)
+[18:31:00.631] search button=(932,312)
+[18:31:03.251] t=2614ms tr=True kw=False still=False found=False err=False count=
+[18:31:05.843] t=5206ms tr=True kw=False still=False found=True err=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:31:09.158] RESULT tag=new-q1 translatedAt=2619ms finalAt=5211ms error=False count=找到 60 个相关项目 · 按匹配度排序 
+[18:31:09.164] labels=项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 || 找到 60 个相关项目 · 按匹配度排序 || 01
+starc007/Image-compression
+Image Compression cli - Compress your images in a directory in seconds
+6
+Rust
+2 年前更新
+[18:31:09.168] done

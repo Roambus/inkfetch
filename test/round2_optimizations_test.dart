@@ -184,7 +184,13 @@ void main() {
       expect(plan.source, 'translation');
       expect(plan.zh, isNotEmpty);
       expect(plan.en.trim(), isNotEmpty);
-      expect(plan.en, contains('command line'));
+      // 词典已经命中 downloader + cli 两个核心词，不再把 command line /
+      // batch / downloading / files 继续堆成 6 词 AND 长查询。
+      expect(plan.en, 'downloader cli');
+      expect(
+        plan.githubQueries,
+        contains('downloader cli in:name,description'),
+      );
     });
   });
 }

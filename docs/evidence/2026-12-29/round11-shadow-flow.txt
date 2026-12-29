@@ -1,0 +1,16 @@
+[18:33:36.244] start user=Shadow session=38
+[18:33:36.280] launched pid=30324
+[18:33:49.308] 01-first typed chars=18 sent=36
+[18:33:50.572] 01-first t=997ms tr=True kw=False refine=False found=True cacheWarn=False
+[18:33:51.187] 01-first RESULT translatedAt=999ms finalAt=999ms cacheWarn=False errorWarn=False found=找到 60 个相关项目
+[18:33:51.243] shot round11-win-01-first.png bytes=262000
+[18:33:51.365] uia round11-win-01-first count=39
+[18:33:56.389] 02-second typed chars=19 sent=38
+[18:33:57.528] 02-second t=887ms tr=True kw=False refine=False found=False cacheWarn=False
+[18:33:59.400] 02-second t=2759ms tr=True kw=False refine=False found=True cacheWarn=False
+[18:34:00.020] 02-second RESULT translatedAt=888ms finalAt=2760ms cacheWarn=False errorWarn=False found=找到 60 个相关项目
+[18:34:00.081] shot round11-win-02-second.png bytes=261483
+[18:34:00.208] uia round11-win-02-second count=42
+[18:34:00.209] summary firstTranslated=999ms firstFinal=999ms secondTranslated=888ms secondFinal=2760ms
+[18:34:00.213] closing pid=30324
+[18:34:02.231] done

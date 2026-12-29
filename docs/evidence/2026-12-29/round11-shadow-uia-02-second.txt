@@ -1,0 +1,71 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|搜索结果||146,68,114,35
+Text|项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。||146,109,384,20
+Button|返回搜索||843,68,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,150,546,55
+Edit|||197,150,546,55
+Button|清空输入||743,153,48,49
+Button|粘贴并搜索||791,153,48,49
+Button|搜索||843,153,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,234,706,20
+Button|更改目录||872,220,66,48
+Text|找到 60 个相关项目 · 按匹配度排序||445,284,194,20
+Text|翻译扩写：一个能把长链接转成二维码的桌面工具||208,315,260,20
+Text|桌面 工具||482,316,49,18
+Text|desktop qr codes||554,316,96,18
+Button|启用 AI 理解（下载 533MB 模型）||664,317,212,16
+Button|||146,350,792,109
+Custom|01
+dpnkrpl/qikQR
+归档
+minimal desktop app to create QR codes.
+27
+CSS
+3 年前更新||146,350,792,109
+Button|下载源码 ZIP||853,367,48,48
+Button|||146,469,792,107
+Custom|02
+turtlecode/How-to-create-QR-Code-Python-Tkinter-Desktop-App
+How to create QR Code Python Tkinter Desktop App
+4
+Python
+4 年前更新||146,469,792,107
+Button|下载源码 ZIP||853,486,48,48
+Button|||146,586,792,36
+Custom|03
+MAINMMTTMAIN/QR-Toolkit
+QR Toolkit is a modern and powerful desktop application for generating and scanning QR codes. With a clean, responsive user interface built using CustomTkinter, it offers a seamless experience whether you're creating QR codes from text or scanning them from your camera or gallery.
+18
+Python
+5 个月前更新||146,586,792,36
+Button|下载源码 ZIP||853,603,48,19
+Button|||146,722,792,107
+Custom|04
+studioLaCosaNostra/qr-code-generator-desktop
+Create custom QR Codes. You can save them as PNG image. You can change the size of the image.
+14
+JavaScript
+3 年前更新||146,722,792,107
+Button|下载源码 ZIP||853,739,48,48
+Button|||146,839,792,33
+Custom|05
+dansl/QRreader
+归档
+QRreader is a Desktop application for scanning/reading QR Codes using your computer's webcam.
+6
+ActionScript
+1 年前更新||146,839,792,33
+Button|下载源码 ZIP||853,856,48,16
