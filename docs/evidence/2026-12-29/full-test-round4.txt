@@ -1,0 +1,982 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart
+00:00 +0: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +1: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +2: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +3: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +4: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +5: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +6: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +7: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +8: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +9: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +10: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +11: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +12: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +13: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +14: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +15: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +16: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +17: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +18: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +19: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +20: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +21: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +22: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +23: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +24: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +25: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +26: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +27: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +28: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +29: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +30: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +31: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +32: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +33: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +34: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +35: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +36: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +37: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +38: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +39: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +40: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +41: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +42: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +43: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +44: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +45: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +46: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +47: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +48: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +49: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +50: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:00 +51: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +52: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +53: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +54: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +55: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +56: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +57: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +58: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +59: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +60: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +61: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +62: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +63: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +64: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +65: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +66: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +67: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +68: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +69: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +70: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +71: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +72: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +73: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +74: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +75: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +76: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +77: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +78: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +79: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +80: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +81: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +82: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +83: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +84: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +85: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +86: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +87: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +88: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +89: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +90: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +91: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +92: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +93: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +94: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +95: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +96: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +97: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +98: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +99: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +100: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +101: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +102: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +103: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +104: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +105: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +106: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +107: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +108: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +109: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +110: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +111: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +112: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +113: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +114: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +115: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +116: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +117: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +118: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +119: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +120: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +121: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +122: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +123: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +124: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +125: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +126: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:02 +127: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +128: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +129: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +130: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +131: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +132: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +133: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +134: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +135: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +136: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +137: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +138: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +139: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +140: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +141: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +142: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +143: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +144: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +145: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +146: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +147: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +148: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +149: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +150: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +151: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +152: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +153: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +154: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +155: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +156: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +157: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +158: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +159: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +160: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +161: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +162: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +163: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +164: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +165: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +166: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +167: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +168: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +169: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +170: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +171: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +172: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +173: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +174: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +175: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +176: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +177: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +178: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +179: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +180: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +181: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +182: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +183: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:03 +184: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +185: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +186: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +187: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +188: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +189: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +190: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +191: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +192: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +193: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +194: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +195: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +196: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +197: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +198: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +199: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +200: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +201: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +202: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +203: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +204: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +205: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +206: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +207: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +208: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +209: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +210: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +211: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +212: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +213: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +214: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +215: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +216: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +217: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +218: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +219: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +220: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +221: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +222: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +223: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +224: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +225: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +226: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +227: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +228: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +229: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +230: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +231: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +232: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +233: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +234: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +235: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +236: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +237: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +238: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +239: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +240: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +241: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +242: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +243: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +244: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +245: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +246: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +247: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +248: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +249: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +250: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +251: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +252: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +253: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +254: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +255: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +256: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +257: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +258: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +259: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +260: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +261: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +262: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +263: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +264: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +265: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +266: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +267: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +268: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +269: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +270: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +271: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +272: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +273: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +274: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +275: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +276: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +277: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +278: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +279: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +280: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +281: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +282: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +283: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +284: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +285: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +286: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +287: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +288: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +289: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +290: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +291: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +292: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:04 +293: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +294: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +295: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +296: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +297: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +298: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +299: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +300: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +301: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +302: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +303: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +304: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +305: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +306: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +307: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +308: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +309: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +310: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +311: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +312: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +313: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +314: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +315: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +316: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +317: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +318: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +319: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +320: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +321: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +322: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +323: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +324: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +325: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +326: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:05 +327: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +328: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +329: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +330: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +331: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +332: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +333: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +334: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +335: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +336: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +337: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +338: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +339: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +340: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +341: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +342: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +343: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +344: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +345: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +346: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +347: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +348: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +349: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:06 +350: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +351: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +352: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +353: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +354: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +355: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +356: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +357: E:/Desktop/octofetch_flutter/test/adaptive_integration_test.dart: 自适应调度的接入接线 慢源被降权、快源拿到更多连接（配额真的会变）
+00:07 +358: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:07 +359: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +360: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +361: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +362: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +363: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +364: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +365: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +366: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +367: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +368: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +369: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +370: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +371: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +372: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +373: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +374: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +375: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +376: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +376: E:/Desktop/octofetch_flutter/test/ip_race_test.dart: [live] 真实外网竞速 对 github.com 的多个真实 IP 竞速并完成 TLS 证书校验
+  Skip: 需要真实外网；用 --dart-define=IP_RACE_LIVE=1 启用
+00:08 +376 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +377 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +378 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +379 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +380 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +381 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +382 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +383 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +384 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +385 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:08 +386 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +387 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +388 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +389 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +390 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +391 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +392 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +393 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:09 +394 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +395 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +396 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +397 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +398 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +399 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +400 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +401 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +402 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +403 ~1: E:/Desktop/octofetch_flutter/test/download_tail_sources_test.dart: 尾段不会把没活干的源停用，下载照样正常完成
+00:10 +404 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +405 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +406 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +407 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +408 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +409 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +410 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +411 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +412 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +413 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +414 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +415 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +416 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +417 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +418 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +419 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +420 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +421 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +422 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +423 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +424 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +425 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +426 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +427 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +428 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +429 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +430 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:10 +431 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +432 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +433 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +434 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +435 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +436 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +437 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +438 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +439 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +440 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +441 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +442 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +443 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +444 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +445 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +446 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +447 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +448 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +449 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +450 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +451 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +452 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +453 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +454 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +455 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +456 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +457 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +458 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +459 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +460 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +461 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +462 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +463 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +464 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +465 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +466 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +467 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +468 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +469 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +470 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +471 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +472 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +473 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +474 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +475 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +476 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +477 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +478 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +479 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +480 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +481 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:11 +482 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +483 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +484 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +485 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +486 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +487 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +488 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +489 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +490 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:12 +491 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +492 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +493 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +494 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +495 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +496 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +497 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +498 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +499 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +500 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +501 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +502 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +503 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +504 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +505 ~1: E:/Desktop/octofetch_flutter/test/candidate_pool_test.dart: 窗口级动态配权 下载途中配额会跟着实测速度变，而不是全程冻结在开局那一份
+00:13 +506 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:13 +506 ~1: E:/Desktop/octofetch_flutter/test/release_find_efficiency_test.dart: TR-19.3 无筛选基线：展开 36 个资产并滚动查找 Android arm64
+FIND_STEPS_JSON {"scenario":"unfiltered_expanded_long_list_baseline","test":"TR-19.3 无筛选基线：展开 36 个资产并滚动查找 Android arm64","assetCount":36,"targetTopBelowViewportPx":1349,"expandedMaxScrollExtentPx":2234,"steps":{"clicks":1,"textInputSessions":0,"charactersTyped":0,"scrollDrags":4,"scrollPixels":1380.0,"userActions":5,"actionEntries":[{"phase":"manual_long_list_baseline","type":"click","target":"展开全部 36 个文件"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":360.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"},{"phase":"manual_long_list_baseline","type":"scrollDrag","pixels":340.0,"direction":"down"}]},"limitations":["只测量展开后的滚动定位，不包含下载。"]}
+00:13 +507 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:13 +508 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:13 +509 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +510 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +511 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +512 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +513 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +514 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +515 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +516 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +517 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +518 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +519 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +520 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +521 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +522 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +523 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +524 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +525 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +526 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +527 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +528 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +529 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +530 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +531 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +532 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:14 +533 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +534 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +535 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +536 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +537 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +538 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +539 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +540 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +541 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +542 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +543 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +544 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +545 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +546 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +547 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +548 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +549 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +550 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +551 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +552 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +553 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +554 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +555 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +556 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +557 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +558 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +559 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +560 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +561 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +562 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +563 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +564 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +565 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +566 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +567 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +568 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +569 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +570 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +571 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +572 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +573 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +574 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +575 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:15 +576 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +577 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +578 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +579 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +580 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +581 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +582 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +583 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +584 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +585 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +586 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +587 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +588 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +589 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +590 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +591 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +592 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +593 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +594 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +595 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +596 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +597 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +598 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +599 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +600 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +601 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +602 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +603 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +604 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +604 ~1: E:/Desktop/octofetch_flutter/test/source_selection_matrix_test.dart: RTT/吞吐矩阵在两个观测窗口内把慢源压到低配额且不超总预算
+SOURCE_MATRIX_JSON low-rtt-fast-vs-slow initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved || high-rtt-fast-vs-slow initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved || similar-throughput-different-rtt initial=5/3 w1=5/3:steady/steady w2=5/3:steady/steady || slow-rtt-but-high-throughput initial=6/2 w1=6/1:steady/starved w2=6/1:steady/starved
+00:16 +605 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +606 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +607 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +608 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +609 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +610 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +611 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +612 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +613 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +614 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +615 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +616 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +617 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +618 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +619 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +620 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +621 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +622 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +623 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +624 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +625 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +626 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +627 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +628 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +629 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +630 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +631 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +632 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +633 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +634 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +635 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +636 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +637 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +638 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +639 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +640 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +641 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +642 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +643 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +644 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +645 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +646 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +647 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +648 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +649 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +650 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +651 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +652 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +653 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +654 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +655 ~1: E:/Desktop/octofetch_flutter/test/download_regression_test.dart: 收尾时不会与仍在进行的写入相撞（多源 + 抢占场景）
+00:16 +656 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +657 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +658 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +659 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +660 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +661 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +662 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +663 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +664 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +665 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +666 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +667 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +668 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +669 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:17 +670 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +671 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +672 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +673 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +674 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +675 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +676 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +677 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +678 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +679 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +680 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +681 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +682 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +683 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +684 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +685 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +686 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +687 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +688 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +689 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +690 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +691 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +692 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +693 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +694 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +695 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +696 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +697 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +698 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +699 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +700 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +701 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +702 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +703 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +704 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +705 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +706 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +707 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +708 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +709 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +710 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +711 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +712 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +713 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +714 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +715 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +716 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +717 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +718 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +719 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +720 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +721 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +722 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +723 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +724 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +725 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +726 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +727 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +728 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +729 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +730 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +731 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +732 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +733 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +734 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +735 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +736 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +737 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +738 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +739 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +740 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +741 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +742 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +743 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +744 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +745 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +746 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +747 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +748 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +749 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +750 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +751 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +752 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +753 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +754 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +755 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +756 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +757 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +758 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +759 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +760 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +761 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +762 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +763 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +764 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +765 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +766 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +767 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +768 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +769 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +770 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +771 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +772 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +773 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +774 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +775 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +776 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +777 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +778 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +779 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +780 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +781 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +782 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +783 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +784 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +785 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +786 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +787 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +788 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +789 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +790 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +791 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +792 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +793 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +794 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +795 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +796 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +797 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +798 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +799 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +800 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +801 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +802 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +803 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +804 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +805 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +806 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +807 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +808 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +809 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +810 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +811 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +812 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +813 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +814 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +815 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +816 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +817 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +818 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +819 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +820 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +821 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +822 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +823 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +824 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +825 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +826 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +827 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +828 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +829 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +830 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +831 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +832 ~1: E:/Desktop/octofetch_flutter/test/request_count_test.dart: 下载大文件时请求数与分片数同一量级，不会被拆分放大
+00:18 +833 ~1: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 中断后按注入的状态续传，只补缺失分片并校验 SHA
+00:18 +834 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +835 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +836 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +837 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +838 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +839 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +840 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +841 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +842 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +843 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +844 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +845 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +846 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +847 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +848 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +849 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +850 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +851 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +852 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +853 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +854 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +855 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +856 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +857 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +858 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +859 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +860 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +861 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +862 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +863 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +864 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +865 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +866 ~1: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +866 ~1: E:/Desktop/octofetch_flutter/test/update_live_test.dart: 真实 GitHub latest release 可读取
+  Skip: 设置 INKFETCH_LIVE_UPDATE=1 后运行真实网络检查
+00:19 +866 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +867 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:19 +868 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +869 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +870 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +871 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +872 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +873 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +874 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +875 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +876 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +877 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +878 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +879 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +880 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +881 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +882 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +883 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +884 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 开启抢滞后最终文件仍逐字节正确
+00:20 +885 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +886 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +887 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +888 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +889 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +890 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +891 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +892 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +893 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +894 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +895 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +896 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +897 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +898 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +899 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +900 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +901 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +902 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +903 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +904 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +905 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +906 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +907 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +908 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +909 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +910 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +911 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +912 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +913 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +914 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +915 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +916 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +917 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +918 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +919 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +920 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: SHA 终态安全 mismatch 隔离前的断点删除等待中取消不会移动文件
+00:20 +921 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:20 +922 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:20 +923 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:20 +924 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:20 +925 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +926 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +927 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +928 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +929 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +930 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +931 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +932 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +933 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +934 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +935 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +936 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +937 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +938 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +939 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +940 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +941 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +942 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +943 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +944 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +945 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +946 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +947 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +948 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +949 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +950 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: v2 只保存分片内部分前缀时也能从有效偏移恢复
+00:21 +951 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:21 +952 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:21 +953 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:21 +954 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:21 +955 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:23 +956 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:23 +957 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:23 +958 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 进度不会超过文件总大小
+00:23 +959 ~2: E:/Desktop/octofetch_flutter/test/download_integration_test.dart: 分片源返回 200 时不会被误用
+00:24 +960 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 旧分片布局的续传状态按字节区间迁移，只补真正缺失的部分
+00:26 +961 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 关闭抢占时也正确（对照组）
+00:26 +962 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占不弄坏文件 关闭抢占时也正确（对照组）
+00:27 +963 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 分片数变了但尺寸没变时也走迁移而不是丢弃
+00:28 +964 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占确实会触发 慢到足以让监管者出手时，会出现重复请求
+00:28 +965 ~2: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占确实会触发 慢到足以让监管者出手时，会出现重复请求
+00:28 +965 ~2: E:/Desktop/octofetch_flutter/test/resume_download_test.dart: 1GiB 稀疏文件只补末尾区域，高偏移续传后长度正确
+  需要显式 --dart-define=INKFETCH_LARGE_FILE_TEST=1
+00:28 +965 ~3: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占确实会触发 慢到足以让监管者出手时，会出现重复请求
+00:28 +966 ~3: E:/Desktop/octofetch_flutter/test/steal_download_test.dart: 抢占确实会触发 慢到足以让监管者出手时，会出现重复请求
+01:00 +967 ~3: All tests passed!

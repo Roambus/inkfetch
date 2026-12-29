@@ -1,0 +1,11 @@
+found pid=40876
+taskkill: 成功: 给进程发送了终止信号，进程的 PID 为 40876。
+still running, force stopping
+shadow session remains:                            Shadow                   30  断开                        
+ 会话名               用户名                 ID  状态   类型        设备 
+ services                                            0  断开                        
+>console                   Just                      1  运行中                      
+ 7a78855482a04fa781dc                            65536  侦听                        
+ rdp-tcp                                         65537  侦听                        
+
+shadowdeskRunning=False

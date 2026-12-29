@@ -1,0 +1,2 @@
+user=Shadow appdata=C:\Users\Shadow\AppData\Roaming dir=C:\Users\Shadow\AppData\Roaming\InkFetch exists=True
+removed token file existsAfter=False

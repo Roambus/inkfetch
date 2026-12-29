@@ -1,0 +1,2 @@
+Running Gradle task 'assembleRelease'...                           53.0s
+√ Built build\app\outputs\flutter-apk\app-release.apk (71.7MB)

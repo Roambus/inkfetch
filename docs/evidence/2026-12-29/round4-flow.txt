@@ -1,0 +1,108 @@
+[13:22:11.511] start user=Shadow session=30
+[13:22:11.545] launched pid=33000
+[13:22:21.619] shot round4-00-home.png bytes=261149
+[13:22:23.146] shot round4-01-settings.png bytes=254257
+[13:22:24.457] shot round4-02-settings-ai.png bytes=267933
+[13:22:25.148] uia round4-settings-ai count=102 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据
+设置
+保存、下载、翻译与搜索选项都在这里，修改后立即生效。 ⏎ 恢复下载默认 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索设置项，例如：翻译、连接数、Token、主题、镜像 ⏎ 保存位置 ⏎ 下载 ⏎ 翻译 ⏎ AI 搜索 ⏎ 外观 ⏎ 镜像 ⏎ 关于 ⏎ 保存位置 ⏎ 手机与平板通过系统文件夹选择器授权，无需存储权限 ⏎ C:\Users\Shadow\Downloads ⏎ 选择文件夹 ⏎ 恢复默认 ⏎ 下载性能 ⏎ 线程会在多个镜像之间按实测速度加权分配 ⏎ 最大并发连接 ⏎ 32 ⏎ 连接越多越容易跑满带宽，也会消耗更多镜像配额。默认 32 线程，网络较差时适当降低。 ⏎ SHA-256 完整性校验 ⏎ 高精度测速 ⏎ 移动数据下载确认 ⏎ 确认阈值 ⏎ 100 MB ⏎ 100 MB ⏎ 仅非计费网络自动恢复 ⏎ 同时运行多个任务 ⏎ 添加后前往传输页 ⏎ 关闭窗口时保护下载 ⏎ 减少装饰动画 ⏎ 加速服务器 ⏎ 未配置 ⏎ 可选。填了才会用它测速与分流，不填不影响下载 ⏎ https://你的服务器地址 ⏎ 保存 ⏎ 测试连接 ⏎ 需要一台自己的服务器：把 PAC 与探针文件放上去，地址填在这里。留空就是不用中转。 ⏎ 中转只用于 api.github.com 与小文本等「访问类」请求，不代理 Release 资产和仓库归档的下载——那会占满你的服务器带宽。 ⏎ 翻译 ⏎ 免密钥 ⏎ 说明卡片右上角的「翻译」固定使用这里选择的翻译源 ⏎ 翻译源
+内置公共翻译（免密钥）
+免密钥 ⏎ 无需 API Key，开箱即用。首选高速公共翻译接口，失败时自动降级到备用接口；网络异常时也会保留原文并给出提示。 ⏎ 保存并测试 ⏎ 清除翻译缓存（1 篇） ⏎ 术语表：未设置（可用于固定专有名词译法） ⏎ 编辑术语表 ⏎ API Key/Secret 保存在本机，并使用系统密钥加密（Windows DPAPI / Android Keystore）。使用在线翻译时，需要翻译的说明文本片段会发送给所选服务商；代码块、链接
+[13:22:25.151] uia round4-settings-ai checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=False translationLabel=True keywordLabel=False tokenInvalid=False tokenStatus=False tokenCleared=False
+[13:22:25.771] verify button not visible after chip click, scrolling down
+[13:22:26.708] shot round4-03-settings-ai-scrolled.png bytes=273947
+[13:22:27.304] uia round4-settings-ai-scrolled count=102 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据
+设置
+保存、下载、翻译与搜索选项都在这里，修改后立即生效。 ⏎ 恢复下载默认 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索设置项，例如：翻译、连接数、Token、主题、镜像 ⏎ 保存位置 ⏎ 下载 ⏎ 翻译 ⏎ AI 搜索 ⏎ 外观 ⏎ 镜像 ⏎ 关于 ⏎ 保存位置 ⏎ 手机与平板通过系统文件夹选择器授权，无需存储权限 ⏎ C:\Users\Shadow\Downloads ⏎ 选择文件夹 ⏎ 恢复默认 ⏎ 下载性能 ⏎ 线程会在多个镜像之间按实测速度加权分配 ⏎ 最大并发连接 ⏎ 32 ⏎ 连接越多越容易跑满带宽，也会消耗更多镜像配额。默认 32 线程，网络较差时适当降低。 ⏎ SHA-256 完整性校验 ⏎ 高精度测速 ⏎ 移动数据下载确认 ⏎ 确认阈值 ⏎ 100 MB ⏎ 100 MB ⏎ 仅非计费网络自动恢复 ⏎ 同时运行多个任务 ⏎ 添加后前往传输页 ⏎ 关闭窗口时保护下载 ⏎ 减少装饰动画 ⏎ 加速服务器 ⏎ 未配置 ⏎ 可选。填了才会用它测速与分流，不填不影响下载 ⏎ https://你的服务器地址 ⏎ 保存 ⏎ 测试连接 ⏎ 需要一台自己的服务器：把 PAC 与探针文件放上去，地址填在这里。留空就是不用中转。 ⏎ 中转只用于 api.github.com 与小文本等「访问类」请求，不代理 Release 资产和仓库归档的下载——那会占满你的服务器带宽。 ⏎ 翻译 ⏎ 免密钥 ⏎ 说明卡片右上角的「翻译」固定使用这里选择的翻译源 ⏎ 翻译源
+内置公共翻译（免密钥）
+免密钥 ⏎ 无需 API Key，开箱即用。首选高速公共翻译接口，失败时自动降级到备用接口；网络异常时也会保留原文并给出提示。 ⏎ 保存并测试 ⏎ 清除翻译缓存（1 篇） ⏎ 术语表：未设置（可用于固定专有名词译法） ⏎ 编辑术语表 ⏎ API Key/Secret 保存在本机，并使用系统密钥加密（Windows DPAPI / Android Keystore）。使用在线翻译时，需要翻译的说明文本片段会发送给所选服务商；代码块、链接
+[13:22:27.305] uia round4-settings-ai-scrolled checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=False translationLabel=True keywordLabel=False tokenInvalid=False tokenStatus=False tokenCleared=False
+[13:22:27.896] verify button rect=167,516,126,49
+[13:22:28.480] token edit rect=167,460,629,49
+[13:22:31.086] typed invalid token events=84
+[13:22:33.475] uia round4-token-check-1 count=103 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据
+设置
+保存、下载、翻译与搜索选项都在这里，修改后立即生效。 ⏎ 恢复下载默认 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索设置项，例如：翻译、连接数、Token、主题、镜像 ⏎ 保存位置 ⏎ 下载 ⏎ 翻译 ⏎ AI 搜索 ⏎ 外观 ⏎ 镜像 ⏎ 关于 ⏎ 保存位置 ⏎ 手机与平板通过系统文件夹选择器授权，无需存储权限 ⏎ C:\Users\Shadow\Downloads ⏎ 选择文件夹 ⏎ 恢复默认 ⏎ 下载性能 ⏎ 线程会在多个镜像之间按实测速度加权分配 ⏎ 最大并发连接 ⏎ 32 ⏎ 连接越多越容易跑满带宽，也会消耗更多镜像配额。默认 32 线程，网络较差时适当降低。 ⏎ SHA-256 完整性校验 ⏎ 高精度测速 ⏎ 移动数据下载确认 ⏎ 确认阈值 ⏎ 100 MB ⏎ 100 MB ⏎ 仅非计费网络自动恢复 ⏎ 同时运行多个任务 ⏎ 添加后前往传输页 ⏎ 关闭窗口时保护下载 ⏎ 减少装饰动画 ⏎ 加速服务器 ⏎ 未配置 ⏎ 可选。填了才会用它测速与分流，不填不影响下载 ⏎ https://你的服务器地址 ⏎ 保存 ⏎ 测试连接 ⏎ 需要一台自己的服务器：把 PAC 与探针文件放上去，地址填在这里。留空就是不用中转。 ⏎ 中转只用于 api.github.com 与小文本等「访问类」请求，不代理 Release 资产和仓库归档的下载——那会占满你的服务器带宽。 ⏎ 翻译 ⏎ 免密钥 ⏎ 说明卡片右上角的「翻译」固定使用这里选择的翻译源 ⏎ 翻译源
+内置公共翻译（免密钥）
+免密钥 ⏎ 无需 API Key，开箱即用。首选高速公共翻译接口，失败时自动降级到备用接口；网络异常时也会保留原文并给出提示。 ⏎ 保存并测试 ⏎ 清除翻译缓存（1 篇） ⏎ 术语表：未设置（可用于固定专有名词译法） ⏎ 编辑术语表 ⏎ API Key/Secret 保存在本机，并使用系统密钥加密（Windows DPAPI / Android Keystore）。使用在线翻译时，需要翻译的说明文本片段会发送给所选服务商；代码块、链接
+[13:22:33.476] uia round4-token-check-1 checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=False translationLabel=True keywordLabel=False tokenInvalid=True tokenStatus=False tokenCleared=False
+[13:22:33.518] shot round4-04-token-invalid.png bytes=273789
+[13:22:37.275] uia round4-token-cleared count=103 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据
+设置
+保存、下载、翻译与搜索选项都在这里，修改后立即生效。 ⏎ 恢复下载默认 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索设置项，例如：翻译、连接数、Token、主题、镜像 ⏎ 保存位置 ⏎ 下载 ⏎ 翻译 ⏎ AI 搜索 ⏎ 外观 ⏎ 镜像 ⏎ 关于 ⏎ 保存位置 ⏎ 手机与平板通过系统文件夹选择器授权，无需存储权限 ⏎ C:\Users\Shadow\Downloads ⏎ 选择文件夹 ⏎ 恢复默认 ⏎ 下载性能 ⏎ 线程会在多个镜像之间按实测速度加权分配 ⏎ 最大并发连接 ⏎ 32 ⏎ 连接越多越容易跑满带宽，也会消耗更多镜像配额。默认 32 线程，网络较差时适当降低。 ⏎ SHA-256 完整性校验 ⏎ 高精度测速 ⏎ 移动数据下载确认 ⏎ 确认阈值 ⏎ 100 MB ⏎ 100 MB ⏎ 仅非计费网络自动恢复 ⏎ 同时运行多个任务 ⏎ 添加后前往传输页 ⏎ 关闭窗口时保护下载 ⏎ 减少装饰动画 ⏎ 加速服务器 ⏎ 未配置 ⏎ 可选。填了才会用它测速与分流，不填不影响下载 ⏎ https://你的服务器地址 ⏎ 保存 ⏎ 测试连接 ⏎ 需要一台自己的服务器：把 PAC 与探针文件放上去，地址填在这里。留空就是不用中转。 ⏎ 中转只用于 api.github.com 与小文本等「访问类」请求，不代理 Release 资产和仓库归档的下载——那会占满你的服务器带宽。 ⏎ 翻译 ⏎ 免密钥 ⏎ 说明卡片右上角的「翻译」固定使用这里选择的翻译源 ⏎ 翻译源
+内置公共翻译（免密钥）
+免密钥 ⏎ 无需 API Key，开箱即用。首选高速公共翻译接口，失败时自动降级到备用接口；网络异常时也会保留原文并给出提示。 ⏎ 保存并测试 ⏎ 清除翻译缓存（1 篇） ⏎ 术语表：未设置（可用于固定专有名词译法） ⏎ 编辑术语表 ⏎ API Key/Secret 保存在本机，并使用系统密钥加密（Windows DPAPI / Android Keystore）。使用在线翻译时，需要翻译的说明文本片段会发送给所选服务商；代码块、链接
+[13:22:37.275] uia round4-token-cleared checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=False translationLabel=True keywordLabel=False tokenInvalid=False tokenStatus=False tokenCleared=False
+[13:22:38.769] shot round4-05-search-home.png bytes=264677
+[13:22:39.984] typed query chars=13 events=26
+[13:22:41.786] first sample i=1 t=1315ms state=关键词匹配 found=True cacheWarn=False
+[13:22:41.947] first sample i=2 t=1475ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.106] first sample i=3 t=1638ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.257] first sample i=4 t=1794ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.415] first sample i=5 t=1946ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.582] first sample i=6 t=2115ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.756] first sample i=7 t=2282ms state=关键词匹配 found=True cacheWarn=False
+[13:22:42.918] first sample i=8 t=2454ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.084] first sample i=9 t=2611ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.249] first sample i=10 t=2780ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.449] first sample i=11 t=2963ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.626] first sample i=12 t=3151ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.789] first sample i=13 t=3319ms state=关键词匹配 found=True cacheWarn=False
+[13:22:43.959] first sample i=14 t=3481ms state=翻译扩写 found=True cacheWarn=False
+[13:22:43.987] shot round4-06-first-translated.png bytes=261854
+[13:22:44.106] uia round4-ai-first-translated count=39 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索结果 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 返回搜索 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 清空输入 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 找到 60 个相关项目 · 按匹配度排序 ⏎ 翻译扩写：能下载视频的开源工具 ⏎ 下载 视频 开源 工具 ⏎ downloader video open source tool download videos ⏎ 启用 AI 理解（下载 533MB 模型） ⏎ 01
+chenak-a/VideoDownloader
+🐱‍💻VideoDownloader is an open source project created to install video or audio from different site
+5
+Python
+3 年前更新 ⏎ 下载源码 ZIP ⏎ 02
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新 ⏎ 下载源码 ZIP ⏎ 03
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新 ⏎ 下载源码 ZIP ⏎ 04
+studiopixelbloomcreations/PH-Content-Downloader-Version-Pro-2026
+PH Video Downloader — Open-source media scraper and download utility
+[13:22:44.107] uia round4-ai-first-translated checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=True translationLabel=True keywordLabel=False tokenInvalid=False tokenStatus=False tokenCleared=False
+[13:22:44.108] first translation label ms=3481
+[13:22:45.491] repeat sample i=1 t=635ms state=翻译扩写 found=True cacheWarn=False
+[13:22:45.520] shot round4-07-repeat-translated.png bytes=261860
+[13:22:45.666] uia round4-ai-repeat-translated count=39 text=FLUTTERVIEW ⏎ 墨取
+本地运行
+不上传数据 ⏎ 搜索 ⏎ 传输 ⏎ 加速 ⏎ 设置 ⏎ 搜索结果 ⏎ 项目搜索、仓库浏览、Release 资产与直链下载，一个入口完成。 ⏎ 返回搜索 ⏎ 搜索项目、用户、仓库或文件链接 ⏎ 清空输入 ⏎ 粘贴并搜索 ⏎ 搜索 ⏎ 保存到 C:\Users\Shadow\Downloads ⏎ 更改目录 ⏎ 找到 60 个相关项目 · 按匹配度排序 ⏎ 翻译扩写：能下载视频的开源工具 ⏎ 下载 视频 开源 工具 ⏎ downloader video open source tool download videos ⏎ 启用 AI 理解（下载 533MB 模型） ⏎ 01
+chenak-a/VideoDownloader
+🐱‍💻VideoDownloader is an open source project created to install video or audio from different site
+5
+Python
+3 年前更新 ⏎ 下载源码 ZIP ⏎ 02
+HeiSir2014/M3U8-Downloader
+M3U8-Downloader 支持多线程、断点续传、加密视频下载缓存。
+4.2k
+JavaScript
+1 年前更新 ⏎ 下载源码 ZIP ⏎ 03
+shibaFoss/AIO-Video-Downloader
+📥 Powerful Video/Audio Downloader for Android — Open Source, Ad-Free, and Built on yt-dlp for a Seamless, User-Centric Experience
+556
+Java
+25 天前更新 ⏎ 下载源码 ZIP ⏎ 04
+studiopixelbloomcreations/PH-Content-Downloader-Version-Pro-2026
+PH Video Downloader — Open-source media scraper and download utility
+[13:22:45.667] uia round4-ai-repeat-translated checks emptyHint=False netError=False cacheWarn=False quotaWarn=False foundCount=True translationLabel=True keywordLabel=False tokenInvalid=False tokenStatus=False tokenCleared=False
+[13:22:45.668] repeat translation label ms=635
+[13:22:48.187] app closed
+[13:22:48.187] done
