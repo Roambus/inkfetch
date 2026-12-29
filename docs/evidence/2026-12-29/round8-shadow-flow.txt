@@ -1,0 +1,19 @@
+[16:46:50.665] start user=Shadow session=34
+[16:46:50.873] launched pid=12212
+[16:47:01.506] 01-first typed chars=18 sent=36
+[16:47:02.781] 01-first t=1006ms tr=False kw=False refine=True found=False cacheWarn=False
+[16:47:04.904] 01-first t=3129ms tr=False kw=True refine=True found=True cacheWarn=False
+[16:47:05.421] 01-first t=3646ms tr=True kw=False refine=False found=True cacheWarn=False
+[16:47:06.366] 01-first RESULT translatedAt=3648ms finalAt=3649ms cacheWarn=False errorWarn=False found=找到 41 个相关项目
+[16:47:06.610] shot round8-win-01-first.png bytes=266702
+[16:47:06.876] uia round8-win-01-first count=39
+[16:47:09.384] 02-second typed chars=17 sent=34
+[16:47:10.592] 02-second t=941ms tr=False kw=False refine=True found=False cacheWarn=False
+[16:47:11.391] 02-second t=1739ms tr=True kw=False refine=False found=False cacheWarn=False
+[16:47:13.066] 02-second t=3415ms tr=True kw=False refine=False found=True cacheWarn=False
+[16:47:13.733] 02-second RESULT translatedAt=1741ms finalAt=3415ms cacheWarn=False errorWarn=False found=找到 44 个相关项目
+[16:47:13.768] shot round8-win-02-second.png bytes=270089
+[16:47:13.910] uia round8-win-02-second count=39
+[16:47:13.912] summary firstTranslated=3648ms firstFinal=3649ms secondTranslated=1741ms secondFinal=3415ms
+[16:47:13.915] closing pid=12212
+[16:47:15.921] done

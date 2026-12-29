@@ -1,0 +1,42 @@
+Round 8 — 2026-12-29 (InkFetch 自动迭代)
+
+改动:
+1) AI 搜索翻译扩写提速:
+   - TranslationService.translatePlainText 对 publicWeb 复用同一个 PublicWebTranslator 实例（按 timeout/maxAttempts 缓存，dispose 时释放），短文本扩写保留首选失败冷却、MyMemory 额度耗尽标记与搜狗页面会话。
+   - PublicWebTranslator 的短查询 900ms 快速对冲计时器到点时，若首选仍无结果即记录首选降级冷却（首选稍后成功仍会清除冷却），后续查询不再每次白等 900ms。
+2) 匿名 GitHub 搜索限流提示与错误链:
+   - gitHubApiGet 在所有通道均失败时保留 HTTP 失败响应（优先 403/429 限流响应），不再折叠成笼统网络错误。
+   - Discovery 对搜索接口使用准确文案：匿名 10 次/分钟，配置 Token 后 30 次/分钟；Token 已认证且限流时提示当前 Token 30 次/分钟已用尽；缓存回退提示“部分查询使用了缓存”；合并搜索全部失败时透传首个具体错误（不再只剩“搜索暂时不可用”）；非搜索接口/用户仓库提示核心额度 60/小时 vs 5000/小时。
+3) AI 搜索界面一致性:
+   - AppController.search 增加 finalPlanSelected：模型/翻译扩写最终计划一旦确定，即使最终检索尚未返回，迟到的启发式初版不得覆盖为“关键词匹配”，避免界面/结果闪回。真实 Shadow 测试修复前曾观测到 1260ms 翻译扩写 -> 2884ms 关键词匹配 -> 3319ms 翻译扩写；修复后 1741ms 翻译扩写后保持到 3415ms 最终结果。
+
+真实探针（主机，需真搜狗网络；Mock 强制 Google 1200ms 503 + MyMemory 429）:
+R8_BASELINE q1=1694ms q2=1617ms google=2 mymemory=2 sogouGet=2 sogouPost=2 out1=Help me find open-source tools for downloading videos out2=Find a command-line tool that can compress images in bulk
+R8_NEW q1=1507ms q2=470ms google=1 mymemory=1 sogouGet=1 sogouPost=2 out1=Help me find open-source tools for downloading videos out2=Find a command-line tool for batch image compression
+=> 第二条新鲜中文需求扩写 1617ms -> 470ms（-1147ms，约 -71%）；Google/MyMemory 请求各 2->1，搜狗页面 GET 2->1，POST 2 次不变。
+
+Windows ShadowDesk（账户 Shadow；会话 34，1000x700，--auto --clean）:
+- 修复前首测: 第2条查询 1260ms 翻译扩写 -> 2884ms 关键词匹配(40结果) -> 3319ms 翻译扩写(最终)，发现初版迟到覆盖。
+- 修复后复测（round8-flow.txt / round8-win-*.png）:
+  01-first: translatedAt=3648ms finalAt=3649ms found=找到 41 个相关项目 cacheWarn=False errorWarn=False
+  02-second: t=1739ms tr=True；t=3415ms tr=True found=找到 44 个相关项目；全程无回退关键词匹配 cacheWarn=False errorWarn=False
+- 已关闭 ShadowDesk，注销 Shadow 会话（会话 34），注销计划任务 InkFetchShadowRound8 / InkFetchShadowCloseR8；qwinsta 仅剩 console Just 会话 1；未触碰 session 1 用户进程（PID 33704/39956）。
+
+Android 真机（iQOO Neo5 V2055A / Android 14 / serial 1554556394009FR）:
+- round8 arm64 Release APK 75,176,279 字节（缺 release keystore 回退 debug 签名），KernelSU pm install -r 成功；lastUpdateTime=2026-12-29 16:48:48，versionName=3.4.0-beta.11。
+- 启动正常；输入 dart-lang/tools 搜索成功打开仓库详情页；点 README 翻译后出现“查看原文/展开”；点展开后出现“查看原文/收起”，无错误/格式重试。
+- 说明：手机系统 input text 不支持中文键入（NullPointerException），未在手机端复测两条新中文查询的扩写时间；手机端完成安装、启动、搜索、仓库详情、README 预览与全文展开验证。
+- 手机临时 /data/local/tmp/r8.apk 与 /sdcard/r8* 已删除。
+
+自动化验证:
+- flutter analyze --no-pub lib test: No issues found! (6.0s)
+- round8_iteration_test.dart 5 条 + ai_search_test.dart 21 条: 26 passed
+- 全量 flutter test --no-pub --concurrency=1: 986 passed, 3 skipped (4:17)；首次前台运行被工具 5 分钟上限在 steal_download_test 第 774 条处中断，后台重跑完整通过。
+- Windows scripts/build_windows_ninja.ps1: 48.5s，exe 16:46:41，576,000 字节
+- Android flutter build apk --release --target-platform android-arm64 --no-pub: 58.2s，75,176,279 字节
+
+遗留:
+- Android release keystore 仍缺失，APK 为 debug 签名回退。
+- 手机无法通过 ADB input text 输入中文，手机端新中文查询扩写耗时未复测；可在后续引入测试输入法或真机手动验证。
+- 搜狗网页接口为未公开协议，仍可能因改版需要重新抓取参数。
+- 全量测试默认并发在本机 Windows 偶发 OOM，仍使用 --concurrency=1。

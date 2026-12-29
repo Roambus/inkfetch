@@ -873,14 +873,27 @@ class _CachedJson {
   /// 回退到陈旧缓存时，上游失败是否由 GitHub API 限流/额度耗尽引起。
   final bool rateLimited;
 
+  /// 回退这次失败请求是否携带了用户 GitHub Token（仅直连通道会携带）。
+  final bool authenticated;
+
   const _CachedJson(
     this.value, {
     this.stale = false,
     this.fromCache = false,
     this.cachedAt,
     this.rateLimited = false,
+    this.authenticated = false,
   });
 }
+
+/// GitHub 搜索接口的限流提示：匿名 10 次/分钟，配置 Token 后 30 次/分钟。
+String _searchRateLimitMessage({required bool authenticated}) => authenticated
+    ? 'GitHub 搜索额度受限（当前 Token 的 30 次/分钟已用尽），部分查询使用了缓存；请稍后重试'
+    : 'GitHub 搜索额度受限（匿名 10 次/分钟，配置 Token 后 30 次/分钟），部分查询使用了缓存；可在「设置 → AI 搜索」填写 GitHub Token';
+
+String _searchRateLimitError({required bool authenticated}) => authenticated
+    ? 'GitHub 搜索额度受限（当前 Token 的 30 次/分钟已用尽），请稍后重试'
+    : 'GitHub 搜索额度受限（匿名 10 次/分钟）；可在「设置 → AI 搜索」填写 GitHub Token 提升到 30 次/分钟，或稍后重试';
 
 class _MemoryJsonEntry {
   final dynamic value;
@@ -1098,7 +1111,7 @@ class GitHubDiscovery {
       repositories: repos,
       warning: data.stale
           ? (data.rateLimited
-                ? 'GitHub API 额度受限，当前显示缓存搜索结果；可在「设置 → AI 搜索」填写 GitHub Token（匿名 60 次/小时，配置后 5000 次/小时）'
+                ? _searchRateLimitMessage(authenticated: data.authenticated)
                 : '网络暂时不可用，当前显示缓存搜索结果')
           : null,
       fromCache: data.fromCache,
@@ -1270,6 +1283,7 @@ class GitHubDiscovery {
     var fromCache = false;
     var stale = false;
     String? staleWarning;
+    String? firstQueryError;
     var succeeded = 0;
 
     void absorb(Iterable<GitHubRepository> repositories) {
@@ -1297,7 +1311,12 @@ class GitHubDiscovery {
                   bestMatch: true,
                 ),
               );
-            } catch (_) {
+            } catch (error) {
+              // 保留首个具体错误（尤其限流），全部查询失败时不再统一吞成
+              // “搜索暂时不可用”。
+              firstQueryError ??= error is DiscoveryException
+                  ? error.message
+                  : null;
               return (term: term, result: null); // 失败标记，与空结果区分开。
             }
           }(),
@@ -1343,7 +1362,7 @@ class GitHubDiscovery {
       }
     }
     if (succeeded == 0) {
-      throw const DiscoveryException('搜索暂时不可用，请稍后重试');
+      throw DiscoveryException(firstQueryError ?? '搜索暂时不可用，请稍后重试');
     }
     final wanted = displayQueries.isEmpty
         ? unique
@@ -1430,7 +1449,7 @@ class GitHubDiscovery {
       repositories: repos,
       warning: data.stale
           ? (data.rateLimited
-                ? 'GitHub API 额度受限，当前显示缓存仓库列表；可在「设置 → AI 搜索」填写 GitHub Token'
+                ? 'GitHub API 额度受限，当前显示缓存仓库列表；可在「设置 → AI 搜索」填写 GitHub Token（匿名 60 次/小时，配置后 5000 次/小时）'
                 : '网络暂时不可用，当前显示缓存仓库列表')
           : null,
       fromCache: data.fromCache,
@@ -2012,11 +2031,22 @@ class GitHubDiscovery {
               response.statusCode == 403 ||
               response.statusCode == 429 ||
               response.rateLimited,
+          authenticated: response.authenticated,
         );
       }
     }
     if (response.statusCode == 403 || response.statusCode == 429) {
-      throw const DiscoveryException('GitHub API 限流，已尝试代理；请稍后重试');
+      if (response.rateLimited && path.startsWith('/search/')) {
+        throw DiscoveryException(
+          _searchRateLimitError(authenticated: response.authenticated),
+        );
+      }
+      if (response.rateLimited && !response.authenticated) {
+        throw const DiscoveryException(
+          'GitHub API 额度受限（匿名 60 次/小时）；可在「设置 → AI 搜索」填写 GitHub Token 提升到 5000 次/小时，或稍后重试',
+        );
+      }
+      throw const DiscoveryException('GitHub API 额度受限或请求被拒绝，请稍后重试');
     }
     if (response.statusCode == 404) {
       throw const DiscoveryException('没有找到对应的用户、仓库或公开内容');

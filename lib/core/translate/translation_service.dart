@@ -45,6 +45,13 @@ class TranslationService {
 
   TranslationEngine? _offlineEngine;
   Future<TranslationEngine>? _offlineEngineFuture;
+  /// 短文本扩写（AI 搜索把中文需求翻成英文关键词）复用的公共翻译引擎。
+  ///
+  /// 每次 `translatePlainText` 都新建引擎会丢掉首选失败冷却、MyMemory
+  /// 额度耗尽标记与搜狗会话，导致同一会话里每次搜索都重复等待首选对冲、
+  /// 重复请求已失效的额度并重新抓取搜狗页面参数。
+  TranslationEngine? _plainTextEngine;
+  String? _plainTextEngineKey;
   final Map<String, _RunningTranslation> _inFlight = {};
 
   TranslationService({
@@ -568,15 +575,27 @@ class TranslationService {
     // 到 MyMemory，避免 3 次重试 × 长超时把搜索扩写拖到几十秒。
     final factory = apiEngineFactory;
     final TranslationEngine engine;
+    var disposeEngine = true;
     if (factory != null) {
       engine = factory(settings);
     } else if (settings.provider == TranslationProvider.publicWeb) {
-      engine = PublicWebTranslator(
-        settings,
-        client: apiClient,
-        timeout: timeout,
-        maxAttempts: maxAttempts,
-      );
+      final key = 'publicWeb|${timeout.inMilliseconds}|$maxAttempts';
+      final existing = _plainTextEngine;
+      if (existing != null && _plainTextEngineKey == key) {
+        engine = existing;
+      } else {
+        if (existing != null) unawaited(existing.dispose());
+        engine = PublicWebTranslator(
+          settings,
+          client: apiClient,
+          timeout: timeout,
+          maxAttempts: maxAttempts,
+        );
+        _plainTextEngine = engine;
+        _plainTextEngineKey = key;
+      }
+      // 引擎常驻复用，由 dispose() 统一释放；不能在这里每次关闭。
+      disposeEngine = false;
     } else {
       engine = createApiEngine(
         settings,
@@ -593,7 +612,7 @@ class TranslationService {
       );
       return output.isEmpty ? '' : output.first;
     } finally {
-      await engine.dispose();
+      if (disposeEngine) await engine.dispose();
     }
   }
 
@@ -637,6 +656,10 @@ class TranslationService {
 
   void dispose() {
     resetOfflineEngine();
+    final plainTextEngine = _plainTextEngine;
+    _plainTextEngine = null;
+    _plainTextEngineKey = null;
+    if (plainTextEngine != null) unawaited(plainTextEngine.dispose());
     modelManager.dispose();
   }
 }

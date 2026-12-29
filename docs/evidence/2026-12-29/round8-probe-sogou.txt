@@ -1,0 +1,5 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/r8_probe_test.dart
+00:00 +0: r8 probe: engine reuse with real sogou
+Shell: R8_BASELINE q1=1694ms q2=1617ms google=2 mymemory=2 sogouGet=2 sogouPost=2 out1=Help me find open-source tools for downloading videos out2=Find a command-line tool that can compress images in bulk
+Shell: R8_NEW q1=1507ms q2=470ms google=1 mymemory=1 sogouGet=1 sogouPost=2 out1=Help me find open-source tools for downloading videos out2=Find a command-line tool for batch image compression
+00:06 +1: All tests passed!

@@ -476,7 +476,15 @@ class PublicWebTranslator extends _HttpTranslator {
       return completer.future;
     }
 
-    timer = Timer(hedgeDelay, startFallback);
+    timer = Timer(hedgeDelay, () {
+      // 短查询扩写（900ms 快速对冲）到点仍没有首选结果，说明首选在当前
+      // 网络下明显卡顿或不可达：记录冷却，让同一引擎后续查询直接走备用，
+      // 不再每次搜索都白等一次对冲。若首选稍后成功返回，会清除冷却。
+      if (hedgeDelay == _fastHedgeDelay && !_isAborted) {
+        _markPrimaryFailure();
+      }
+      startFallback();
+    });
     _googleBatch(texts, sourceLang: sourceLang, target: target).then(
       (values) {
         if (!_isValidOutput(texts, values)) {

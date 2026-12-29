@@ -1,0 +1,28 @@
+00:00 +0: loading E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart
+00:00 +0: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 最终翻译扩写计划确定后，迟到的关键词初版不会覆盖界面来源与结果
+00:00 +1: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 意图识别入口判断 中文自然语言进入 AI 搜索，链接与搜索语法不走 AI
+00:00 +2: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 短文本扩写复用公共翻译引擎，后续查询沿用冷却、额度耗尽标记与搜狗会话
+00:00 +3: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 短文本扩写复用公共翻译引擎，后续查询沿用冷却、额度耗尽标记与搜狗会话
+00:00 +4: E:/Desktop/octofetch_flutter/test/ai_search_test.dart: 启发式规划 明确指定编程语言时追加 language 限定符
+00:00 +5: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +6: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +7: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +8: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +9: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +10: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +11: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +12: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +13: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +14: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +15: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +16: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +17: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +18: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +19: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +20: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +21: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +22: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:00 +23: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 扩写首选线路卡住时，快速对冲到点记录冷却，后续查询直接走备用
+00:01 +24: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流且无缓存时，合并搜索保留明确的搜索额度提示而不是笼统不可用
+00:01 +25: E:/Desktop/octofetch_flutter/test/round8_iteration_test.dart: 匿名限流回退陈旧缓存时，提示准确的搜索额度与缓存来源
+00:01 +26: All tests passed!

@@ -267,6 +267,7 @@ Future<GitHubApiResponse> gitHubApiGet(
   var proxiesStarted = false;
   var pending = 0;
   final errors = <String>[];
+  GitHubApiResponse? lastHttpFailure;
   Timer? hedgeTimer;
 
   void settle(GitHubApiResponse response) {
@@ -274,6 +275,25 @@ Future<GitHubApiResponse> gitHubApiGet(
     settled = true;
     hedgeTimer?.cancel();
     completer.complete(response);
+  }
+
+  // 所有通道都失败时，优先把 HTTP 失败响应（尤其是 403/429 限流）交回
+  // 上层，而不是一律折叠成「网络不可用」；否则搜索页无法区分匿名额度
+  // 耗尽与断网，也无法给出填写 Token 的可操作提示。
+  void settleAllFailed() {
+    final httpFailure = lastHttpFailure;
+    if (httpFailure != null) {
+      settle(httpFailure);
+      return;
+    }
+    settle(
+      GitHubApiResponse(
+        networkError: errors.isEmpty
+            ? 'GitHub 与备用通道均不可用'
+            : errors.join('；'),
+        directFailed: true,
+      ),
+    );
   }
 
   late void Function(GitHubApiResponse) handle;
@@ -289,28 +309,12 @@ Future<GitHubApiResponse> gitHubApiGet(
         onError: (Object error) {
           pending--;
           errors.add('$error');
-          if (pending <= 0) {
-            settle(
-              GitHubApiResponse(
-                networkError: errors.isEmpty
-                    ? 'GitHub 与备用通道均不可用'
-                    : errors.join('；'),
-                directFailed: true,
-              ),
-            );
-          }
+          if (pending <= 0) settleAllFailed();
         },
       );
     }
     // 没有代理可用（列表为空）时直接收尾。
-    if (pending == 0 && !settled) {
-      settle(
-        GitHubApiResponse(
-          networkError: errors.isEmpty ? 'GitHub 与备用通道均不可用' : errors.join('；'),
-          directFailed: true,
-        ),
-      );
-    }
+    if (pending == 0 && !settled) settleAllFailed();
   }
 
   handle = (GitHubApiResponse response) {
@@ -328,6 +332,11 @@ Future<GitHubApiResponse> gitHubApiGet(
     if (response.networkError != null) {
       if (!response.viaProxy) _lastDirectFailureAt = DateTime.now();
       errors.add(response.networkError!);
+    } else if (response.statusCode != null) {
+      if (lastHttpFailure == null ||
+          (response.rateLimited && !lastHttpFailure!.rateLimited)) {
+        lastHttpFailure = response;
+      }
     }
     if (response.statusCode != null &&
         response.statusCode != 403 &&
@@ -339,14 +348,7 @@ Future<GitHubApiResponse> gitHubApiGet(
     // 可重试失败（403/429/5xx）：立即启动代理对冲；403 的限流也可由
     // 代理的服务端额度恢复。
     if (!proxiesStarted) startProxies();
-    if (pending <= 0) {
-      settle(
-        GitHubApiResponse(
-          networkError: errors.isEmpty ? 'GitHub 与备用通道均不可用' : errors.join('；'),
-          directFailed: true,
-        ),
-      );
-    }
+    if (pending <= 0) settleAllFailed();
   };
 
   pending = 1;
@@ -358,16 +360,7 @@ Future<GitHubApiResponse> gitHubApiGet(
       pending--;
       errors.add('$error');
       if (!proxiesStarted) startProxies();
-      if (pending <= 0) {
-        settle(
-          GitHubApiResponse(
-            networkError: errors.isEmpty
-                ? 'GitHub 与备用通道均不可用'
-                : errors.join('；'),
-            directFailed: true,
-          ),
-        );
-      }
+      if (pending <= 0) settleAllFailed();
     },
   );
   return completer.future;

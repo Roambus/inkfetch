@@ -1581,6 +1581,7 @@ class AppController extends ChangeNotifier {
     bool active() => !_disposed && seq == _searchSeq;
     final initialPlan = heuristicPlan(query);
     var finalApplied = false;
+    var finalPlanSelected = false;
     var provisionalShown = false;
     var phaseText = '正在理解需求…';
 
@@ -1597,7 +1598,10 @@ class AppController extends ChangeNotifier {
           aiPlan: initialPlan,
         )
         .then<DiscoveryResult?>((result) {
-          if (!active() || finalApplied) return result;
+          // 一旦最终计划（模型/翻译扩写）已确定，即使最终检索尚未返回，
+          // 也不能让迟到的启发式初版把「翻译扩写/模型理解」标签与结果
+          // 覆盖回「关键词匹配」，否则界面会来回闪烁。
+          if (!active() || finalPlanSelected) return result;
           provisionalShown = true;
           discoveryResult = result.withAiPlan(
             intent: initialPlan.intent,
@@ -1641,6 +1645,7 @@ class AppController extends ChangeNotifier {
         }
       }
 
+      finalPlanSelected = true;
       final usedModel = plan.source == 'model';
       final facetLabels = plan.displayQueries;
       if (usedModel) {
