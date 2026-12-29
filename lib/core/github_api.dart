@@ -159,6 +159,42 @@ class GitHubApiResponse {
   }
 }
 
+/// 把 `/rate_limit` 的响应转成设置页可读的 Token 验证结果。
+///
+/// 验证请求本身不消耗 GitHub API 额度；成功时展示当前 Token 对应的核心与
+/// 搜索限额，401 明确提示 Token 无效，网络失败则说明无法连接直连。
+String describeGitHubTokenCheck(GitHubApiResponse response) {
+  if (response.networkError != null && response.networkError!.isNotEmpty) {
+    return '无法连接 api.github.com：${response.networkError}';
+  }
+  if (response.statusCode == 401) {
+    return 'Token 无效或已过期，请检查是否复制完整';
+  }
+  if (!response.ok) {
+    return '验证失败（HTTP ${response.statusCode ?? '未知'}），请稍后重试';
+  }
+  final json = response.json;
+  final resources = json is Map ? json['resources'] : null;
+  if (resources is! Map) return 'Token 验证成功，但返回的额度信息无法解析';
+  String? quota(String key, String unit) {
+    final item = resources[key];
+    if (item is! Map) return null;
+    final limit = item['limit'];
+    final remaining = item['remaining'];
+    if (limit is! num || remaining is! num) return null;
+    return '$remaining/${limit.toInt()} $unit';
+  }
+
+  final core = quota('core', '次/小时');
+  final search = quota('search', '次/分钟');
+  final parts = [
+    if (core != null) '核心 $core',
+    if (search != null) '搜索 $search',
+  ];
+  if (parts.isEmpty) return 'Token 验证成功';
+  return 'Token 有效 · ${parts.join(' · ')}';
+}
+
 /// 访问 GitHub API 的选项。
 class GitHubApiOptions {
   /// 单次请求超时。
@@ -248,23 +284,23 @@ Future<GitHubApiResponse> gitHubApiGet(
     hedgeTimer?.cancel();
     for (final prefix in kGitHubApiProxyPrefixes) {
       pending++;
-      _get(
-        '$prefix$directUrl',
-        options,
-        headers,
-        viaProxy: true,
-      ).then(handle, onError: (Object error) {
-        pending--;
-        errors.add('$error');
-        if (pending <= 0) {
-          settle(
-            GitHubApiResponse(
-              networkError: errors.isEmpty ? 'GitHub 与备用通道均不可用' : errors.join('；'),
-              directFailed: true,
-            ),
-          );
-        }
-      });
+      _get('$prefix$directUrl', options, headers, viaProxy: true).then(
+        handle,
+        onError: (Object error) {
+          pending--;
+          errors.add('$error');
+          if (pending <= 0) {
+            settle(
+              GitHubApiResponse(
+                networkError: errors.isEmpty
+                    ? 'GitHub 与备用通道均不可用'
+                    : errors.join('；'),
+                directFailed: true,
+              ),
+            );
+          }
+        },
+      );
     }
     // 没有代理可用（列表为空）时直接收尾。
     if (pending == 0 && !settled) {
@@ -316,19 +352,24 @@ Future<GitHubApiResponse> gitHubApiGet(
   pending = 1;
   final hedgeDelay = options.hedgeDelay ?? _defaultHedgeDelay();
   hedgeTimer = Timer(hedgeDelay, startProxies);
-  _get(directUrl, options, headers).then(handle, onError: (Object error) {
-    pending--;
-    errors.add('$error');
-    if (!proxiesStarted) startProxies();
-    if (pending <= 0) {
-      settle(
-        GitHubApiResponse(
-          networkError: errors.isEmpty ? 'GitHub 与备用通道均不可用' : errors.join('；'),
-          directFailed: true,
-        ),
-      );
-    }
-  });
+  _get(directUrl, options, headers).then(
+    handle,
+    onError: (Object error) {
+      pending--;
+      errors.add('$error');
+      if (!proxiesStarted) startProxies();
+      if (pending <= 0) {
+        settle(
+          GitHubApiResponse(
+            networkError: errors.isEmpty
+                ? 'GitHub 与备用通道均不可用'
+                : errors.join('；'),
+            directFailed: true,
+          ),
+        );
+      }
+    },
+  );
   return completer.future;
 }
 
@@ -371,10 +412,7 @@ Future<GitHubApiResponse> _get(
     }
     final response = await request.close().timeout(options.timeout);
     final status = response.statusCode;
-    final rateRemaining = _intHeader(
-      response.headers,
-      'x-ratelimit-remaining',
-    );
+    final rateRemaining = _intHeader(response.headers, 'x-ratelimit-remaining');
     final rateLimit = _intHeader(response.headers, 'x-ratelimit-limit');
     final rateResetEpoch = _intHeader(response.headers, 'x-ratelimit-reset');
     final rateResource = response.headers.value('x-ratelimit-resource');

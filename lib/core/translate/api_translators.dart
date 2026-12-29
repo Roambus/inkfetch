@@ -79,11 +79,16 @@ abstract class _HttpTranslator
   final TranslationSettings settings;
   final http.Client? _injectedClient;
   final Duration? timeout;
+  final int maxAttempts;
   http.Client? _ownedClient;
   bool _aborted = false;
 
-  _HttpTranslator(this.settings, {http.Client? client, this.timeout})
-    : _injectedClient = client;
+  _HttpTranslator(
+    this.settings, {
+    http.Client? client,
+    this.timeout,
+    this.maxAttempts = 3,
+  }) : _injectedClient = client;
 
   http.Client get _client =>
       _injectedClient ?? (_ownedClient ??= http.Client());
@@ -141,18 +146,17 @@ abstract class _HttpTranslator
   Future<http.Response> _send(
     Future<http.Response> Function(http.Client client) call,
   ) async {
-    const maxAttempts = 3;
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    final attempts = maxAttempts < 1 ? 1 : maxAttempts;
+    for (var attempt = 0; attempt < attempts; attempt++) {
       if (_aborted) _throwAborted();
       try {
-        final response = await call(
-          _client,
-        ).timeout(timeout ?? const Duration(seconds: 10));
+        final response = await call(_client)
+            .timeout(timeout ?? const Duration(seconds: 10));
         if (_aborted) _throwAborted();
         final status = response.statusCode;
         final retryable =
             status == 429 || status == 502 || status == 503 || status == 504;
-        if (retryable && attempt < maxAttempts - 1) {
+        if (retryable && attempt < attempts - 1) {
           await Future<void>.delayed(
             _retryDelay(response.headers['retry-after'], attempt),
           );
@@ -161,21 +165,21 @@ abstract class _HttpTranslator
         return response;
       } on TimeoutException {
         if (_aborted) _throwAborted();
-        if (attempt < maxAttempts - 1) {
+        if (attempt < attempts - 1) {
           await Future<void>.delayed(_backoff(attempt));
           continue;
         }
         throw const TranslationException('翻译服务请求超时，请检查网络或稍后重试');
       } on SocketException {
         if (_aborted) _throwAborted();
-        if (attempt < maxAttempts - 1) {
+        if (attempt < attempts - 1) {
           await Future<void>.delayed(_backoff(attempt));
           continue;
         }
         throw const TranslationException('无法连接翻译服务，请检查网络或服务地址');
       } on http.ClientException catch (error) {
         if (_aborted) _throwAborted();
-        if (attempt < maxAttempts - 1) {
+        if (attempt < attempts - 1) {
           await Future<void>.delayed(_backoff(attempt));
           continue;
         }
@@ -257,7 +261,12 @@ abstract class _HttpTranslator
 ///   2. 失败时自动降级到 MyMemory 公共接口（自动按 450 字符切段）；
 ///   3. 支持取消令牌中止在途请求，与其它在线渠道共用重试/超时逻辑。
 class PublicWebTranslator extends _HttpTranslator {
-  PublicWebTranslator(super.settings, {super.client, super.timeout});
+  PublicWebTranslator(
+    super.settings, {
+    super.client,
+    super.timeout,
+    super.maxAttempts,
+  });
 
   static const int _maxBatchItems = 8;
   static const int _maxBatchChars = 1600;
@@ -297,10 +306,7 @@ class PublicWebTranslator extends _HttpTranslator {
       jobs.add(() async {
         final parts = <String>[];
         for (var offset = 0; offset < chunks.length; offset += 6) {
-          final window = chunks.sublist(
-            offset,
-            min(offset + 6, chunks.length),
-          );
+          final window = chunks.sublist(offset, min(offset + 6, chunks.length));
           try {
             parts.addAll(
               await _googleBatch(window, sourceLang: source, target: target),
@@ -336,27 +342,23 @@ class PublicWebTranslator extends _HttpTranslator {
     if (current.isNotEmpty) groups.add(current);
     if (groups.isNotEmpty) {
       jobs.add(
-        _mapConcurrently(
-          groups,
-          (indices) async {
-            final groupTexts = [for (final index in indices) texts[index]];
-            try {
-              return await _googleBatch(
-                groupTexts,
-                sourceLang: source,
-                target: target,
-              );
-            } catch (_) {
-              if (_isAborted) rethrow;
-              return _mapConcurrently(
-                groupTexts,
-                (text) => _myMemory(text, sourceLang: source, target: target),
-                concurrency: 3,
-              );
-            }
-          },
-          concurrency: 2,
-        ).then((translatedGroups) {
+        _mapConcurrently(groups, (indices) async {
+          final groupTexts = [for (final index in indices) texts[index]];
+          try {
+            return await _googleBatch(
+              groupTexts,
+              sourceLang: source,
+              target: target,
+            );
+          } catch (_) {
+            if (_isAborted) rethrow;
+            return _mapConcurrently(
+              groupTexts,
+              (text) => _myMemory(text, sourceLang: source, target: target),
+              concurrency: 3,
+            );
+          }
+        }, concurrency: 2).then((translatedGroups) {
           for (var g = 0; g < groups.length; g++) {
             final indices = groups[g];
             final translated = translatedGroups[g];
@@ -396,9 +398,7 @@ class PublicWebTranslator extends _HttpTranslator {
       ),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw TranslationException(
-        '内置公共翻译暂时不可用（HTTP ${response.statusCode}）',
-      );
+      throw TranslationException('内置公共翻译暂时不可用（HTTP ${response.statusCode}）');
     }
     final Object? decoded;
     try {
@@ -423,12 +423,16 @@ class PublicWebTranslator extends _HttpTranslator {
     if (text.trim().isEmpty) return text;
     final chunks = _splitText(text, _maxMyMemoryChunk);
     final out = <String>[];
-    final source = sourceLang == 'auto' ? 'en' : _webLang(sourceLang);
     for (final chunk in chunks) {
       if (chunk.trim().isEmpty) {
         out.add(chunk);
         continue;
       }
+      // MyMemory 不支持 auto 源语言；以前一律写成 en，导致中文查询在
+      // 首选线路失败、降级备用线路时被当成 en→en，译文质量直接失效。
+      final source = sourceLang == 'auto'
+          ? (_hasHan(chunk) ? 'zh-CN' : 'en')
+          : _webLang(sourceLang);
       final uri = Uri.https('api.mymemory.translated.net', '/get', {
         'q': chunk,
         'langpair': '$source|$target',
@@ -455,9 +459,15 @@ class PublicWebTranslator extends _HttpTranslator {
     return out.join();
   }
 
+  static bool _hasHan(String text) =>
+      RegExp(r'[\u3400-\u4DBF\u4E00-\u9FFF]').hasMatch(text);
+
   static String _webLang(String lang) {
     final lower = lang.trim().toLowerCase();
-    if (lower.isEmpty || lower == 'zh' || lower == 'zh-cn' || lower == 'zh-hans') {
+    if (lower.isEmpty ||
+        lower == 'zh' ||
+        lower == 'zh-cn' ||
+        lower == 'zh-hans') {
       return 'zh-CN';
     }
     if (lower == 'zh-tw' || lower == 'zh-hant') return 'zh-TW';
@@ -1076,16 +1086,13 @@ class OpenAiCompatibleTranslator extends _HttpTranslator {
       // 批量解析失败时退化为逐条请求，保证结果可恢复。
     }
     // 批量失败时并发 4 条逐条兜底，不再串行排队。
-    return _mapConcurrently(
-      texts,
-      (text) async {
-        final single = await _requestBatch([text]);
-        if (single.length != 1) {
-          throw const TranslationException('OpenAI 兼容接口返回结果数量不正确');
-        }
-        return single.single;
-      },
-    );
+    return _mapConcurrently(texts, (text) async {
+      final single = await _requestBatch([text]);
+      if (single.length != 1) {
+        throw const TranslationException('OpenAI 兼容接口返回结果数量不正确');
+      }
+      return single.single;
+    });
   }
 
   Uri get _endpoint {

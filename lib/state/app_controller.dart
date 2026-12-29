@@ -385,6 +385,10 @@ class AppController extends ChangeNotifier {
   /// AI 搜索：模型理解/检索阶段进行中。
   bool aiSearching = false;
 
+  /// GitHub Token 在线验证状态（设置页展示）。
+  bool verifyingGitHubToken = false;
+  String? githubTokenVerification;
+
   /// 搜索进行中的阶段提示，例如“正在理解需求…”“已拆出 X/Y · 正在检索…”。
   String searchPhaseMessage = '';
   int _searchSeq = 0;
@@ -4373,9 +4377,39 @@ class AppController extends ChangeNotifier {
     final token = value.trim();
     if (settings.githubToken == token) return;
     settings.githubToken = token;
+    githubTokenVerification = null;
     setGitHubApiToken(token);
     await _store.saveSettings(settings);
     _safeNotify();
+  }
+
+  /// 验证当前保存的 GitHub Token：直连 `/rate_limit`（不消耗额度），
+  /// 返回可读的额度或错误提示。故意不走代理，确保 Token 只发给 GitHub。
+  Future<void> verifyGitHubToken() async {
+    if (verifyingGitHubToken) return;
+    if (settings.githubToken.trim().isEmpty) {
+      githubTokenVerification = '请先填写并保存 GitHub Token';
+      _safeNotify();
+      return;
+    }
+    verifyingGitHubToken = true;
+    githubTokenVerification = null;
+    _safeNotify();
+    try {
+      final response = await gitHubApiGet(
+        '/rate_limit',
+        options: const GitHubApiOptions(
+          allowProxyFallback: false,
+          timeout: Duration(seconds: 8),
+        ),
+      );
+      githubTokenVerification = describeGitHubTokenCheck(response);
+    } catch (error) {
+      githubTokenVerification = '验证失败：$error';
+    } finally {
+      verifyingGitHubToken = false;
+      _safeNotify();
+    }
   }
 
   Future<void> resetDownloadSettings() async {

@@ -27,6 +27,12 @@ class TranslationController extends ChangeNotifier {
   OfflineDownloadCancelToken? _modelCancelToken;
   bool _downloading = false;
 
+  /// 搜索需求→英文关键词的扩写记忆与并发合并。
+  /// 同一句中文重复搜索时直接命中，不再重新请求公共翻译接口。
+  static const String _queryExpansionSignature = 'query-expand|auto->en';
+  final Map<String, String> _queryExpansionMemory = {};
+  final Map<String, Future<String?>> _queryExpansionInFlight = {};
+
   /// 测试可强制模拟移动端；默认按真实运行平台判断。
   final bool? mobileOverride;
 
@@ -124,9 +130,7 @@ class TranslationController extends ChangeNotifier {
     await ensureLoaded();
     if (settings.provider == TranslationProvider.offline) {
       if (isMobile) {
-        throw const TranslationException(
-          '移动端已移除本地离线翻译，请改用内置公共翻译',
-        );
+        throw const TranslationException('移动端已移除本地离线翻译，请改用内置公共翻译');
       }
       if (!await _modelManager.isReady()) {
         // 不再在点「翻译」时静默下载 1.3GB 模型；必须由用户在设置页
@@ -150,21 +154,58 @@ class TranslationController extends ChangeNotifier {
 
   /// 模型不可用时，用内置在线翻译把用户需求翻成英文短语，供 AI 搜索扩写
   /// 关键词；仅内置免密钥渠道支持，失败或超时返回 null（不阻塞搜索）。
+  ///
+  /// 结果按原文缓存到翻译记忆（进程内 + 磁盘），同一句需求再次搜索时
+  /// 零网络、零等待；并发重复请求合并为一次在途请求，避免重复消耗额度。
   Future<String?> translateQueryToEnglish(String query) async {
+    final trimmedQuery = query.trim();
+    if (trimmedQuery.isEmpty) return null;
     try {
       await ensureLoaded();
       if (settings.provider != TranslationProvider.publicWeb) return null;
       if (settings.validationError() != null) return null;
+      final cached = _queryExpansionMemory[trimmedQuery];
+      if (cached != null && cached.isNotEmpty) return cached;
+      try {
+        final stored = await _cache.getParagraph(
+          _queryExpansionSignature,
+          trimmedQuery,
+        );
+        if (stored != null && stored.trim().isNotEmpty) {
+          _queryExpansionMemory[trimmedQuery] = stored.trim();
+          return stored.trim();
+        }
+      } catch (_) {}
+      final pending = _queryExpansionInFlight[trimmedQuery];
+      if (pending != null) return await pending;
+      final future = _translateQueryFresh(trimmedQuery);
+      _queryExpansionInFlight[trimmedQuery] = future;
+      return await future;
+    } catch (_) {
+      return null;
+    } finally {
+      _queryExpansionInFlight.remove(trimmedQuery);
+    }
+  }
+
+  Future<String?> _translateQueryFresh(String query) async {
+    try {
       final translated = await service
           .translatePlainText(
             text: query,
             settings: settings,
             sourceLang: 'auto',
             targetLang: 'en',
+            // 单次快速尝试：首选线路失败后立即走备用线路，总耗时仍受控。
+            timeout: const Duration(milliseconds: 3500),
+            maxAttempts: 1,
           )
-          .timeout(const Duration(seconds: 4));
+          .timeout(const Duration(seconds: 8));
       final trimmed = translated.trim();
-      return trimmed.isEmpty ? null : trimmed;
+      if (trimmed.isEmpty) return null;
+      _queryExpansionMemory[query] = trimmed;
+      unawaited(_cache.putParagraph(_queryExpansionSignature, query, trimmed));
+      return trimmed;
     } catch (_) {
       return null;
     }
@@ -277,7 +318,11 @@ class TranslationController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> clearCache() => _cache.clear();
+  Future<void> clearCache() {
+    _queryExpansionMemory.clear();
+    _queryExpansionInFlight.clear();
+    return _cache.clear();
+  }
 
   Future<int> cacheCount() => _cache.count();
 

@@ -7,13 +7,21 @@ plugins {
 }
 
 // 发布签名从 android/key.properties 读取（该文件不提交到仓库）。
-// 缺少该文件时回退到 debug 签名，保证本地 `flutter run --release` 仍可用。
+// 缺少该文件、或其中指向的 keystore 已随项目迁移/丢失时回退到 debug 签名，
+// 保证本地 `flutter run --release` 与测试构建仍可用，而不会被
+// validateSigningRelease 直接卡死。
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
+var configuredStoreFile: File? = null
+if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    val storePath = keystoreProperties.getProperty("storeFile")?.trim()
+    if (!storePath.isNullOrEmpty()) {
+        configuredStoreFile = file(storePath)
+    }
 }
+val releaseStoreFile = configuredStoreFile?.takeIf { it.exists() }
+val hasReleaseKeystore = releaseStoreFile != null
 
 android {
     namespace = "app.inkfetch.downloader"
@@ -39,7 +47,7 @@ android {
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storeFile = releaseStoreFile
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")

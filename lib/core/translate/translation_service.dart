@@ -358,9 +358,8 @@ class TranslationService {
       final tokens = <String, String>{};
       var tokenIndex = 0;
       for (final (source, target, caseSensitive) in terms) {
-        final isWordLike = RegExp(
-          r'^[A-Za-z0-9_][A-Za-z0-9_ .+\-]*$',
-        ).hasMatch(source);
+        final isWordLike = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_ .+\-]*$')
+            .hasMatch(source);
         final pattern = isWordLike
             ? RegExp(
                 '(?<![A-Za-z0-9_])${RegExp.escape(source)}(?![A-Za-z0-9_])',
@@ -557,13 +556,35 @@ class TranslationService {
     required TranslationSettings settings,
     String sourceLang = 'auto',
     String targetLang = 'en',
+    Duration timeout = const Duration(seconds: 10),
+    int maxAttempts = 3,
   }) async {
     if (!settings.provider.isOnline) {
       throw const TranslationException('离线翻译不支持短文本关键词扩写');
     }
     final error = settings.validationError();
     if (error != null) throw TranslationException(error);
-    final engine = _buildOnlineEngine(settings, settings.provider);
+    // 内置公共翻译可以针对短查询关闭多次重试：首选线路失败时立刻降级
+    // 到 MyMemory，避免 3 次重试 × 长超时把搜索扩写拖到几十秒。
+    final factory = apiEngineFactory;
+    final TranslationEngine engine;
+    if (factory != null) {
+      engine = factory(settings);
+    } else if (settings.provider == TranslationProvider.publicWeb) {
+      engine = PublicWebTranslator(
+        settings,
+        client: apiClient,
+        timeout: timeout,
+        maxAttempts: maxAttempts,
+      );
+    } else {
+      engine = createApiEngine(
+        settings,
+        provider: settings.provider,
+        client: apiClient,
+        timeout: timeout,
+      );
+    }
     try {
       final output = await engine.translate(
         [text],

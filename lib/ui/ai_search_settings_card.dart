@@ -69,6 +69,23 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
     }
   }
 
+  Future<void> _verifyToken() async {
+    if (_savingToken || widget.controller.verifyingGitHubToken) return;
+    final entered = _tokenController.text.trim();
+    if (entered != widget.controller.settings.githubToken) {
+      setState(() => _savingToken = true);
+      try {
+        await widget.controller.setGitHubToken(entered);
+      } catch (_) {
+        widget.controller.notify('保存 GitHub Token 失败');
+        return;
+      } finally {
+        if (mounted) setState(() => _savingToken = false);
+      }
+    }
+    await widget.controller.verifyGitHubToken();
+  }
+
   void _onChanged() {
     if (!mounted) return;
     setState(() {});
@@ -245,8 +262,9 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
           const SizedBox(height: 9),
           Text(
             '点击搜索后立即用内置关键词规则出结果；模型在后台分析意图，'
-            '用更准的中英文关键词补充检索，结果合并去重并按 star 排序。'
-            '未下载模型时规则匹配同样可用，仅意图理解略弱。'
+            '用更准的中英文关键词补充检索，并按相关度与意图约束重排。'
+            '未下载模型时先用字面关键词，再用内置公共翻译扩写英文关键词，'
+            '仅意图理解略弱。'
             '模型基于阿里通义 Qwen3.5-0.8B（Apache-2.0），来自 InkFetch 的 '
             'GitHub Release 附件，下载后校验 SHA-256；推理优先使用 GPU，'
             '不可用时自动回退 CPU。',
@@ -257,11 +275,7 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
           const SizedBox(height: 12),
           Row(
             children: [
-              Icon(
-                Icons.key_rounded,
-                size: 16,
-                color: palette.muted,
-              ),
+              Icon(Icons.key_rounded, size: 16, color: palette.muted),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -306,6 +320,51 @@ class _AiSearchSettingsCardState extends State<AiSearchSettingsCard> {
                 onPressed: _savingToken ? null : _saveToken,
                 child: Text(_savingToken ? '保存中…' : '保存 Token'),
               ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('github-token-test'),
+                onPressed:
+                    _savingToken || widget.controller.verifyingGitHubToken
+                    ? null
+                    : _verifyToken,
+                icon: widget.controller.verifyingGitHubToken
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.verified_user_outlined, size: 17),
+                label: Text(
+                  widget.controller.verifyingGitHubToken ? '正在验证…' : '验证 Token',
+                ),
+              ),
+              if (widget.controller.githubTokenVerification != null) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.controller.githubTokenVerification!,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.45,
+                      color:
+                          widget.controller.githubTokenVerification!.contains(
+                                '无效',
+                              ) ||
+                              widget.controller.githubTokenVerification!
+                                  .contains('失败') ||
+                              widget.controller.githubTokenVerification!
+                                  .contains('请先')
+                          ? palette.danger
+                          : palette.accent,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),
