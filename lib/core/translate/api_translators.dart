@@ -145,9 +145,11 @@ abstract class _HttpTranslator
   /// 发送请求并带有限重试：超时、连接抖动、429 限流、502/503/504 都会
   /// 按指数退避重试（遵守 Retry-After，最长等 5 秒），最多 3 次尝试。
   Future<http.Response> _send(
-    Future<http.Response> Function(http.Client client) call,
-  ) async {
-    final attempts = maxAttempts < 1 ? 1 : maxAttempts;
+    Future<http.Response> Function(http.Client client) call, {
+    int? attemptsOverride,
+  }) async {
+    final configured = attemptsOverride ?? maxAttempts;
+    final attempts = configured < 1 ? 1 : configured;
     for (var attempt = 0; attempt < attempts; attempt++) {
       if (_aborted) _throwAborted();
       try {
@@ -285,6 +287,18 @@ class _AsyncSemaphore {
   }
 }
 
+class _SogouSession {
+  final String secretCode;
+  final String uuid;
+  final String cookieHeader;
+
+  const _SogouSession({
+    required this.secretCode,
+    required this.uuid,
+    required this.cookieHeader,
+  });
+}
+
 /// 不依赖用户填 Key 的内置在线翻译渠道：
 ///   1. 首选 clients5.google.com 批量接口（一次请求最多 8 段 / 1600 字符）；
 ///   2. 失败时自动降级到 MyMemory 公共接口（自动按 450 字符切段）；
@@ -322,6 +336,40 @@ class PublicWebTranslator extends _HttpTranslator {
   /// 整批译文；1.5 秒仍未返回（例如移动网络下首选不可达）就并行启动备用
   /// 线路，不再干等 10 秒超时。
   static const Duration _batchHedgeDelay = Duration(milliseconds: 1500);
+
+  /// 首选线路明确失败后，在本次翻译引擎实例内短暂跳过首选，避免长文档
+  /// 后续每一批都重复等待一次 1.5 秒对冲延迟。首选恢复后会自动清除。
+  DateTime? _primaryRetryAfter;
+  static const Duration _primaryCooldown = Duration(seconds: 45);
+
+  bool get _primaryCoolingDown {
+    final until = _primaryRetryAfter;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  void _markPrimaryFailure() {
+    _primaryRetryAfter = DateTime.now().add(_primaryCooldown);
+  }
+
+  void _markPrimarySuccess() {
+    _primaryRetryAfter = null;
+  }
+
+  /// MyMemory 匿名接口有每日字符额度；一旦本引擎实例收到额度/限流信号，
+  /// 后续分段直接切到搜狗公共网页接口，避免反复请求已失效的额度。
+  bool _myMemoryExhausted = false;
+  final _AsyncSemaphore _sogouLimiter = _AsyncSemaphore(
+    _maxMyMemoryConcurrency,
+  );
+
+  /// 搜狗网页翻译未公开的会话参数（secretCode + uuid + Cookie）按需拉取，
+  /// 同一引擎内并发请求共享一次初始化；签名失效（s10）时刷新一次。
+  static const String _sogouUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+      'AppleWebKit/537.36 (KHTML, like Gecko) '
+      'Chrome/131.0.0.0 Safari/537.36';
+  _SogouSession? _sogouSession;
+  Future<_SogouSession>? _sogouSessionFuture;
 
   @override
   String get displayName => '内置公共翻译';
@@ -382,10 +430,7 @@ class PublicWebTranslator extends _HttpTranslator {
       if (error is TranslationException) {
         completer.completeError(error, stack);
       } else {
-        completer.completeError(
-          TranslationException('翻译请求失败：$error'),
-          stack,
-        );
+        completer.completeError(TranslationException('翻译请求失败：$error'), stack);
       }
     }
 
@@ -422,19 +467,31 @@ class PublicWebTranslator extends _HttpTranslator {
       );
     }
 
+    if (_primaryCoolingDown) {
+      // 本次引擎里首选线路刚明确失败过：后续批次直接走备用线路，省掉
+      // 每批 1.5 秒的无效等待，也不重复发注定失败的首选请求。
+      primaryDone = true;
+      primaryError = const TranslationException('内置公共翻译首选线路暂时不可用');
+      startFallback();
+      return completer.future;
+    }
+
     timer = Timer(hedgeDelay, startFallback);
     _googleBatch(texts, sourceLang: sourceLang, target: target).then(
       (values) {
         if (!_isValidOutput(texts, values)) {
+          _markPrimaryFailure();
           primaryDone = true;
           primaryError = const TranslationException('内置公共翻译返回了空结果');
           if (!fallbackStarted) startFallback();
           maybeFail();
           return;
         }
+        _markPrimarySuccess();
         succeed(values);
       },
       onError: (Object error, StackTrace stack) {
+        _markPrimaryFailure();
         primaryDone = true;
         primaryError = error;
         primaryStack = stack;
@@ -486,11 +543,7 @@ class PublicWebTranslator extends _HttpTranslator {
         for (var offset = 0; offset < chunks.length; offset += 6) {
           final window = chunks.sublist(offset, min(offset + 6, chunks.length));
           parts.addAll(
-            await _hedgedBatch(
-              window,
-              sourceLang: source,
-              target: target,
-            ),
+            await _hedgedBatch(window, sourceLang: source, target: target),
           );
         }
         results[index] = parts.join();
@@ -516,11 +569,7 @@ class PublicWebTranslator extends _HttpTranslator {
       jobs.add(
         _mapConcurrently(groups, (indices) async {
           final groupTexts = [for (final index in indices) texts[index]];
-          return _hedgedBatch(
-            groupTexts,
-            sourceLang: source,
-            target: target,
-          );
+          return _hedgedBatch(groupTexts, sourceLang: source, target: target);
         }, concurrency: 2).then((translatedGroups) {
           for (var g = 0; g < groups.length; g++) {
             final indices = groups[g];
@@ -585,24 +634,56 @@ class PublicWebTranslator extends _HttpTranslator {
   }) async {
     if (text.trim().isEmpty) return text;
     final chunks = _splitText(text, _maxMyMemoryChunk);
-    final out = <String>[];
-    for (final chunk in chunks) {
-      if (chunk.trim().isEmpty) {
-        out.add(chunk);
-        continue;
+    if (chunks.length == 1) {
+      return _myMemoryChunk(
+        chunks.first,
+        sourceLang: sourceLang,
+        target: target,
+      );
+    }
+    // 长段落切出的多段译文并发请求（仍受全局信号量 ≤4 约束），避免 3 段
+    // 串行 3 个 RTT 把首屏译文拖慢到 8 秒以上。
+    final translated = await _mapConcurrently(
+      chunks,
+      (chunk) => _myMemoryChunk(chunk, sourceLang: sourceLang, target: target),
+      concurrency: min(_maxMyMemoryConcurrency, chunks.length),
+    );
+    return translated.join();
+  }
+
+  Future<String> _myMemoryChunk(
+    String chunk, {
+    required String sourceLang,
+    required String target,
+  }) async {
+    if (chunk.trim().isEmpty) return chunk;
+    if (_myMemoryExhausted) {
+      return _sogouTranslateWithLimit(
+        chunk,
+        sourceLang: sourceLang,
+        target: target,
+      );
+    }
+    // MyMemory 不支持 auto 源语言；以前一律写成 en，导致中文查询在
+    // 首选线路失败、降级备用线路时被当成 en→en，译文质量直接失效。
+    final source = sourceLang == 'auto'
+        ? (_hasHan(chunk) ? 'zh-CN' : 'en')
+        : _webLang(sourceLang);
+    final uri = Uri.https('api.mymemory.translated.net', '/get', {
+      'q': chunk,
+      'langpair': '$source|$target',
+    });
+    await _myMemoryLimiter.acquire();
+    try {
+      if (_isAborted) _throwAborted();
+      if (_myMemoryExhausted) {
+        return await _sogouTranslateWithLimit(
+          chunk,
+          sourceLang: sourceLang,
+          target: target,
+        );
       }
-      // MyMemory 不支持 auto 源语言；以前一律写成 en，导致中文查询在
-      // 首选线路失败、降级备用线路时被当成 en→en，译文质量直接失效。
-      final source = sourceLang == 'auto'
-          ? (_hasHan(chunk) ? 'zh-CN' : 'en')
-          : _webLang(sourceLang);
-      final uri = Uri.https('api.mymemory.translated.net', '/get', {
-        'q': chunk,
-        'langpair': '$source|$target',
-      });
-      await _myMemoryLimiter.acquire();
       try {
-        if (_isAborted) _throwAborted();
         final response = await _send((client) => client.get(uri));
         if (response.statusCode < 200 || response.statusCode >= 300) {
           throw TranslationException(
@@ -620,12 +701,218 @@ class PublicWebTranslator extends _HttpTranslator {
             raw.contains('QUERY LENGTH LIMIT')) {
           throw const TranslationException('内置公共翻译备用线路额度不足或暂不可用');
         }
-        out.add(raw);
-      } finally {
-        _myMemoryLimiter.release();
+        return raw;
+      } catch (error) {
+        if (_isAborted) rethrow;
+        // 额度用尽/限流/瞬时故障：本引擎实例后续分段不再消耗 MyMemory，
+        // 改走搜狗公共网页接口；当前分段失败则抛回原始错误。
+        _myMemoryExhausted = true;
+        try {
+          return await _sogouTranslateWithLimit(
+            chunk,
+            sourceLang: sourceLang,
+            target: target,
+          );
+        } catch (_) {
+          if (_isAborted) _throwAborted();
+          throw error;
+        }
       }
+    } finally {
+      _myMemoryLimiter.release();
     }
-    return out.join();
+  }
+
+  Future<String> _sogouTranslateWithLimit(
+    String text, {
+    required String sourceLang,
+    required String target,
+  }) async {
+    await _sogouLimiter.acquire();
+    try {
+      if (_isAborted) _throwAborted();
+      return await _sogouTranslate(
+        text,
+        sourceLang: sourceLang,
+        target: target,
+      );
+    } finally {
+      _sogouLimiter.release();
+    }
+  }
+
+  Future<String> _sogouTranslate(
+    String text, {
+    required String sourceLang,
+    required String target,
+  }) async {
+    if (text.trim().isEmpty) return text;
+    var session = await _ensureSogouSession();
+    var refreshed = false;
+    while (true) {
+      if (_isAborted) _throwAborted();
+      final from = _sogouLang(sourceLang, allowAuto: true);
+      final to = _sogouLang(target);
+      final signature = md5
+          .convert(utf8.encode('$from$to$text${session.secretCode}'))
+          .toString();
+      final payload = jsonEncode({
+        'from': from,
+        'to': to,
+        'text': text,
+        'client': 'pc',
+        'fr': 'browser_pc',
+        'needQc': 1,
+        's': signature,
+        'uuid': session.uuid,
+        'exchange': false,
+      });
+      final response = await _send(
+        (client) => client.post(
+          Uri.parse('https://fanyi.sogou.com/api/transpc/text/result'),
+          headers: {
+            HttpHeaders.userAgentHeader: _sogouUserAgent,
+            HttpHeaders.refererHeader: 'https://fanyi.sogou.com/text',
+            HttpHeaders.contentTypeHeader: 'application/json;charset=UTF-8',
+            // 公共网页接口对复用的空闲 keep-alive 连接较敏感，在移动网络下
+            // 可能表现为 Software caused connection abort；明确关闭复用并
+            // 为同一分段再做一次瞬时重试，避免整批文档翻译因此失败。
+            HttpHeaders.connectionHeader: 'close',
+            if (session.cookieHeader.isNotEmpty)
+              HttpHeaders.cookieHeader: session.cookieHeader,
+          },
+          body: payload,
+        ),
+        attemptsOverride: 2,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (!refreshed &&
+            (response.statusCode == 403 || response.statusCode == 401)) {
+          refreshed = true;
+          session = await _ensureSogouSession(session);
+          continue;
+        }
+        throw TranslationException(
+          '内置公共翻译备用线路暂时不可用（HTTP ${response.statusCode}）',
+        );
+      }
+      Object? decoded;
+      try {
+        decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      } catch (_) {
+        throw const TranslationException('内置公共翻译备用线路返回了无法解析的内容');
+      }
+      final data = decoded is Map ? decoded['data'] : null;
+      final translated = data is Map ? data['translate'] : null;
+      final code = translated is Map
+          ? translated['errorCode']?.toString()
+          : null;
+      if (code == '10' || code == 's10') {
+        if (!refreshed) {
+          refreshed = true;
+          session = await _ensureSogouSession(session);
+          continue;
+        }
+        throw const TranslationException('内置公共翻译备用线路会话失效，请稍后重试');
+      }
+      final dit = translated is Map ? translated['dit']?.toString() : null;
+      if ((code != null && code != '0') || dit == null || dit.trim().isEmpty) {
+        throw TranslationException(
+          '内置公共翻译备用线路额度不足或暂不可用'
+          '${code != null && code != '0' ? '（$code）' : ''}',
+        );
+      }
+      return dit;
+    }
+  }
+
+  Future<_SogouSession> _ensureSogouSession([_SogouSession? stale]) {
+    final current = _sogouSession;
+    if (current != null && !identical(current, stale)) {
+      return Future.value(current);
+    }
+    final pending = _sogouSessionFuture;
+    if (pending != null) return pending;
+    late final Future<_SogouSession> future;
+    future = _fetchSogouSession().then(
+      (session) {
+        _sogouSession = session;
+        if (identical(_sogouSessionFuture, future)) {
+          _sogouSessionFuture = null;
+        }
+        return session;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (identical(_sogouSessionFuture, future)) {
+          _sogouSessionFuture = null;
+        }
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
+    _sogouSessionFuture = future;
+    return future;
+  }
+
+  Future<_SogouSession> _fetchSogouSession() async {
+    if (_isAborted) _throwAborted();
+    final response = await _send(
+      (client) => client.get(
+        Uri.parse('https://fanyi.sogou.com/'),
+        headers: {
+          HttpHeaders.userAgentHeader: _sogouUserAgent,
+          HttpHeaders.acceptHeader:
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          HttpHeaders.connectionHeader: 'close',
+        },
+      ),
+      attemptsOverride: 2,
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw TranslationException(
+        '内置公共翻译备用线路暂时不可用（HTTP ${response.statusCode}）',
+      );
+    }
+    final html = utf8.decode(response.bodyBytes, allowMalformed: true);
+    final secret = RegExp(r'"secretCode"\s*:\s*"?(\d+)"?')
+        .firstMatch(html)
+        ?.group(1);
+    final uuid = RegExp(r'"uuid"\s*:\s*"([^"]+)"').firstMatch(html)?.group(1);
+    if (secret == null || uuid == null) {
+      throw const TranslationException('内置公共翻译备用线路初始化失败');
+    }
+    final cookies = <String, String>{};
+    for (final raw
+        in response.headersSplitValues['set-cookie'] ?? const <String>[]) {
+      try {
+        final cookie = Cookie.fromSetCookieValue(raw);
+        if (cookie.name.isNotEmpty) {
+          cookies[cookie.name] = cookie.value;
+        }
+      } catch (_) {}
+    }
+    return _SogouSession(
+      secretCode: secret,
+      uuid: uuid,
+      cookieHeader: cookies.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; '),
+    );
+  }
+
+  static String _sogouLang(String lang, {bool allowAuto = false}) {
+    final lower = lang.trim().toLowerCase();
+    if (allowAuto && (lower.isEmpty || lower == 'auto')) return 'auto';
+    if (lower.isEmpty ||
+        lower == 'zh' ||
+        lower == 'zh-cn' ||
+        lower == 'zh-hans') {
+      return 'zh-CHS';
+    }
+    if (lower == 'zh-tw' || lower == 'zh-hant' || lower == 'zh-hk') {
+      return 'zh-CHT';
+    }
+    if (lower == 'en' || lower == 'en-us' || lower == 'en-gb') return 'en';
+    return lang.trim();
   }
 
   static bool _hasHan(String text) =>

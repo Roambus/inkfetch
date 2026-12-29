@@ -32,6 +32,7 @@ class TranslationController extends ChangeNotifier {
   static const String _queryExpansionSignature = 'query-expand|auto->en';
   final Map<String, String> _queryExpansionMemory = {};
   final Map<String, Future<String?>> _queryExpansionInFlight = {};
+
   /// 内置公共翻译复用的 HTTP 客户端：保留 TCP/TLS 连接池，连续搜索不同需求
   /// 或翻译多个分段时不必每次重新握手。由本控制器持有并在 dispose 关闭。
   http.Client? _ownedHttpClient;
@@ -59,8 +60,9 @@ class TranslationController extends ChangeNotifier {
            settingsStore ?? TranslationSettingsStore(store: store) {
     _modelManager = modelManager ?? OfflineModelManager();
     _cache = cache ?? TranslationCache(store: store);
-    final ownedClient =
-        service == null && apiClient == null ? http.Client() : null;
+    final ownedClient = service == null && apiClient == null
+        ? http.Client()
+        : null;
     _ownedHttpClient = ownedClient;
     this.service =
         service ??
@@ -186,11 +188,17 @@ class TranslationController extends ChangeNotifier {
       if (pending != null) return await pending;
       final future = _translateQueryFresh(trimmedQuery);
       _queryExpansionInFlight[trimmedQuery] = future;
-      return await future;
+      try {
+        return await future;
+      } finally {
+        // 只有发起方负责清理自己的在途任务；并发加入者或缓存命中提前返回
+        // 时不能把仍在进行的请求从表中删除，否则后续调用会重复发请求。
+        if (identical(_queryExpansionInFlight[trimmedQuery], future)) {
+          _queryExpansionInFlight.remove(trimmedQuery);
+        }
+      }
     } catch (_) {
       return null;
-    } finally {
-      _queryExpansionInFlight.remove(trimmedQuery);
     }
   }
 

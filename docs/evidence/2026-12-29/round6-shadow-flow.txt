@@ -1,0 +1,17 @@
+[15:39:25.317] start user=Shadow session=32
+[15:39:25.373] launched pid=10380
+[15:39:37.925] search submitted dart-lang/tools
+[15:39:49.995] shot round6-win-01-detail.png bytes=256843
+[15:39:50.327] uia round6-win-01-detail count=52
+[15:39:52.702] found translate button after 3 steps at=893,568
+[15:39:53.906] preview finished at 1202ms k=1 err=False
+[15:39:53.908] preview done=True ms=1203
+[15:39:53.954] shot round6-win-03-preview.png bytes=258735
+[15:39:54.211] uia round6-win-03-preview count=64
+[15:39:56.619] expand at=893,592
+[15:39:57.968] full finished at 1348ms k=1
+[15:39:57.969] full done=True ms=1348
+[15:39:57.986] shot round6-win-04-full.png bytes=262115
+[15:39:58.302] uia round6-win-04-full count=75
+[15:39:58.303] closing pid=10380
+[15:40:00.310] done

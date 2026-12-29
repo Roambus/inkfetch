@@ -1,0 +1,17 @@
+Round 6 (2026-12-29) verification summary
+- Target: InkFetch 3.4.0-beta.11, Windows Release + Android arm64 APK (debug signing fallback).
+- Unit/analyze: flutter analyze --no-pub lib test -> No issues found.
+- Full tests: flutter test --no-pub --concurrency=1 -> 979 passed, 3 skipped (concurrency=2 run once passed 978/3 before adding the last retry test; default concurrency on host intermittently hits Dart VM OutOfMemory, so final full verification used concurrency=1).
+- Sogou fallback curl check on phone (iQOO Neo5 1554556394009FR): sequential 200 in 0.681s; six parallel POSTs all 200/errorCode 0 in 0.63-0.67s.
+- Android tools README translation (phone MyMemory daily quota exhausted; app falls back to Sogou):
+  - older baseline (MyMemory available): preview 8451ms, full 16615ms.
+  - intermediate build without Sogou: preview failed with connection abort; full failed HTTP 429.
+  - intermediate with Sogou but no retry: preview succeeded; full failed at ~10.8s with 'Software caused connection abort'.
+  - final build (Sogou + Connection: close + one transient retry): clean-cache preview 8485ms; full completed 20326ms (UI stopped showing 翻译中; final screenshot shows 收起 and no error banner); mid/bottom screenshots show translated table and footer.
+  - final 'r6t-timed.log' appended fullMs=20767 includes the post-completion screenshot latency; UI completion observed at 20326ms.
+- Windows ShadowDesk (session 32, account Shadow, --auto --clean --size 1000x700):
+  - cold-ish run: dart-lang/tools detail loaded, preview translation finished in 6249ms, no error banner; script could not find 展开 because it was below the fold.
+  - second run after scrolling to 展开: preview cache hit 1203ms, full expansion finished 1348ms; screenshot confirms translated version notes + README card with 查看原文/收起.
+  - ShadowDesk closed and session 32 logged off; session 1 user InkFetch processes 33704/39956 left untouched.
+- Builds: Windows Ninja Release 37.6s (exe 2026-12-29 15:37:44); Android arm64 APK 45.5s, 75,176,279 bytes.
+- Residual: Android release keystore still missing; Sogou is an unofficial web endpoint (session refresh handled once on s10); full translation via Sogou is ~20.3s vs ~16.6s MyMemory baseline but succeeds where previous build failed; default concurrency full tests can OOM on this host.

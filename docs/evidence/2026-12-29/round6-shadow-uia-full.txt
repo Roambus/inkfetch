@@ -1,0 +1,77 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Edit|搜索项目、用户、仓库或文件链接||197,-204,546,9
+Edit|||197,-158,546,9
+Button|清空输入||743,-204,48,6
+Button|粘贴并搜索||791,-204,48,6
+Button|搜索||843,-204,86,6
+Text|保存到 C:\Users\Shadow\Downloads||166,-166,706,20
+Button|更改目录||872,-180,66,48
+Text|D||181,-91,16,32
+Text|||225,-97,132,23
+Text|This repository is home to tooling related Dart packages.||225,-69,368,20
+Button|刷新仓库信息||869,-97,48,48
+Text|123||186,-32,21,19
+Text|149||239,-32,22,19
+Text|Dart||287,-32,27,19
+Text|main||346,-32,29,19
+Text|含缓存内容||395,-31,54,17
+Button|下载源码 ZIP||167,46,150,8
+Button|在 GitHub 打开||326,46,151,8
+Text|版本与文件||191,109,68,19
+Text|正式版||274,110,33,17
+Text|package:benchmark_harness v2.4.1||191,133,218,21
+Button|benchmark_harness-v2.4.1||702,108,217,48
+Text|2026-12-19 19:55||191,158,97,18
+Text|这个版本没有附带文件。||165,200,146,21
+Button|刷新版本列表||165,223,113,48
+Button|在 GitHub 查看全部版本||284,223,145,48
+Text|已加载 30 个版本 · 列表更新于 15:38||146,290,792,17
+Text|版本说明||194,344,55,19
+Text|benchmark_harness-v2.4.1||201,371,146,17
+Button|查看原文||851,344,66,48
+Text|•||167,407,24,22
+Text|将BenchmarkBase.exercise和measureForImpl中的热环对齐 @pragma('vm:align-loops')，这样AOT的结果不会因不相关的代码布局变化而改变。请参阅https://github.com/dart-lang/sdk/issues/64423。||195,406,722,48
+Text|•||167,463,24,22
+Text|将 bench命令及 Dart子进程生成到 package:cli_util (dartExecutable)，以支持 AOT编译的可执行文件 (dart compile exe / dart install)。||195,462,722,48
+Text|项目说明||194,568,55,19
+Text|README.md||201,595,69,17
+Button|翻译||819,568,48,48
+Button|收起||869,568,48,48
+Text|Overview||167,630,91,24
+Custom|||167,662,750,72
+Text|This repository is home to tooling related Dart packages. Generally, this means packages published through the ||163,661,759,26
+Hyperlink|tools.dart.dev||163,685,101,26
+Text| publisher that don't naturally belong to other topic monorepos (like ||255,685,472,26
+Hyperlink|dart-lang/build||718,685,111,26
+Text|, ||820,685,17,26
+Hyperlink|dart-lang/test||163,685,742,50
+Text|, or ||187,709,36,26
+Hyperlink|dart-lang/shelf||214,709,109,26
+Text|).||314,709,18,26
+Text|Packages||167,742,88,24
+Custom|||167,774,750,98
+Custom|||167,774,750,37
+Text|Package||167,774,188,37
+Text|Description||354,774,188,37
+Text|Issues||542,774,188,37
+Text|Version||729,774,188,37
+Custom|||167,811,750,76
+Custom|||167,830,188,38
+Custom|||175,838,86,22
+Hyperlink|api_summary||171,836,94,26
+Text|Creates an API summary for a package.||354,820,188,52
+Text|issues||542,811,188,61
+Text|pub package||729,811,188,61

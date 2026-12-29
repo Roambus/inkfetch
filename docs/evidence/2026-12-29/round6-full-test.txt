@@ -1,0 +1,5 @@
+03:50 +975 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 继续下载 返回 cancel
+03:50 +976 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 最小化到任务栏 返回 background
+03:50 +977 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 完成后退出 返回 when-idle
+03:50 +978 ~3: E:/Desktop/octofetch_flutter/test/window_close_test.dart: 关闭对话框 仍要退出 返回 exit
+03:50 +979 ~3: All tests passed!

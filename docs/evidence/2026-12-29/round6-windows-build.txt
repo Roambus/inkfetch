@@ -1,0 +1,12 @@
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/NOTICES.Z
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/packages
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/packages/cupertino_icons
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/packages/cupertino_icons/assets
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/packages/cupertino_icons/assets/CupertinoIcons.ttf
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/shaders
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/shaders/ink_sparkle.frag
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/flutter_assets/shaders/stretch_effect.frag
+-- Installing: E:/Desktop/octofetch_flutter/build/ninja_test/runner/data/app.so
+
+构建完成，用时 37.6s
+已同步产物到：E:\Desktop\octofetch_flutter\build\windows\x64\runner\Release（InkFetch.exe 时间：2026-12-29 15:37:44）
