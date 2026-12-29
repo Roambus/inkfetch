@@ -130,64 +130,19 @@ class _MarkdownDocumentCardState extends State<MarkdownDocumentCard> {
       await _translateFull();
       return;
     }
-    if (_translatedPreview != null) {
-      setState(() => _showTranslation = true);
-      return;
-    }
     if (_translated != null) {
-      _translatedPreview = sliceMarkdownPreview(_translated!).data;
       setState(() => _showTranslation = true);
       return;
     }
-    await _translatePreview();
+    await _translateFull();
   }
 
-  Future<void> _translatePreview() async {
-    final preview = _previewSlice.data;
-    if (preview.trim().isEmpty) return;
-    final token = TranslationCancelToken();
-    final seq = ++_translationSeq;
-    _cancelToken = token;
-    setState(() {
-      _translating = true;
-      _error = null;
-      _progress = '正在翻译…';
-      _structuredProgress = null;
-    });
-    try {
-      final result = await widget.translation.translateMarkdown(
-        markdown: preview,
-        discriminator: widget.discriminator,
-        cancelToken: token,
-        onProgress: _updateProgress,
-        onStructuredProgress: _updateStructuredProgress,
-        onPartial: (partial) {
-          if (!mounted || token.isCancelled || seq != _translationSeq) return;
-          setState(() {
-            // 边译边展示：首批译文返回后立即切换为译文视图，其余段落先保留原文。
-            _translatedPreview = partial;
-            if (!_expandable) _translated = partial;
-            _showTranslation = true;
-            _error = null;
-          });
-        },
-      );
-      if (!mounted || token.isCancelled || seq != _translationSeq) return;
-      setState(() {
-        _translatedPreview = result;
-        if (!_expandable) _translated = result;
-        _showTranslation = true;
-        _translating = false;
-        _error = null;
-      });
-    } catch (error) {
-      if (token.isCancelled || seq != _translationSeq) return;
-      _handleTranslationError(error);
-    } finally {
-      if (identical(_cancelToken, token)) _cancelToken = null;
-    }
-  }
-
+  /// 一次翻译整篇文档，折叠时只展示开头预览（由 [_translatedPreview] 切片）。
+  ///
+  /// 之前折叠状态点「翻译」只翻开头 620 字预览，点「展开」后再重新翻整篇，
+  /// 长 README 要串行等两轮（手机端约 5.8s + 18.2s）。现在点击翻译就直接
+  /// 流式翻译整篇：首批译文先刷新折叠预览，展开时继续显示同一份流式译文，
+  /// 既不丢已译内容，也不会在展开瞬间退回英文原文再等一轮。
   Future<void> _translateFull() async {
     if (_source.trim().isEmpty) return;
     final token = TranslationCancelToken();

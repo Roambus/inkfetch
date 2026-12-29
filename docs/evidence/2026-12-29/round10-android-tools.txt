@@ -1,0 +1,7 @@
+18:01:08.587 tap tools README translate at 858,1821
+18:01:14.769 t=6176ms dump1 progress='已翻译 1/52 段'
+18:01:18.813 screenshot mid at t=10222ms; tap expand 945,1821
+18:01:22.555 13964ms tr=True prog='已翻译 25/52 段' collapse=True err=False
+18:01:26.974 18384ms tr=False prog='' collapse=True err=False
+18:01:26.979 FULL_DONE total=18388ms fromExpand=8049ms
+18:01:27.499 done=True expandAt=10339ms total=18909ms

@@ -1,0 +1,47 @@
+Round 10 — 2026-12-29 17:46–18:05 (Asia/Shanghai)
+
+目标：优化长 README / Release Notes 翻译等待（下载/搜索/翻译/交互长期任务优先项：减少等待），并修复流式全文翻译中暴露的错误剩余时间提示。
+
+代码改动：
+1. lib/ui/document_card.dart
+   - 折叠卡片点击「翻译」不再只翻前 620 字预览、展开后再发起第二轮整篇翻译；改为点击后直接对整篇文档发起流式翻译。
+   - 折叠态显示 sliceMarkdownPreview(partial) 预览，展开态继续显示同一份 _translated 流式译文；展开不重发请求、不退回英文原文。
+   - 保留取消按钮；取消后保留已返回的流式译文。移除已无用的 _translatePreview。
+2. lib/core/translate/markdown_translator.dart
+   - 剩余时间提示改为：至少完成 3 个模板且至少完成 25% 字符后才估算并显示 ETA。
+   - 原因：首批只翻 1/20 段时曾显示「约剩 4 分钟」，实际约 3 秒后完成；首批建连/引擎延迟不能按字符线性外推。
+3. test/round10_iteration_test.dart（新增 2 条测试）
+   - Widget 测试：折叠点击翻译时引擎请求已覆盖整篇 README 文末；展开复用同一份译文，不增加引擎调用、不退回英文。
+   - 单元测试：首批 1 段慢 400ms 时不显示 ETA，凡显示 ETA 时均满足 completedTemplates>=3 且 completedChars>=25%。
+
+自动化验证：
+- flutter analyze --no-pub lib test：No issues found! (3.1s)，证据 round10-analyze.txt。
+- flutter test --no-pub --concurrency=1：988 passed, 3 skipped（3:52），证据 round10-full-test.txt。
+- Windows Ninja Release 构建：32.2s（InkFetch.exe 576,000 字节，17:58:55），证据 round10-windows-build.txt。
+- Android arm64 Release APK 构建：37.8s（75,176,279 字节，17:59:34），同 release 签名可直接覆盖安装 round9 APK（pm install -r Success，lastUpdateTime=2026-12-29 17:59:45，versionName 3.4.0-beta.11 / versionCode 37），证据 round10-android-build.txt。
+
+Android 真机 A/B（iQOO Neo5 / V2055A / Android 14，阅读 README，清空翻译缓存）：
+- 同一仓库 dart-lang/http（20 段）：
+  - 旧版 round9 串联：折叠预览完成 5,730ms；随后展开全文完成 9,667ms；两轮串行合计约 15,397ms（另加中间人工等待）。
+  - 新版最终构建：点「翻译」即翻整篇，全文流式完成 8,347ms；之后点展开确认「查看原文/收起」状态总计时 11,951ms。展开不再额外请求。
+  - 中间构建（ETA 修复前）同仓库流式全文完成 10,251ms（7.2s 提前点展开），已优于旧版两轮总和。
+- 同一仓库 dart-lang/tools（52 段，round9 旧版对照：预览 5,847ms + 全文自展开 18,231ms = 24,078ms）：
+  - 新版最终构建：10.3s 提前点展开，全文于总计时 18,388ms 完成（节省 5,690ms，约 -23.6%），无格式重试/错误条。
+  - 10.2s 截屏显示折叠预览已是中文（“概述 这个仓库包含了与工具相关的Dart包…”）且显示「已翻译 25/52 段 · 约剩 11 秒」，实际剩余 8,049ms，估算合理。
+  - 6,176ms 进度节点文字为「已翻译 1/52 段」，未再出现夸张约剩时间（证据 round10-android-tools.txt / round10-android-tools-mid.png）。
+  - 底部截图确认表格与「贡献」段落为中文（round10-android-tools-bottom.png）。
+- ETA 负例证据：修复前截屏 round10-android-prefix-eta-bug.png 显示「已翻译 1/20 段 · 约剩 4 分钟」，实际数秒后完成。
+
+Windows ShadowDesk 实机验证（账户 Shadow，会话 37，1000×700，--auto --clean）：
+- 最终 Release 打开全新仓库（搜索 dart-lang/collection 命中仓库详情页 dart-archive/collection）。
+- 脚本找到的可见翻译按钮为「版本说明」卡片（12 段；非 README，如实记录）。点击后 1,091ms 进度「已翻译 0/12 段 · 正在生成第一批」；1,748ms 进度中点击「展开」；2,821ms「已翻译 1/12 段」；3,383ms「已翻译 12/12 段」；5,088ms 全文完成并显示「查看原文/收起」。
+- UIA 文本确认译文出现（如“修复当运行时可迭代泛型是静态类型的子类型时的mergeSort问题 通用型。”、“将 flattenedToList加入其中，作为对 flattened.的性能提升。”），无错误条；证据 round10-shadow-flow.txt、round10-shadow-uia-full.txt、round10-shadow-win-03-mid.png、round10-shadow-win-04-full.png。
+- 结束后已关闭 ShadowDesk、注销 Shadow 会话 37、注销计划任务 InkFetchShadowRound10；最终 qwinsta 仅剩 console Just 会话 1，shadowdeskRunning=False，未触碰 session 1 InkFetch；证据 round10-close-shadow.txt。
+
+清理：
+- Android 临时文件 /sdcard/r10*、/sdcard/r9*、/data/local/tmp/r10.apk 已删除（ls 计数 0）。
+
+遗留：
+- Sogou 公共备用线路仍保持 4 并发；长文 18.4s 仍主要受其限速约束。
+- Windows Shadow 本轮验证的是版本说明卡片（屏幕内首张卡片）；README 全流程在 Android 真机两仓库及 widget 测试中验证。
+- 手机端 ADB 中文输入、Token 429 文案、匿名限流真实耗尽 UI 等仍待后续轮次。

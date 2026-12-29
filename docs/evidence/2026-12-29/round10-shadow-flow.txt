@@ -1,0 +1,20 @@
+[18:02:23.099] start user=Shadow session=37
+[18:02:23.240] launched pid=35776
+[18:02:33.971] typed query sent=40
+[18:02:34.932] search submitted dart-lang/collection
+[18:02:47.654] shot round10-win-01-detail.png bytes=181427
+[18:02:48.065] uia round10-win-01-detail count=50
+[18:02:50.449] found translate button after 3 steps at=843,588
+[18:02:51.542] progress at 1091ms k=1 '已翻译 0/12 段 · 正在生成第一批 ' translating=True expanded=False
+[18:02:51.581] shot round10-win-03-mid.png bytes=180394
+[18:02:51.874] uia round10-win-03-mid count=61
+[18:02:52.199] mid-expand at=893,588 elapsed=1748ms progress='已翻译 0/12 段 · 正在生成第一批 '
+[18:02:53.272] progress at 2821ms k=2 '已翻译 1/12 段 ' translating=True expanded=True
+[18:02:53.833] progress at 3383ms k=3 '已翻译 12/12 段 ' translating=True expanded=True
+[18:02:54.977] progress at 4526ms k=5 '' translating=True expanded=True
+[18:02:55.539] full finished at 5088ms k=6
+[18:02:55.540] expanded=True midCaptured=True fullDone=True elapsed=5090ms
+[18:02:55.580] shot round10-win-04-full.png bytes=180715
+[18:02:55.871] uia round10-win-04-full count=62
+[18:02:55.873] closing pid=35776
+[18:02:57.888] done

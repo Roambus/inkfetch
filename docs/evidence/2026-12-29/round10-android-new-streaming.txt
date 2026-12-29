@@ -1,0 +1,8 @@
+17:52:35.554 tap README translate at 858,1940
+17:52:38.540 2982ms tr=True prog=已翻译 0/20 段 viewOrig=False collapse=False err=False
+17:52:42.125 6568ms tr=True prog=已翻译 1/20 段 viewOrig=False collapse=False err=False
+17:52:42.625 mid screenshot at 7067ms progress=已翻译 1/20 段
+17:52:42.652 mid tap expand at 945,1940
+17:52:45.804 10247ms tr=False prog= viewOrig=True collapse=True err=False
+17:52:45.808 FULL_DONE total=10251ms
+17:52:46.228 done=True expanded=True expandAt=7221 total=10670

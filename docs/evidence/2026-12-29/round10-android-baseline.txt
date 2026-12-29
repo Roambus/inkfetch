@@ -1,0 +1,9 @@
+tapTranslate bounds=[816,1894][900,1978]
+2900ms 翻译 | preview=False expand=True translating=True progress='已翻译 0/5 段 · 正在生成第一批  取消  Build Sta' retry='' err=''
+5725ms 翻译 | preview=True expand=True translating=False progress='' retry='' err=''
+PREVIEW_DONE=5730ms
+tapExpand bounds=[903,1299][987,1383] atTotal=6232ms
+9030ms 全文 | collapse=True translating=False progress='' retry='' err=''
+FULL_DONE total=9035ms fromExpand=2803ms
+scrolled for bottom screenshot
+previewMs=5730 fullTotalMs=12567 fullFromExpandMs=6335

@@ -1,0 +1,52 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|仓库详情||146,68,114,35
+Text|README、源码和 Release 资产集中呈现，点一下就下。||146,109,339,20
+Button|返回搜索||843,68,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,150,546,55
+Edit|||197,150,546,55
+Button|清空输入||743,153,48,49
+Button|粘贴并搜索||791,153,48,49
+Button|搜索||843,153,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,234,706,20
+Button|更改目录||872,220,66,48
+Text|D||181,309,16,32
+Text|||225,303,196,23
+Text|The collection package for Dart contains a number of separate libraries with utility functions and classes that makes working with collections easier.||225,331,644,40
+Button|刷新仓库信息||869,303,48,48
+Text|374||186,388,21,19
+Text|84||239,388,15,19
+Text|Dart||280,388,27,19
+Text|master||339,388,40,19
+Text|已归档||399,389,33,17
+Button|下载源码 ZIP||167,426,150,48
+Button|在 GitHub 打开||326,426,151,48
+Text|版本与文件||191,529,68,19
+Text|正式版||274,530,33,17
+Text|package:collection v1.19.0||191,553,163,21
+Button|v1.19.0||819,528,100,48
+Text|2024-06-13 23:32||191,578,97,18
+Text|这个版本没有附带文件。||165,620,146,2
+Button|刷新版本列表||165,643,113,48
+Button|在 GitHub 查看全部版本||284,643,145,48
+Text|已加载 8 个版本 · 列表更新于 18:02||146,710,792,17
+Text|版本说明||194,764,55,19
+Text|v1.19.0||201,791,40,17
+Button|翻译||819,764,48,48
+Button|展开||869,764,48,48
+Text|•||167,827,24,22
+Text|Adds shuffled to IterableExtension.||195,826,228,24
+Text|•||167,859,24,13
+Text|Shuffle IterableExtension.sample results.||195,858,260,14

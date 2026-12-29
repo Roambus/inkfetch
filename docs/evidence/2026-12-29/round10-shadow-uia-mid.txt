@@ -1,0 +1,63 @@
+Pane|FLUTTERVIEW||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|||10,10,960,612
+Custom|墨取
+本地运行
+不上传数据||10,10,960,612
+Button|搜索||45,159,33,61
+Button|传输||45,222,33,61
+Button|加速||45,285,33,61
+Button|设置||45,348,33,61
+Custom|||114,46,856,576
+Custom|||114,46,856,576
+Text|仓库详情||146,-132,114,35
+Text|README、源码和 Release 资产集中呈现，点一下就下。||146,-91,339,20
+Button|返回搜索||843,-132,95,48
+Edit|搜索项目、用户、仓库或文件链接||197,-50,546,55
+Edit|||197,-50,546,55
+Button|清空输入||743,-47,48,49
+Button|粘贴并搜索||791,-47,48,49
+Button|搜索||843,-47,86,49
+Text|保存到 C:\Users\Shadow\Downloads||166,46,706,8
+Button|更改目录||872,46,66,22
+Text|D||181,109,16,32
+Text|||225,103,196,23
+Text|The collection package for Dart contains a number of separate libraries with utility functions and classes that makes working with collections easier.||225,131,644,40
+Button|刷新仓库信息||869,103,48,48
+Text|374||186,188,21,19
+Text|84||239,188,15,19
+Text|Dart||280,188,27,19
+Text|master||339,188,40,19
+Text|已归档||399,189,33,17
+Button|下载源码 ZIP||167,226,150,48
+Button|在 GitHub 打开||326,226,151,48
+Text|版本与文件||191,329,68,19
+Text|正式版||274,330,33,17
+Text|package:collection v1.19.0||191,353,163,21
+Button|v1.19.0||819,328,100,48
+Text|2024-06-13 23:32||191,378,97,18
+Text|这个版本没有附带文件。||165,420,146,21
+Button|刷新版本列表||165,443,113,48
+Button|在 GitHub 查看全部版本||284,443,145,48
+Text|已加载 8 个版本 · 列表更新于 18:02||146,510,792,17
+Text|版本说明||194,564,55,19
+Text|v1.19.0||201,591,40,17
+Button|翻译中…||803,564,64,48
+Button|展开||869,564,48,48
+Text|||167,626,750,3
+Text|已翻译 0/12 段 · 正在生成第一批||188,650,681,20
+Button|取消||869,636,48,48
+Text|•||167,695,24,22
+Text|Adds shuffled to IterableExtension.||195,694,228,24
+Text|•||167,727,24,22
+Text|Shuffle IterableExtension.sample results.||195,726,260,24
+Text|•||167,759,24,22
+Text|Fix mergeSort when the runtime iterable generic is a subtype of the static generic.||195,758,539,24
+Text|•||167,791,24,22
+Text|CanonicalizedMap: added constructor fromEntries.||195,790,316,24
+Text|•||167,823,24,22
+Text|Mark "mixin" classes as mixin.||195,822,196,24
+Text|•||167,854,24,18
+Text|extension IterableIterableExtension<T> on Iterable<Iterable<T>>||195,859,412,13

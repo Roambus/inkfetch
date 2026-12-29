@@ -154,7 +154,9 @@ final RegExp _emphasisMarkerPattern = RegExp(r'^(\*{1,3}|_{1,3}|~{2})$');
 
 /// 允许在译文中安全重复的普通专名：只含字母数字及常见连接符，
 /// 不含 Markdown 标记、斜杠、冒号或空白。
-final RegExp _repeatableLiteralPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+-]+$');
+final RegExp _repeatableLiteralPattern = RegExp(
+  r'^[A-Za-z0-9][A-Za-z0-9._+-]+$',
+);
 
 bool _isRepeatableLiteral(String literal) =>
     _repeatableLiteralPattern.hasMatch(literal);
@@ -323,8 +325,13 @@ class _MarkdownTranslator {
       final completedChars =
           cumulativeChars[completedTemplates.clamp(0, totalTemplates)];
       int? etaSeconds;
+      // 首批（常只有 1 个模板）会经历建连和引擎首批延迟，若拿它按字符数
+      // 直接外推，20 段文档刚译完 1 段就会显示“约剩 4 分钟”，实际 3 秒后
+      // 就完成。至少完成 3 段且 25% 字符后才估算剩余时间，宁可不显示也
+      // 不给用户错误预期。
       if (phase == TranslationPhase.translating &&
-          completedChars > 0 &&
+          completedTemplates >= 3 &&
+          completedChars * 4 >= totalChars &&
           completedChars < totalChars) {
         final elapsedMs = totalStopwatch.elapsedMilliseconds;
         if (elapsedMs > 200) {
